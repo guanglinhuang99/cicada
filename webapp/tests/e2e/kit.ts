@@ -9,11 +9,11 @@ export const needs = (...names: string[]): void => { test.skip(names.some(n => !
 export const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/${name}.png` })
 export const profile = (): string => mkdtempSync(join(tmpdir(), 'cicada-'))
 
-export async function browser(o: { mic?: string; share?: boolean; dir?: string; width?: number; height?: number; dark?: boolean; args?: string[] } = {}): Promise<{ context: BrowserContext; page: Page; dir: string }> {
+export async function browser(o: { mic?: string; share?: boolean; dir?: string; width?: number; height?: number; dark?: boolean; args?: string[]; components?: boolean } = {}): Promise<{ context: BrowserContext; page: Page; dir: string }> {
   const dir = o.dir ?? profile()
   const context = await chromium.launchPersistentContext(dir, {
     channel: process.env.PW_CHANNEL ?? 'chrome', baseURL: 'http://localhost:4173', locale: 'zh-CN', timezoneId: 'Asia/Shanghai', acceptDownloads: true, colorScheme: o.dark ? 'dark' : 'light',
-    ignoreDefaultArgs: ['--mute-audio'], viewport: { width: o.width ?? 1360, height: o.height ?? 860 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
+    ignoreDefaultArgs: ['--mute-audio', ...(o.components ? ['--disable-component-update', '--disable-features', '--disable-background-networking'] : [])], viewport: { width: o.width ?? 1360, height: o.height ?? 860 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
     args: ['--autoplay-policy=no-user-gesture-required', ...(o.mic ? ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${audio(o.mic)}%noloop`] : []), ...(o.share ? ['--auto-select-tab-capture-source-by-title=PLAYING'] : []), ...(o.args ?? [])],
   })
   context.setDefaultTimeout(30000)

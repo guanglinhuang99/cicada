@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
+import { docx, html } from '../../src/core/document.ts'
 import { fileName, frontmatter, markdown, quote, safeName, srt, stem, txt } from '../../src/core/export.ts'
 import { readSession, writeSession, type Session } from '../../src/core/models.ts'
 import { shown } from '../../src/core/correction.ts'
@@ -49,4 +50,21 @@ test('词库导入导出', () => {
   expect(terms.map(t => t.word)).toEqual(['恒生O32', '敞口', 'A,B'])
   for (const back of [readTerms(JSON.parse(writeTerms(terms))), parseFile('x.csv', writeCsv(terms))]) expect(back.map(t => [t.word, t.heard, t.enabled ?? true])).toEqual(terms.map(t => [t.word, t.heard, t.enabled ?? true]))
   expect(parseFile('x.txt', writeTxt(terms)).map(t => t.word)).toEqual(terms.map(t => t.word))
+})
+
+test('导出 Word 和网页文件', () => {
+  const s: Session = {
+    id: 'a', title: '<b>周会</b> & "复盘"', renamed: true, startedAt: '2026-11-06T06:00:00Z', endedAt: '2026-11-06T06:10:00Z', hasAudio: false, voiceNames: { 0: '张三' },
+    lines: [{ id: '1', t: 12, speaker: 'them', voice: 0, src: '1 < 2 <script>alert(1)</script>\u0001', srcLang: 'zh-CN', dstLang: 'en', dst: 'One & two.' }],
+    notes: { summary: '讨论信用风险。', topics: [], conclusions: [{ text: '暂停新增', support: 1 }], todos: [{ text: '核对名单', owner: '张三', support: 1 }], terms: [], covered: 1, final: true },
+  }
+  const page = html(s)
+  expect(page).toContain('<title>&lt;b&gt;周会&lt;/b&gt; &amp; &quot;复盘&quot;</title>')
+  expect(page).not.toContain('<script')
+  expect(page).toContain('<ul class="todo">\n<li class="todo">核对名单（张三）</li>\n</ul>')
+  const file = new TextDecoder().decode(docx(s))
+  expect(file.startsWith('PK')).toBe(true)
+  expect(file).toContain('1 &lt; 2 &lt;script&gt;alert(1)&lt;/script&gt;</w:t>')
+  expect(new TextDecoder().decode(docx(s, 'notes'))).not.toContain('One &amp; two.')
+  expect(html(s, 'transcript')).not.toContain('暂停新增')
 })

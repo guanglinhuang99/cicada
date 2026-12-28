@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useApp } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
+import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
 import { CaptureError, meter, microphones } from '../audio/capture.ts'
 import { LANGUAGES } from '../asr/catalog.ts'
@@ -28,13 +29,15 @@ function ExportMenu({ s, at, onClose }: { s: Session; at: DOMRect; onClose: () =
   const name = stem(s)
   const [tracks, setTracks] = useState<Track[]>([])
   useEffect(() => { void app.tracksOf(s.id).then(setTracks) }, [s.id])
-  const go = (ext: string, text: string, type: string) => { save(`${name}.${ext}`, text, type); onClose() }
+  const go = (ext: string, text: Blob | string, type: string) => { save(`${name}.${ext}`, text, type); onClose() }
   const audio = async (t: Track[], suffix = '') => { onClose(); const b = await app.audioFile(s.id, t); if (b) save(`${name}${suffix}.wav`, b); else app.say('没有可以导出的录音') }
   return (
     <Pop at={at} label="导出" onClose={onClose}>
       <Segmented label="导出内容" value={scope} options={[['both', '纪要和全文'], ['notes', '只要纪要'], ['transcript', '只要全文']]} onChange={setScope} />
       <div className="menu">
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('md', frontmatter(s) + markdown(s, scope), 'text/markdown')}>Markdown<small>可放进 Obsidian</small></button>
+        <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('docx', new Blob([docx(s, scope)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), '')}>Word</button>
+        <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('html', html(s, scope), 'text/html')}>网页文件<small>发给别人，用浏览器打开</small></button>
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('txt', txt(s, scope), 'text/plain')}>纯文本 TXT</button>
         <button type="button" onClick={() => go('srt', srt(s), 'application/x-subrip')}>字幕 SRT</button>
         <button type="button" onClick={() => { save('session.json', writeSession(s), 'application/json'); onClose() }}>完整记录 JSON<small>可导回知了</small></button>
@@ -179,8 +182,8 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
         <div className="line"><span>文字大小</span><span className="grow" /><span className="size"><button type="button" aria-label="字小一点" onClick={() => app.set({ textSize: Math.max(12, app.settings.textSize - 1) })}>A−</button><button type="button" aria-label="字大一点" onClick={() => app.set({ textSize: Math.min(28, app.settings.textSize + 1) })}>A＋</button></span></div>
         <div className="menu">
           <button type="button" onClick={() => app.set({ follow: !app.settings.follow })}>{app.settings.follow && <Icon name="check" size={13} />}自动滚动</button>
-          <button type="button" onClick={() => { if (!app.ai) { setMenu(undefined); onSettings('ai'); return } app.set({ translate: !app.settings.translate }) }}>{app.settings.translate && app.ai && <Icon name="check" size={13} />}边听边翻译</button>
-          {!live && s.lines.length > 0 && app.ai && <button type="button" onClick={act(() => app.translateAll(s.id))}>翻译全文</button>}
+          <button type="button" onClick={() => { if (!app.canTranslate) { setMenu(undefined); onSettings('ai'); return } void app.setTranslate(!app.settings.translate) }}>{app.settings.translate && app.canTranslate && <Icon name="check" size={13} />}边听边翻译</button>
+          {!live && s.lines.length > 0 && app.canTranslate && <button type="button" onClick={act(() => void app.translateAll(s.id))}>翻译全文</button>}
           <button type="button" onClick={act(() => setFull(true))}><Icon name="full" size={14} />全屏字幕</button>
           <button type="button" onClick={act(() => void openWindow().then(w => (w ? setWin(w) : app.say('浏览器拦住了字幕窗口，请允许本页弹出窗口'))).catch(app.fail))}><Icon name="pip" size={14} />字幕小窗</button>
           <button type="button" className="only-wide" onClick={() => app.set({ hiddenNotes: !app.settings.hiddenNotes })}><Icon name="right" size={14} />{app.settings.hiddenNotes ? '显示右侧纪要' : '隐藏右侧纪要'}</button>

@@ -83,7 +83,7 @@ export function notesMarkdown(n: Notes): string {
   return out
 }
 
-const saysWho = (s: Session, who: Labels): boolean => !s.sourceFile || who.any
+export const saysWho = (s: Session, who: Labels): boolean => !s.sourceFile || who.any
 
 export function markdown(s: Session, scope: Scope = 'both'): string {
   const who = labels(s)

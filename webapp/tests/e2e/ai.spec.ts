@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { audio, browser, importAudio, needs, open, shot } from './kit.ts'
+import { audio, browser, importAudio, lines, needs, open, shot } from './kit.ts'
 
 const { AI_URL, AI_KEY, AI_MODEL } = process.env
 
@@ -62,6 +62,61 @@ test('接口出错时说清原因，录音和转写照常', async () => {
   await context.close()
 })
 
+test('默认开会时不请求接口，三种写纪要的时机都按选的来', async () => {
+  test.setTimeout(900000)
+  needs('meeting-full.wav')
+  let calls = 0
+  const server = createServer((q, r) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+    if (q.method === 'OPTIONS') { r.writeHead(204, cors).end(); return }
+    calls++
+    r.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: '测试', summary: '这是会后写的摘要。', topics: [], conclusions: [], todos: [], terms: [] }) } }] }))
+  })
+  await new Promise<void>(ok => server.listen(0, '127.0.0.1', () => ok()))
+  const { context, page } = await browser({ mic: 'meeting-full.wav', args: ['--use-fake-ui-for-media-stream'] })
+  await open(page)
+  await configure(page, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, '', 'any')
+  const when = page.getByRole('group', { name: '自动写纪要' })
+  await expect(when.getByRole('button', { name: '只在会后写' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('switch', { name: '边听边翻译' })).not.toBeChecked()
+  await shot(page, 'set-notes')
+  const meet = async (): Promise<[number, number]> => {
+    calls = 0
+    await page.getByRole('button', { name: '新建会议' }).click()
+    await page.getByRole('radio', { name: '现场会议' }).or(page.getByRole('button', { name: '现场会议' })).first().click()
+    await page.getByRole('button', { name: '开始听' }).click()
+    await expect.poll(() => lines(page).then(l => l.length), { timeout: 120000 }).toBeGreaterThan(4)
+    await page.waitForTimeout(8000)
+    const during = calls
+    await page.getByRole('button', { name: '结束' }).click()
+    await expect(page.locator('.play-bar')).toBeVisible({ timeout: 90000 })
+    await page.waitForTimeout(3000)
+    await expect(page.locator('.job, .notes-side .busy')).toHaveCount(0, { timeout: 200000 })
+    await page.waitForTimeout(3000)
+    return [during, calls - during]
+  }
+  const choose = async (name: string) => {
+    await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
+    await page.locator('.settings nav').getByRole('button', { name: 'AI 服务' }).click()
+    await when.getByRole('button', { name }).click()
+  }
+  const after = await meet()
+  expect(after[0]).toBe(0)
+  expect(after[1]).toBeGreaterThan(0)
+  await expect(page.locator('.notes-side .summary')).toContainText('会后写的摘要')
+  await choose('不自动写')
+  expect(await meet()).toEqual([0, 0])
+  await expect(page.locator('.notes-side').getByRole('button', { name: '生成纪要' })).toBeVisible()
+  await choose('边开会边写')
+  const live = await meet()
+  expect(live[0]).toBeGreaterThan(0)
+  expect(live[1]).toBeGreaterThan(0)
+  console.log('会中、会后请求次数：', after, live)
+  await context.close()
+  server.closeAllConnections()
+  server.close()
+})
+
 test('真实接口：纪要、模板、追溯、翻译', async () => {
   test.skip(!AI_URL, '设 AI_URL、AI_KEY、AI_MODEL 才跑')
   needs('a1.wav', 'a2.wav')
@@ -110,6 +165,7 @@ test('真实接口：边开会边写纪要、边翻译，自定义模板', async
   await open(page)
   await configure(page, `http://127.0.0.1:${(relay.address() as AddressInfo).port}/v1`, AI_KEY ?? '', AI_MODEL!)
   await page.getByRole('switch', { name: '边听边翻译' }).click()
+  await page.getByRole('button', { name: '边开会边写' }).click()
   await page.getByRole('button', { name: '新建', exact: true }).click()
   await page.getByLabel('名称').fill('授信例会')
   await page.getByLabel('额外栏目').fill('涉及主体')

@@ -50,7 +50,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
       {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}</div>}
       {!n && !busy && !st && <div className="notes-empty">
         {!app.ai ? <><p>填好 AI 接口后，这里会自动写出摘要、议题、结论和待办。不填也可以照常录音和转写。</p><button type="button" onClick={onSettings}>设置 AI 接口</button></>
-          : live ? <p>{app.settings.autoNotes ? '说上几句后，这里会开始写纪要。' : '会议结束后可以生成纪要。'}</p>
+          : live ? <p>{{ live: '说上几句后，这里会开始写纪要。', after: '会议结束后，这里会自动写出纪要。', off: '会议结束后可以生成纪要。' }[app.settings.notesWhen]}</p>
             : s.lines.length ? <button type="button" className="primary" onClick={() => go(current.id)}>生成纪要</button> : null}
       </div>}
       {n && <>

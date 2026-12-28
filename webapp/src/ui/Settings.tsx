@@ -199,7 +199,7 @@ function Ai() {
     </section>
     <h3>纪要</h3>
     <section className="card">
-      <Row title="自动写纪要" help="开会时持续更新，结束后再整理一遍。"><Toggle label="自动写纪要" on={s.autoNotes} onChange={v => app.set({ autoNotes: v })} /></Row>
+      <Row title="自动写纪要" help={{ live: '开会时持续更新，结束后再整理一遍。', after: '会议结束或导入录音后写一次。', off: '需要时在会议里点「生成纪要」。' }[s.notesWhen]}><Segmented label="自动写纪要" value={s.notesWhen} options={[['live', '边开会边写'], ['after', '只在会后写'], ['off', '不自动写']]} onChange={v => app.set({ notesWhen: v })} /></Row>
       <Row title="默认模板"><select aria-label="默认模板" value={s.template} onChange={e => app.set({ template: e.target.value })}>{[...TEMPLATES, ...s.templates].map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Row>
       <Row title="纪要语言"><select aria-label="纪要语言" value={s.notesLanguage} onChange={e => app.set({ notesLanguage: e.target.value })}><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
       <Row title="自定义模板">{s.templates.map(t => <button type="button" key={t.id} onClick={() => setEdit(t)}>{t.name}</button>)}<button type="button" onClick={() => setEdit({ id: crypto.randomUUID(), name: '', sections: [], rules: '' })}>新建</button></Row>
@@ -207,9 +207,9 @@ function Ai() {
     </section>
     <h3>翻译</h3>
     <section className="card">
-      <Row title="边听边翻译"><Toggle label="边听边翻译" on={s.translate && app.ai} disabled={!app.ai} onChange={v => app.set({ translate: v })} /></Row>
+      <Row title="边听边翻译" help={app.ai ? undefined : app.canTranslate ? '没填 AI 接口时用浏览器自带的翻译，文字不离开这台电脑。' : '需要先填 AI 接口，或改用新版电脑版 Chrome。'}><Toggle label="边听边翻译" on={s.translate && app.canTranslate} disabled={!app.canTranslate} onChange={v => void app.setTranslate(v)} /></Row>
       <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文译英文，英文译中文</option><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
-      <label className="stack">翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>
+      {app.ai && <label className="stack">翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>}
     </section>
     {edit && <EditTemplate t={edit} onClose={() => setEdit(undefined)} />}
   </>

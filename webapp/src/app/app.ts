@@ -21,7 +21,8 @@ import { active, key as termKey, parseFile, readTerms, SAMPLE_CATEGORY, SAMPLE_W
 import { blend, create, match, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
-import { DEFAULTS, targetFor, type Settings } from './settings.ts'
+import { localTranslation, translateHere, translator } from './localtranslate.ts'
+import { DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
 import { FolderExport } from './folder.ts'
 import type { Live } from './live.ts'
 
@@ -73,8 +74,7 @@ export class App {
   async start(): Promise<void> {
     try {
       this.db = await Db.open()
-      const saved = await this.db.get<Partial<Settings>>('settings')
-      this.settings = { ...DEFAULTS, ...saved, ai: { ...DEFAULTS.ai, ...saved?.ai } }
+      this.settings = restore(await this.db.get<Partial<Settings>>('settings'))
       const terms = await this.db.get<Term[]>('vocabulary')
       this.vocabulary.terms = terms ?? SAMPLE_WORDS.map(word => ({ word, heard: [], source: 'user', fixes: 0, category: SAMPLE_CATEGORY }))
       this.vocabulary.onChange = () => { void this.db.set('vocabulary', this.vocabulary.terms); this.live?.words(); this.changed() }
@@ -535,7 +535,7 @@ export class App {
 
   tickNotes(id: string): void {
     const s = this.get(id)
-    if (!s || !this.settings.autoNotes || !this.ai || this.noting.has(id)) return
+    if (!s || this.settings.notesWhen !== 'live' || !this.ai || this.noting.has(id)) return
     const n = s.notes
     if (s.lines.length <= (n?.covered ?? 0)) return
     const since = (Date.now() - this.lastNotes) / 1000
@@ -560,9 +560,9 @@ export class App {
 
   async settle(id: string): Promise<void> {
     await this.saveNow(id)
-    if (this.ai && this.get(id)?.lines.length) {
+    if (this.ai && this.settings.notesWhen !== 'off' && this.get(id)?.lines.length) {
       if (labels(this.get(id)!).any) await this.guessNames(id)
-      if (this.settings.autoNotes) await this.makeNotes(id, 'final')
+      await this.makeNotes(id, 'final')
     }
     this.folder.note(id)
   }
@@ -572,13 +572,33 @@ export class App {
   translateProblem?: string
   private paused = 0
 
+  get canTranslate(): boolean { return this.ai || localTranslation }
+
+  async setTranslate(on: boolean): Promise<void> {
+    if (!on) { this.set({ translate: false }); return }
+    this.translateProblem = undefined
+    if (await this.prepareTranslation()) this.set({ translate: true })
+  }
+
+  private async prepareTranslation(): Promise<boolean> {
+    if (this.ai) return true
+    const { target } = this.settings
+    const pairs = [['zh', 'en'], ['en', 'zh']].filter(p => target === 'auto' || p[1] === target.split('-')[0])
+    try {
+      let told = false
+      for (const [from, to] of pairs) await translator(from, to, done => { if (!told && done < 1) { told = true; this.say('正在下载翻译组件，只需要下载一次') } })
+      return true
+    } catch (e) { this.fail(e); return false }
+  }
+
   translate(id: string, line: string): void {
-    if (!this.ai) return
+    if (!this.canTranslate) return
     this.waiting.push({ id, line, tries: 0 })
     this.pump()
   }
 
-  translateAll(id: string): void {
+  async translateAll(id: string): Promise<void> {
+    if (!(await this.prepareTranslation())) return
     const s = this.get(id)
     if (!s) return
     const todo = s.lines.filter(l => !l.dst && !sameLanguage(l.srcLang, targetFor(this.settings, l.srcLang)))
@@ -606,6 +626,14 @@ export class App {
     const target = targetFor(this.settings, l.srcLang)
     const text = shown(l)
     if (sameLanguage(l.srcLang, target)) return
+    if (!this.ai) {
+      try {
+        const dst = (await translateHere(text, l.srcLang, target)).trim()
+        this.translateProblem = undefined
+        this.updateLine(job.id, job.line, x => (shown(x) === text && dst ? { ...x, dst, dstLang: target } : x))
+      } catch (e) { this.waiting = []; this.translateProblem = (e as Error).message }
+      return
+    }
     const who = labels(s)
     const near = (a: number, b: number) => s.lines.slice(Math.max(0, a), b).map(x => `${who.name(x)}: ${shown(x)}`)
     try {

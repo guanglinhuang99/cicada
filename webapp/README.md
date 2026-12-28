@@ -61,6 +61,10 @@ npm run models -- --out /srv/cicada-web/models   # 直接放到已部署的目�
 
 在“设置 › AI 服务”里填 OpenAI 兼容接口的地址、Key 和模型。接口必须允许网页跨域访问。Key 只存在这个浏览器里，不会写进会议记录和导出文件。
 
+不填 AI 接口也能翻译：用 Chrome 自带的翻译，第一次使用时下载组件，之后在本机翻译。写纪要仍然需要 AI 接口。
+
+“自动写纪要”有三个选项：边开会边写（约每 45 秒更新一次）、只在会后写（默认）、不自动写。选“不自动写”时，会后也不会自动猜说话人的名字。“边听边翻译”默认关闭，打开后每句话都会请求一次接口。所以按默认设置，开会时不会请求 AI 接口。
+
 ## 测试报告
 
 2026-12-28，用真实模型和真实录音在真实浏览器里跑：Linux 上的 Chrome 158，Mac mini（M4，macOS 27）上的 Chrome 159。
@@ -75,19 +79,21 @@ npm run models -- --out /srv/cicada-web/models   # 直接放到已部署的目�
 | 跨录音认人 | 通过。登记一人后，另外 3 段录音里都提示了姓名（相似度 0.58 至 0.68，只提示，不自动改名） |
 | 没登记的人 | 通过。另外两人没有被误认 |
 | 长录音 | 1 小时 8 人英文录音在 Mac mini 上 3.6 分钟处理完，人数正确。**没有连续开着页面实录一小时** |
+| 占用和快慢 | Mac mini（M4）上实时转写中文，录一路约占 0.9 个处理器核心，两路约 1.4 个，内存约 750 MB，文字基本不落后。在一台 2.1 GHz 的旧服务器上模拟慢电脑，录一路最多慢 1.6 秒，两路最多慢 6 秒。每项各测了 3 分钟，两路是把同一段录音错开后同时识别 |
 | 刷新和异常关闭 | 通过。强行结束浏览器后，录音和文字都能找回 |
 | 离线 | 通过。断网后能打开、回放、重新转写 |
-| 导出和历史 | 通过。能读原版 Mac 和 Linux 导出的 `session.json`，Markdown 与原版样例一致 |
+| 不填 AI 接口的翻译 | 通过。在 Mac 上的 Chrome 159 里跑通边听边译和翻译全文，中译英。Linux 上的 Chrome 158 用不了；Windows 和 Edge 未实测 |
+| 导出和历史 | 通过。Word 文件用 macOS 自带程序打开核对过，没有用 Word 本身打开。能读原版 Mac 和 Linux 导出的 `session.json`，Markdown 与原版样例一致 |
 | 不同窗口大小 | 通过。1720、1280、900、390 四种宽度，浅色和深色 |
 | AI 接口 | 用真实接口跑通边开会边写纪要和翻译、会后五种模板和自定义模板、点纪要回到原文；Key 错误、跨域、服务器出错、断网都有说明，不影响录音和文字。测试接口不允许跨域，经本机转发 |
 
-重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音。
+重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
 
 ### 已知限制
 
 - 网页要一直开着。关掉网页或电脑睡眠就停止录音，已录的内容会保留。
 - 浏览器每次都要求重新选择共享窗口，不能自动选中 Teams。
-- 慢电脑上同时录两路，文字可能晚几秒，说话人会等到会后再区分；录音不受影响。
+- 慢电脑会自动改用省力的识别方式，同时录两路时文字仍可能晚几秒，个别专有名词更容易错，会后可以重新转写；说话人会等到会后再区分。录音不受影响。
 - 只说一两句话的人、声音很像的人可能分错。填上说话人数会更准，也可以手动合并或改名。
 - 金额、日期、评级、利率、百分比只提示，不自动改；重要数字请点原文听录音核对。
 - 会议存在浏览器里，清除网站数据会一起删掉。重要会议请导出，或设置自动存到文件夹。
@@ -109,21 +115,21 @@ npm run models -- --out /srv/cicada-web/models   # 直接放到已部署的目�
 | 区分说话人、改名、合并、改单段归属 | 已实现并验证 |
 | 记住声音、跨会议认人 | 已实现并验证 |
 | 会中和会后 AI 纪要、五种模板、自定义模板 | 已实现并验证 |
-| 边听边译、整场翻译、双语对照 | 已实现并验证 |
+| 边听边译、整场翻译、双语对照 | 已实现并验证；不填 AI 接口时用 Chrome 自带的翻译 |
 | 全屏字幕、字幕小窗 | 已实现并验证 |
 | 不抢焦点、共享屏幕时隐藏的悬浮字幕 | 浏览器限制，用字幕小窗代替；共享整个屏幕时对方看得到 |
 | 历史会议、搜索、回放、重新转写 | 已实现并验证 |
 | 导入录音（WAV、MP3、M4A、AAC、WebM、OGG、FLAC） | 已实现并验证 |
-| 导出 Markdown、JSON、录音 | 已实现并验证 |
+| 导出 Markdown、Word、JSON、录音 | 已实现并验证 |
 | 导出 TXT、SRT | 已实现并验证（格式由单元测试核对） |
 | 自动存到文件夹 | 已实现但待实测（写入和改名已验证，系统选文件夹的窗口没有自动测试） |
 | 替你说话（同声传译到会议里） | 未实现，网页不能安装虚拟麦克风 |
 | 菜单栏、全局快捷键、发现会议自动提醒 | 浏览器限制 |
-| 分享会议链接 | 未实现，它需要服务器 |
+| 分享会议 | 部分实现：可导出单个网页文件发给别人；在线链接需要服务器，没有做 |
 | 英、日、韩界面 | 未实现，只有中文界面 |
 
 ## 来源和许可证
 
 界面、提示词和文件格式来自 [Cicada](https://github.com/wquguru/cicada)（Apache-2.0）。识别程序来自 [TinyASR](https://github.com/dkaraush/tinyasr)（GPL-3.0），因此**网页版整体按 GPL-3.0 分发**：把它提供给别人时，要同时提供这份源码。声纹模型来自 WeSpeaker（CC BY 4.0），声音检测来自 Silero VAD（MIT），另用到 ONNX Runtime Web、React（MIT）和 Mediabunny（MPL-2.0）。完整文本在构建后的 `licenses.txt`，也能在“设置 › 关于”里打开。
 
-对 TinyASR 的修改在 `native/tinyasr.patch`：热词最多 1000 个并支持单个字和英文缩写；中文连续说话时及时定下完整的句子，不在数字中间切开。改动后用 `native/build.sh` 重新编译（需要 Rust）。
+对 TinyASR 的修改在 `native/tinyasr.patch`：热词最多 1000 个并支持单个字和英文缩写；中文连续说话时及时定下完整的句子，不在数字中间切开；开会途中可以切换到省力的识别方式。改动后用 `native/build.sh` 重新编译（需要 Rust）。
