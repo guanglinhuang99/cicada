@@ -171,10 +171,10 @@ index b207410..3a34a4e 100644
      let s = raw.trim_start_matches(|c: char| matches!(c, '@' | '#' | '(' | '[' | '{' | '"' | '\'' | '«' | '“' | '—' | '–' | '-'));
      s.trim_end_matches(|c: char| !c.is_alphanumeric())
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..f004000 100644
+index 4d4f8cc..29ac6f1 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -486,6 +486,36 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+@@ -486,6 +486,45 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
      s.s.set_context(&sources, score);
  }
  
@@ -195,6 +195,15 @@ index 4d4f8cc..f004000 100644
 +    if let Some(f) = unsafe { f.as_mut() } {
 +        let list: Vec<&str> = unsafe { text(phrases) }.lines().filter(|l| !l.trim().is_empty()).collect();
 +        f.f.set_context_phrases(&list, score);
++    }
++}
++
++/// Turn the CPU saving mode of a live session on or off (see `low_cpu` in tinyasr_session_new).
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_low_cpu(s: *mut CSession, low_cpu: i32) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.set_low_cpu(low_cpu != 0);
 +    }
 +}
 +
@@ -279,7 +288,7 @@ index d9b2588..672dc63 100644
      /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
      /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..d9e5ee4 100644
+index 21ba657..07b00bf 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -12,11 +12,11 @@ use alloc::string::String;
@@ -305,7 +314,19 @@ index 21ba657..d9e5ee4 100644
  /// Re-decoded length that forces a cut at the longest pause.
  pub(crate) const CAP: i64 = 20 * SR;
  /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
-@@ -243,7 +243,7 @@ impl<'m> Session<'m> {
+@@ -167,6 +167,11 @@ impl<'m> Session<'m> {
+         self.m.code(self.lang)
+     }
+ 
++    /// Turn the CPU saving mode on or off from the next audio on.
++    pub fn set_low_cpu(&mut self, on: bool) {
++        self.opt.low_cpu = on;
++    }
++
+     /// Feed 16 kHz audio (any length); returns what changed.
+     pub fn push(&mut self, x: &[f32]) -> Vec<Event> {
+         let m = self.m;
+@@ -243,7 +248,7 @@ impl<'m> Session<'m> {
      }
  
      fn stream_words(&self) -> Vec<W> {
@@ -314,7 +335,7 @@ index 21ba657..d9e5ee4 100644
      }
  
      /// Frames [a, b) of the kept buffer, with their voiced flags. Clamped: at a sentence end the current frame's
-@@ -272,7 +272,8 @@ impl<'m> Session<'m> {
+@@ -272,7 +277,8 @@ impl<'m> Session<'m> {
          self.aud0 += k as i64 * FR;
          // stream tokens before that too, up to a word start (the words after it come out the same)
          let first = |t: &Token| t.frame as i64 * FR >= keep;
@@ -324,7 +345,7 @@ index 21ba657..d9e5ee4 100644
          if let Some(j) = self.stoks.iter().position(first).and_then(|i| (1..=i).rev().find(|&j| word(&self.stoks[j]))) {
              self.stoks.drain(..j);
              self.ntok = self.ntok.saturating_sub(j);
-@@ -379,7 +380,7 @@ impl<'m> Session<'m> {
+@@ -379,7 +385,7 @@ impl<'m> Session<'m> {
          self.gap = mult * secs * SR as f64;
          // output frames are 40 ms = one input frame: back to the original timeline
          let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
@@ -333,7 +354,7 @@ index 21ba657..d9e5ee4 100644
          let prev = core::mem::take(&mut self.open);
          // the left context's own words are dropped
          let o0 = self.open0 as f64 / SR as f64 - 0.02;
-@@ -401,7 +402,7 @@ impl<'m> Session<'m> {
+@@ -401,7 +407,7 @@ impl<'m> Session<'m> {
              self.heard = self.frames(a, b).1.iter().filter(|v| **v).count();
          }
          self.sure = open.iter().filter(|w| near(w, &prev)).cloned().collect();
@@ -342,7 +363,7 @@ index 21ba657..d9e5ee4 100644
          self.prev_ends = core::mem::replace(&mut self.open_ends, ends);
          self.open = open;
          self.full_at = b * FR;
-@@ -448,18 +449,26 @@ impl<'m> Session<'m> {
+@@ -448,18 +454,26 @@ impl<'m> Session<'m> {
          // a sentence end that the next sentence has already followed, once the re-decode heard SURE of audio after it
          // and the one before wrote it there too (one over a short stretch can end a sentence at a pause that more
          // audio shows to go on; the open text is on screen either way)

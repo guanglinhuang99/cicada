@@ -23,11 +23,17 @@ export type Reply =
 const post = (m: Reply) => self.postMessage(m)
 const SPIN = 2000
 const STACK = 1 << 20
+const CALM_THREADS = 2
+const CALM = { audio: 10, longest: 0.5 }
+const SLOW = { push: 1.5, times: 2 }
 
 let asr: TinyAsr
 let loaded = ''
 let lid = 0
 let file: FileSession | undefined
+let pool: ThreadPool | undefined
+let low = false
+const pace = { audio: 0, longest: 0, slow: 0, calm: false }
 const live = new Map<string, { s: LiveSession; offset: number; heard: number }>()
 
 async function wasm(url: string): Promise<BufferSource> {
@@ -40,17 +46,18 @@ async function threaded(mod: WebAssembly.Module, threads: number): Promise<TinyA
   const memory = new WebAssembly.Memory({ initial: 1024, maximum: 16384, shared: true })
   const ctl = new Int32Array(new SharedArrayBuffer(64))
   let run: (...a: number[]) => number = () => 0
-  const helpers = threads - 1
-  const pool: ThreadPool = {
+  let active = threads
+  const p: ThreadPool = {
     memory, threads,
+    use: n => { active = Math.min(n, threads); Atomics.store(ctl, 6, active); Atomics.notify(ctl, 6) },
     parallelFor: (n, task, ctx) => {
       ctl[1] = n; ctl[4] = task; ctl[5] = ctx
-      Atomics.store(ctl, 2, 0); Atomics.store(ctl, 3, 0); Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0)
+      Atomics.store(ctl, 2, 0); Atomics.store(ctl, 3, 0); Atomics.store(ctl, 0, ((ctl[0] >> 3) + 1) << 3 | active); Atomics.notify(ctl, 0)
       for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; run(task, ctx, i) }
-      for (let k = 0, d = 0; (d = Atomics.load(ctl, 3)) < helpers; k++) if (k > SPIN) Atomics.wait(ctl, 3, d, 1)
+      for (let k = 0, d = 0; (d = Atomics.load(ctl, 3)) < active - 1; k++) if (k > SPIN) Atomics.wait(ctl, 3, d, 1)
     },
   }
-  const a = await TinyAsr.create(mod, pool)
+  const a = await TinyAsr.create(mod, p)
   const x = a.raw as unknown as Record<string, ((...a: number[]) => number) & { value: number }>
   run = x.tinyasr_web_task
   const workers: Worker[] = []
@@ -58,15 +65,16 @@ async function threaded(mod: WebAssembly.Module, threads: number): Promise<TinyA
     await new Promise<void>((ok, no) => {
       let up = 0
       setTimeout(() => no(new Error('线程没有启动')), 10000)
-      for (let k = 0; k < helpers; k++) {
+      for (let k = 0; k < threads - 1; k++) {
         const w = new Worker(new URL('./pool.worker.ts', import.meta.url), { type: 'module' })
         workers.push(w)
         w.onerror = e => { e.preventDefault(); no(new Error('线程启动失败')) }
-        w.onmessage = () => { if (++up === helpers) ok() }
-        w.postMessage({ mod, memory, ctl, top: x.tinyasr_alloc(STACK) + STACK, tls: x.tinyasr_alloc(x.__tls_size.value), spin: SPIN })
+        w.onmessage = () => { if (++up === threads - 1) ok() }
+        w.postMessage({ mod, memory, ctl, index: k + 1, top: x.tinyasr_alloc(STACK) + STACK, tls: x.tinyasr_alloc(x.__tls_size.value), spin: SPIN })
       }
     })
   } catch (e) { workers.forEach(w => w.terminate()); throw e }
+  pool = p
   return a
 }
 
@@ -104,6 +112,20 @@ const shift = (events: AsrEvent[], by: number): AsrEvent[] => {
   return events.map(e => (e.type === 'partial' ? { ...e, open: w(e.open), tail: w(e.tail) } : e.type === 'eou' ? { ...e, at: e.at + by } : { ...e, words: w(e.words) }))
 }
 
+function keepPace(audio: number, took: number): void {
+  pace.audio += audio
+  pace.longest = Math.max(pace.longest, took)
+  if (took > SLOW.push) pace.slow++
+  if (!low && pace.slow >= SLOW.times) {
+    low = true
+    pool?.use(pool.threads)
+    for (const x of live.values()) x.s.setLow(true)
+  } else if (!low && !pace.calm && pace.audio >= CALM.audio) {
+    pace.calm = true
+    if (pace.longest < CALM.longest) pool?.use(CALM_THREADS)
+  }
+}
+
 async function handle(m: Request): Promise<unknown> {
   switch (m.type) {
     case 'init': return init(m.base, m.threads)
@@ -112,15 +134,19 @@ async function handle(m: Request): Promise<unknown> {
     case 'open': {
       await load(m.lang)
       live.get(m.name)?.s.free()
-      live.set(m.name, { s: asr.session(m.lang, m.phrases, m.score), offset: m.offset, heard: m.offset })
+      live.set(m.name, { s: asr.session(m.lang, m.phrases, m.score, low), offset: m.offset, heard: m.offset })
       return
     }
     case 'phrases': for (const x of live.values()) x.s.setPhrases(m.phrases, m.score); return
     case 'push': {
       const x = live.get(m.name)
       if (!x) return
-      x.heard += m.pcm.length / 16000
-      post({ type: 'events', name: m.name, events: shift(x.s.push(m.pcm), x.offset), heard: x.heard })
+      const seconds = m.pcm.length / 16000
+      x.heard += seconds
+      const from = performance.now()
+      const events = shift(x.s.push(m.pcm), x.offset)
+      keepPace(seconds, (performance.now() - from) / 1000)
+      post({ type: 'events', name: m.name, events, heard: x.heard })
       return
     }
     case 'close': {

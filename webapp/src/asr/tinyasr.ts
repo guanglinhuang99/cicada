@@ -8,6 +8,7 @@ export type AsrEvent =
 export interface ThreadPool {
   memory: WebAssembly.Memory
   threads: number
+  use: (threads: number) => void
   parallelFor: (n: number, task: number, ctx: number) => void
 }
 
@@ -98,13 +99,14 @@ export class TinyAsr {
     return this.withText(lang, l => this.withText(phrase, p => this.x.tinyasr_phrase_tokens(this.models, l, p)))
   }
 
-  session(lang: string, phrases: string[], score: number): LiveSession {
+  session(lang: string, phrases: string[], score: number, low: boolean): LiveSession {
     const h = this.withText(lang, l => this.create((err, n) =>
-      this.x.tinyasr_session_new(this.models, l, this.x.tinyasr_clock(), BEAM, 0, err, n)))
+      this.x.tinyasr_session_new(this.models, l, this.x.tinyasr_clock(), BEAM, Number(low), err, n)))
     const setPhrases = (p: string[], s: number) => this.withText(p.join('\n'), t => { this.x.tinyasr_session_set_phrases(h, t, s) })
     setPhrases(phrases, score)
     return {
       setPhrases,
+      setLow: on => { this.x.tinyasr_session_set_low_cpu(h, Number(on)) },
       push: pcm => JSON.parse(this.read(this.withPcm(pcm, p => this.x.tinyasr_session_push(h, p, pcm.length)))) as AsrEvent[],
       finish: () => {
         const ev = JSON.parse(this.read(this.x.tinyasr_session_finish(h))) as AsrEvent[]
@@ -148,6 +150,7 @@ export class TinyAsr {
 
 export interface LiveSession {
   setPhrases(phrases: string[], score: number): void
+  setLow(on: boolean): void
   push(pcm: Float32Array): AsrEvent[]
   finish(): AsrEvent[]
   free(): void

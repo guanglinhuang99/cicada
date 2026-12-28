@@ -1,4 +1,4 @@
-interface Start { mod: WebAssembly.Module; memory: WebAssembly.Memory; ctl: Int32Array<SharedArrayBuffer>; top: number; tls: number; spin: number }
+interface Start { mod: WebAssembly.Module; memory: WebAssembly.Memory; ctl: Int32Array<SharedArrayBuffer>; index: number; top: number; tls: number; spin: number }
 
 self.onmessage = (ev: MessageEvent<Start>) => {
   const w = ev.data
@@ -11,6 +11,7 @@ self.onmessage = (ev: MessageEvent<Start>) => {
   for (;;) {
     for (let k = 0; Atomics.load(ctl, 0) === seen; k++) if (k > w.spin) Atomics.wait(ctl, 0, seen)
     seen = Atomics.load(ctl, 0)
+    if (w.index >= (seen & 7)) { Atomics.wait(ctl, 6, seen & 7); continue }
     const n = ctl[1]
     const task = ctl[4]
     const ctx = ctl[5]
