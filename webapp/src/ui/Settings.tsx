@@ -1,0 +1,265 @@
+import { useEffect, useRef, useState } from 'react'
+import { useApp } from '../app/app.ts'
+import { LANGUAGES, MODELS } from '../asr/catalog.ts'
+import * as models from '../asr/modelstore.ts'
+import { Capture, openMic } from '../audio/capture.ts'
+import { displayTitle, type Session } from '../core/models.ts'
+import { chat, endpoint } from '../core/llm.ts'
+import { TEMPLATES, type Template } from '../core/notes.ts'
+import { active, parseText, SAMPLE_CATEGORY, SAMPLE_WORDS, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
+import { normalized, sum } from '../voice/cluster.ts'
+import { FolderExport } from '../app/folder.ts'
+import { AudioCheck } from './AudioCheck.tsx'
+import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
+
+export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['about', '关于']]
+
+function General() {
+  const app = useApp()
+  const s = app.settings
+  return <>
+    <section className="card">
+      <Row title="外观"><Segmented label="外观" value={s.theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={v => app.set({ theme: v })} /></Row>
+      <Row title="会议语言"><select aria-label="会议语言" value={s.language} onChange={e => app.set({ language: e.target.value })}>{LANGUAGES.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Row>
+    </section>
+    <h3>录音</h3>
+    <section className="card">
+      <Row title="消除回声" help="外放时，减少麦克风里对方的声音。现场会议不使用。"><Toggle label="消除回声" on={s.echo} onChange={v => app.set({ echo: v })} /></Row>
+      <Row title="降噪"><Toggle label="降噪" on={s.noise} onChange={v => app.set({ noise: v })} /></Row>
+      <Row title="去掉重复的话" help="对方的话被麦克风再录到一次时，只保留一份文字。"><Toggle label="去掉重复的话" on={s.dedupe} onChange={v => app.set({ dedupe: v })} /></Row>
+      <Row title="区分说话人"><Toggle label="区分说话人" on={s.voices} onChange={v => app.set({ voices: v })} /></Row>
+    </section>
+    <h3>存到文件夹</h3>
+    <section className="card">
+      {FolderExport.supported ? <Row title={app.folder.dir ? app.folder.dir.name : '会议结束后自动存一份 Markdown'} help={app.folder.state === 'ask' ? '浏览器重新打开后，需要再允许一次。' : app.folder.state === 'missing' ? '找不到这个文件夹了，请重新选择。' : app.folder.dir ? '会议有改动时会自动更新文件。' : '也可以选笔记软件（如 Obsidian）的文件夹。'}>
+        {app.folder.state === 'ask' && <button type="button" className="primary" onClick={() => void app.folder.allow().catch(app.fail)}>允许</button>}
+        {app.folder.state === 'ok' && <button type="button" onClick={() => app.folder.all()}>以前的会议也存</button>}
+        <button type="button" onClick={() => void app.folder.choose().catch(app.fail)}>{app.folder.dir ? '更换' : '选择文件夹'}</button>
+        {app.folder.dir && <button type="button" onClick={() => void app.folder.off()}>关闭</button>}
+      </Row> : <Row title="这个浏览器不能写入文件夹" help="请用 Chrome 或 Edge，或在会议里手动导出。" />}
+    </section>
+  </>
+}
+
+function EditWord({ term, onClose }: { term: Term; onClose: () => void }) {
+  const app = useApp()
+  const [word, setWord] = useState(term.word)
+  const [heard, setHeard] = useState(term.heard.join('、'))
+  const [category, setCategory] = useState(term.category ?? '')
+  const [bad, setBad] = useState('')
+  const go = () => {
+    if (word.trim() !== term.word && !app.vocabulary.rename(term.word, word)) { setBad('这个词已经有了，或超过 40 个字'); return }
+    app.vocabulary.update(word.trim(), { heard: heard.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean), category: category.trim() || undefined, source: 'user' })
+    void app.checkWords([word.trim()]).catch(() => {})
+    onClose()
+  }
+  return <Modal title="编辑词" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>词<input value={word} onChange={e => setWord(e.target.value)} /></label><label>常被听成<input value={heard} onChange={e => setHeard(e.target.value)} placeholder="用顿号隔开，出现时自动改正" /></label><label>分类<input value={category} onChange={e => setCategory(e.target.value)} list="categories" /></label></div>{bad && <p className="alert">{bad}</p>}<footer><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!word.trim()}>保存</button></footer></form></Modal>
+}
+
+function Words() {
+  const app = useApp()
+  const v = app.vocabulary
+  const [q, setQ] = useState('')
+  const [cat, setCat] = useState('')
+  const [text, setText] = useState('')
+  const [edit, setEdit] = useState<Term>()
+  const [paste, setPaste] = useState(false)
+  const [wipe, setWipe] = useState(false)
+  const cats = [...new Set(v.terms.map(t => t.category).filter((x): x is string => !!x))]
+  const shown = v.terms.filter(t => (!cat || t.category === cat) && (!q || [t.word, ...t.heard].some(x => x.toLowerCase().includes(q.toLowerCase()))))
+  useEffect(() => { void app.checkWords(v.terms.map(t => t.word)).catch(() => {}) }, [v.terms.length])
+  const add = () => { const list = parseText(text).map(t => ({ ...t, category: cat || t.category })); if (!list.length) return; const r = v.add(list); setText(''); setPaste(false); app.say(r.updated ? `新增 ${r.added} 个，已有 ${r.updated} 个` : `新增 ${r.added} 个词`) }
+  const on = shown.some(active)
+  const undo = (f: () => void, say: string) => { const old = v.terms; f(); app.say(say, { undo: () => v.restore(old) }) }
+  return <>
+    <section className="card">
+      <Row title="识别时优先听成这些词" help="听的时候就优先听成这些词，不是写完再替换。"><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
+      {app.settings.bias && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.score)} options={[['0.8', '低'], ['1.3', '适中'], ['2', '高']]} onChange={x => app.set({ score: Number(x) })} /></Row>}
+    </section>
+    <div className="tools">
+      <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
+      <select aria-label="分类" value={cat} onChange={e => setCat(e.target.value)}><option value="">全部分类</option>{cats.map(c => <option key={c}>{c}</option>)}</select>
+      <span className="grow" />
+      <button type="button" onClick={() => pick('.txt,.csv,.json', f => void Promise.all(f.map(x => app.importWords(x))).catch(app.fail), { multiple: true })}>导入</button>
+      <select aria-label="导出词库" value="" onChange={e => { const k = e.target.value; if (k === 'txt') save('词库.txt', writeTxt(shown)); if (k === 'csv') save('词库.csv', writeCsv(shown), 'text/csv'); if (k === 'json') save('vocabulary.json', writeTerms(shown), 'application/json') }}><option value="" disabled>导出</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option></select>
+    </div>
+    <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
+    {app.unencodable.size > 0 && v.terms.some(t => app.unencodable.has(t.word)) && <p className="alert">标红的词，识别模型不认识，不会优先听成它。可以换一种写法，或填上“常被听成”。</p>}
+    <section className="card words">
+      {shown.length > 0 && <div className="word all"><Toggle label="全部启用" on={on} onChange={x => v.updateAll(t => shown.includes(t), { enabled: x })} /><span className="grow">{shown.length} 个词</span><button type="button" className="link" onClick={() => setWipe(true)}>删除这些</button></div>}
+      {shown.map(t => <div className={`word ${active(t) ? '' : 'off'}`} key={t.word}><Toggle label={`启用 ${t.word}`} on={active(t)} onChange={x => v.update(t.word, { enabled: x })} /><button type="button" className="grow" onClick={() => setEdit(t)}><b className={app.unencodable.has(t.word) ? 'red' : ''}>{t.word}</b>{t.heard.length > 0 && <small>听成 {t.heard.join('、')}</small>}{t.category && <small className="cat">{t.category}</small>}</button><IconButton icon="trash" label={`删除 ${t.word}`} onClick={() => undo(() => v.remove([t.word]), `已删除「${t.word}」`)} /></div>)}
+      {!shown.length && <p className="empty">{q || cat ? '没有找到' : '还没有词'}</p>}
+    </section>
+    {!v.terms.some(t => t.category === SAMPLE_CATEGORY) && <button type="button" className="link" onClick={() => v.add(SAMPLE_WORDS.map(word => ({ word, heard: [], source: 'user', fixes: 0, category: SAMPLE_CATEGORY })))}>加回金融示例词</button>}
+    {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} />}
+    {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
+    {wipe && <Confirm title={`删除 ${shown.length} 个词？`} text="只删除现在列出来的词。" action="删除" onClose={() => setWipe(false)} onYes={() => undo(() => v.remove(shown.map(t => t.word)), '已删除')} />}
+    <datalist id="categories">{cats.map(c => <option key={c} value={c} />)}</datalist>
+  </>
+}
+
+function Enroll({ into, onClose }: { into?: { id: string; name: string }; onClose: () => void }) {
+  const app = useApp()
+  const [name, setName] = useState(into?.name ?? '')
+  const [consent, setConsent] = useState(false)
+  const [heard, setHeard] = useState(0)
+  const [state, setState] = useState<'idle' | 'on' | 'busy'>('idle')
+  const cap = useRef<Capture>(undefined)
+  const parts = useRef<Float32Array[]>([])
+  const loud = useRef(0)
+  useEffect(() => () => { void cap.current?.stop() }, [])
+  const start = async () => {
+    try {
+      const s = await openMic({ deviceId: app.settings.micId, echo: false, noise: app.settings.noise })
+      const c = await Capture.create()
+      cap.current = c
+      parts.current = []
+      loud.current = 0
+      c.onBlock = b => { let e = 0; for (const x of b.mic) e += x * x; if (Math.sqrt(e / b.mic.length) > 0.008) { loud.current += b.mic.length / 16000; parts.current.push(b.mic) } setHeard(loud.current) }
+      c.attach('mic', s)
+      setState('on')
+    } catch (e) { app.fail(e) }
+  }
+  const finish = async () => {
+    setState('busy')
+    await cap.current?.stop()
+    try {
+      const n = parts.current.reduce((a, p) => a + p.length, 0)
+      const all = new Float32Array(n)
+      let at = 0
+      for (const p of parts.current) { all.set(p, at); at += p.length }
+      const vs: Float32Array[] = []
+      for (let i = 0; i + 32000 <= n; i += 48000) { const v = await app.voiceClient().embed(all.slice(i, i + 48000)); if (v) vs.push(v) }
+      if (!vs.length) throw new Error('声音太短，请多说几句')
+      await app.saveProfile(name, normalized(sum(vs)), into?.id)
+      onClose()
+    } catch (e) { app.fail(e); setState('idle'); setHeard(0) }
+  }
+  return <Modal title={into ? `给「${into.name}」补充声音` : '录一段声音'} onClose={onClose}>
+    <p className="body">请本人用平常说话的声音说 10 秒以上，说什么都行。只保存声音特征，不保存这段录音。</p>
+    {!into && <div className="info"><label>姓名<input autoFocus value={name} onChange={e => setName(e.target.value)} disabled={state !== 'idle'} /></label></div>}
+    <label className="check"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={state !== 'idle'} />本人同意保存声纹</label>
+    {state !== 'idle' && <><progress value={Math.min(10, heard)} max={10} /><p className="help">{heard >= 10 ? '可以了，也可以多说几句' : `已听到 ${Math.floor(heard)} 秒说话声`}</p></>}
+    <footer><button type="button" onClick={onClose}>取消</button>{state === 'idle' ? <button type="button" className="primary" disabled={!consent || !name.trim()} onClick={() => void start()}>开始录</button> : <button type="button" className="primary" disabled={heard < 5 || state === 'busy'} onClick={() => void finish()}>{state === 'busy' ? '正在保存…' : '完成'}</button>}</footer>
+  </Modal>
+}
+
+function Voices() {
+  const app = useApp()
+  const [enroll, setEnroll] = useState<{ id: string; name: string } | true>()
+  const [wipe, setWipe] = useState<string | true>()
+  const [renaming, setRenaming] = useState<{ id: string; name: string }>()
+  const list = [...app.profiles].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  return <>
+    <section className="card"><Row title="跨会议认人" help="声音很接近时自动标上姓名，不确定时只提示。声纹只存在这个浏览器里。"><Toggle label="跨会议认人" on={app.settings.memory} onChange={v => app.set({ memory: v })} /></Row></section>
+    <div className="tools"><h3>声纹库</h3><span className="grow" /><button type="button" onClick={() => setEnroll(true)}><Icon name="mic" size={14} />录一段声音</button>{list.length > 0 && <button type="button" onClick={() => setWipe(true)}>清空</button>}</div>
+    <section className="card words">
+      {list.map(p => <div className="word" key={p.id}>
+        {renaming?.id === p.id ? <form className="grow name" onSubmit={e => { e.preventDefault(); if (renaming.name.trim()) void app.editProfile(p.id, { name: renaming.name.trim() }); setRenaming(undefined) }}><input autoFocus aria-label="姓名" value={renaming.name} onChange={e => setRenaming({ id: p.id, name: e.target.value })} /><button className="primary">改名</button></form>
+          : <span className="grow"><b>{p.name}</b><small>{p.sampleCount} 段声音 · {new Date(p.createdAt).toLocaleDateString('zh-CN')} 保存</small></span>}
+        <IconButton icon="edit" label={`给 ${p.name} 改名`} onClick={() => setRenaming({ id: p.id, name: p.name })} /><IconButton icon="mic" label={`给 ${p.name} 补充声音`} onClick={() => setEnroll({ id: p.id, name: p.name })} /><IconButton icon="trash" label={`删除 ${p.name}`} onClick={() => setWipe(p.id)} />
+      </div>)}
+      {!list.length && <p className="empty">还没有保存声纹。可以在这里录一段，也可以在会议里点说话人的名字保存。</p>}
+    </section>
+    {enroll && <Enroll into={enroll === true ? undefined : enroll} onClose={() => setEnroll(undefined)} />}
+    {wipe && <Confirm title={wipe === true ? '清空声纹库？' : `删除「${app.profiles.find(p => p.id === wipe)?.name}」的声纹？`} text="以后的会议不会再自动认出，已经填好的名字不受影响。" action="删除" onClose={() => setWipe(undefined)} onYes={() => void app.dropProfiles(wipe === true ? undefined : [wipe]).catch(app.fail)} />}
+  </>
+}
+
+function EditTemplate({ t, onClose }: { t: Template; onClose: () => void }) {
+  const app = useApp()
+  const [name, setName] = useState(t.name)
+  const [sections, setSections] = useState(t.sections.join('\n'))
+  const [rules, setRules] = useState(t.rules)
+  const others = app.settings.templates.filter(x => x.id !== t.id)
+  const go = () => { app.set({ templates: [...others, { id: t.id, custom: true, name: name.trim(), sections: [...new Set(sections.split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 12), rules: rules.trim() }] }); onClose() }
+  return <Modal title="纪要模板" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>名称<input autoFocus value={name} onChange={e => setName(e.target.value)} /></label><label>额外栏目<textarea rows={5} value={sections} onChange={e => setSections(e.target.value)} placeholder={'一行一个，例如：\n主要风险\n待确认事项'} /></label><label>写法要求<textarea rows={4} value={rules} onChange={e => setRules(e.target.value)} placeholder="例如：每条风险写明涉及的主体和金额" /></label></div><p className="help">摘要、议题、结论、待办和术语每个模板都有。</p><footer>{t.custom && <button type="button" className="danger" onClick={() => { app.set({ templates: others, template: app.settings.template === t.id ? 'cicada' : app.settings.template }); onClose() }}>删除</button>}<span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!name.trim()}>保存</button></footer></form></Modal>
+}
+
+function Ai() {
+  const app = useApp()
+  const s = app.settings
+  const [test, setTest] = useState<{ ok?: boolean; text: string }>()
+  const [show, setShow] = useState(false)
+  const [edit, setEdit] = useState<Template>()
+  const ai = (c: Partial<typeof s.ai>) => { setTest(undefined); app.set({ ai: { ...app.settings.ai, ...c } }) }
+  const go = async () => {
+    setTest({ text: '正在连接…' })
+    const t = performance.now()
+    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 30 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
+  }
+  return <>
+    <section className="card info">
+      <label>接口地址<input type="url" value={s.ai.baseUrl} onChange={e => ai({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
+      <label>API Key<span className="name"><input type={show ? 'text' : 'password'} value={s.ai.key} onChange={e => ai({ key: e.target.value })} autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShow(!show)}>{show ? '隐藏' : '显示'}</button></span></label>
+      <label>模型<input value={s.ai.model} onChange={e => ai({ model: e.target.value })} autoComplete="off" spellCheck={false} /></label>
+      <label>写纪要用的模型<input value={s.ai.notesModel ?? ''} onChange={e => ai({ notesModel: e.target.value })} placeholder="不填就用上面的" autoComplete="off" spellCheck={false} /></label>
+      <div className="buttons"><button type="button" className="primary" disabled={!app.ai} onClick={() => void go()}>测试连接</button>{test && <span className={`tag ${test.ok === undefined ? '' : test.ok ? 'good' : 'bad'}`} role="status">{test.text}</span>}</div>
+      <p className="help">{s.ai.baseUrl ? `会请求 ${endpoint(s.ai.baseUrl)}。` : '支持 OpenAI 兼容接口。'}用 AI 时，会议文字会发给这个接口；录音和声纹不会发。Key 只存在这个浏览器里。</p>
+    </section>
+    <h3>纪要</h3>
+    <section className="card">
+      <Row title="自动写纪要" help="开会时持续更新，结束后再整理一遍。"><Toggle label="自动写纪要" on={s.autoNotes} onChange={v => app.set({ autoNotes: v })} /></Row>
+      <Row title="默认模板"><select aria-label="默认模板" value={s.template} onChange={e => app.set({ template: e.target.value })}>{[...TEMPLATES, ...s.templates].map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Row>
+      <Row title="纪要语言"><select aria-label="纪要语言" value={s.notesLanguage} onChange={e => app.set({ notesLanguage: e.target.value })}><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
+      <Row title="自定义模板">{s.templates.map(t => <button type="button" key={t.id} onClick={() => setEdit(t)}>{t.name}</button>)}<button type="button" onClick={() => setEdit({ id: crypto.randomUUID(), name: '', sections: [], rules: '' })}>新建</button></Row>
+      <label className="stack">写纪要的额外要求<textarea rows={2} value={s.notesExtra} onChange={e => app.set({ notesExtra: e.target.value })} placeholder="例如：金额统一写成亿元" /></label>
+    </section>
+    <h3>翻译</h3>
+    <section className="card">
+      <Row title="边听边翻译"><Toggle label="边听边翻译" on={s.translate && app.ai} disabled={!app.ai} onChange={v => app.set({ translate: v })} /></Row>
+      <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文译英文，英文译中文</option><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
+      <label className="stack">翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>
+    </section>
+    {edit && <EditTemplate t={edit} onClose={() => setEdit(undefined)} />}
+  </>
+}
+
+function Data() {
+  const app = useApp()
+  const [have, setHave] = useState<Set<string>>(new Set())
+  const [use, setUse] = useState<{ usage: number; quota: number }>()
+  const [sizes, setSizes] = useState<[Session, number][]>([])
+  const [drop, setDrop] = useState<Session>()
+  const [wipe, setWipe] = useState(false)
+  const look = async () => {
+    const got = new Set<string>()
+    for (const m of MODELS) if (await models.has(m.file)) got.add(m.file)
+    setHave(got)
+    const e = await navigator.storage?.estimate?.()
+    if (e) setUse({ usage: e.usage ?? 0, quota: e.quota ?? 0 })
+    setSizes([...await app.db.audioSizes()].flatMap(([id, n]): [Session, number][] => { const s = app.get(id); return s ? [[s, n]] : [] }).sort((a, b) => b[1] - a[1]).slice(0, 20))
+  }
+  useEffect(() => { void look() }, [app.downloads.size, app.sessions.size])
+  const get = (f: string) => void app.ensure([f]).then(look).catch(app.fail)
+  return <>
+    <h3>识别模型</h3>
+    <section className="card words">
+      {MODELS.map(m => { const p = app.downloads.get(m.file); return <div className="word" key={m.file}><span className="grow"><b>{m.name}</b><small>{have.has(m.file) ? `已下载 · 占用 ${megabytes(m.bytes)}` : `下载约 ${megabytes(m.download)}`}</small></span>
+        {p !== undefined ? <progress value={p} max={1} aria-label={`正在下载${m.name}`} /> : have.has(m.file) ? <><button type="button" onClick={() => void models.remove(m.file).then(() => get(m.file))}>重新下载</button><IconButton icon="trash" label={`删除${m.name}`} disabled={!!app.live} onClick={() => void models.remove(m.file).then(look)} /></> : <button type="button" onClick={() => get(m.file)}>下载</button>}</div> })}
+    </section>
+    <div className="buttons"><button type="button" onClick={() => pick('.gz,.tzf,.onnx,.bin', f => void (async () => { for (const x of f) app.say(`已导入「${await models.importFile(x)}」`); await look() })().catch(app.fail), { multiple: true })}>手动导入模型</button><button type="button" onClick={() => void app.ensure(MODELS.map(m => m.file)).then(look).catch(app.fail)}>全部下载</button></div>
+    <h3>存储空间</h3>
+    <section className="card words">
+      <Row title={use ? `已用 ${megabytes(use.usage)}` : '已用空间'} help={use?.quota ? `浏览器最多允许约 ${megabytes(use.quota)}` : undefined}><button type="button" disabled={!!app.live} onClick={() => setWipe(true)}>删除已下载的模型</button></Row>
+      {sizes.map(([s, n]) => <div className="word" key={s.id}><span className="grow"><b>{displayTitle(s)}</b><small>录音 {megabytes(n)}</small></span><button type="button" disabled={app.live?.id === s.id || app.jobs.has(s.id)} onClick={() => setDrop(s)}>删除录音</button></div>)}
+    </section>
+    <h3>从原版知了导入</h3>
+    <section className="card"><Row title="会议记录" help="选单个 session.json，或整个会议记录文件夹。"><button type="button" onClick={() => pick('.json', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { multiple: true })}>选文件</button><button type="button" onClick={() => pick('', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { folder: true })}>选文件夹</button></Row></section>
+    {drop && <Confirm title="只删录音？" text="文字和纪要保留。删掉后不能回放，也不能重新转写。" action="删除录音" onClose={() => setDrop(undefined)} onYes={() => void app.dropAudio(drop.id).then(look)} />}
+    {wipe && <Confirm title="删除已下载的模型？" text="已保存的会议不受影响。下次识别前需要重新下载模型。" action="清理" onClose={() => setWipe(false)} onYes={() => void models.removeAll().then(look)} />}
+  </>
+}
+
+const About = () => <section className="card about">
+  <p><b>知了网页版</b> {__VERSION__}</p>
+  <p>改自开源的知了（Cicada），感谢原作者。录音、转写和声纹都在这个浏览器里完成，没有统计和跟踪。</p>
+  <p>本网页整体按 GPL-3.0 发布，用到的开源组件：</p>
+  <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>TinyASR、tinylid：GPL-3.0，做过热词修改</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>
+  <p><a href="./licenses.txt" target="_blank" rel="noreferrer">许可证全文和源码说明</a></p>
+</section>
+
+export function Settings({ page, onPage }: { page: string; onPage: (p: string) => void }) {
+  const View = { general: General, words: Words, voices: Voices, ai: Ai, audio: AudioCheck, data: Data, about: About }[page] ?? General
+  return <div className="settings"><nav aria-label="设置">{PAGES.map(([k, n]) => <button type="button" key={k} aria-current={page === k} onClick={() => onPage(k)}>{n}</button>)}</nav><div className="scroll"><div className="settings-body"><h1>{PAGES.find(p => p[0] === page)?.[1]}</h1><View /></div></div></div>
+}

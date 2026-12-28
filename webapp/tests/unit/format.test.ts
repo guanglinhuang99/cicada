@@ -1,0 +1,52 @@
+import { readFileSync } from 'node:fs'
+import { expect, test } from 'vitest'
+import { fileName, frontmatter, markdown, quote, safeName, srt, stem, txt } from '../../src/core/export.ts'
+import { readSession, writeSession, type Session } from '../../src/core/models.ts'
+import { shown } from '../../src/core/correction.ts'
+import { parseFile, readTerms, writeCsv, writeTerms, writeTxt } from '../../src/core/vocabulary.ts'
+
+const dir = '../Tests/fixtures/folder-export/'
+const cases = JSON.parse(readFileSync(dir + 'cases.json', 'utf8'))
+const session = readSession(JSON.parse(readFileSync(dir + 'session.json', 'utf8')))
+
+test('和原版一样的文件头、文件名和转义', () => {
+  expect(frontmatter(session, cases.timeZone)).toBe(readFileSync(dir + 'frontmatter.md', 'utf8'))
+  expect(fileName(stem(session, cases.timeZone), () => false)).toBe(cases.fileName)
+  for (const [a, b] of cases.names) expect(safeName(a)).toBe(b)
+  for (const [name, want] of cases.stems) expect(stem({ ...session, title: name, renamed: true }, cases.timeZone)).toBe(want)
+  for (const [a, b] of cases.escapes) expect(quote(a)).toBe(b)
+  for (const c of cases.collisions) expect(fileName(c.stem, n => c.taken.includes(n))).toBe(c.want)
+})
+
+test('读写 Mac 版 session.json 不丢内容', () => {
+  for (const f of [dir + 'session.json', '../linux/tests/mac-fixes-session.json']) {
+    const raw = readFileSync(f, 'utf8')
+    const s = readSession(JSON.parse(raw))
+    expect(JSON.parse(writeSession(s))).toEqual(JSON.parse(raw))
+    expect(s.lines.length).toBeGreaterThan(0)
+    expect(s.lines.every(l => shown(l).length > 0)).toBe(true)
+  }
+  const raw = readFileSync('../linux/tests/mac-fixes-session.json', 'utf8')
+  expect(writeSession(readSession(JSON.parse(raw))).trim()).toBe(raw.trim())
+})
+
+test('导出 Markdown、TXT、SRT', () => {
+  const s: Session = {
+    id: 'a', title: '周会', renamed: true, startedAt: '2026-11-06T06:00:00Z', endedAt: '2026-11-06T06:10:00Z', hasAudio: false, voiceNames: { 0: '张三' },
+    lines: [{ id: '1', t: 12, speaker: 'them', voice: 0, src: '今天讨论一下信用风险的问题。', srcLang: 'zh-CN', dstLang: 'en', dst: 'Credit risk today.' }, { id: '2', t: 25, speaker: 'them', voice: 1, src: '目前有三个主体需要重点关注。', srcLang: 'zh-CN', dstLang: 'en' }],
+    notes: { summary: '讨论信用风险。', topics: [], conclusions: [], todos: [{ text: '核对名单', owner: '说话人2', due: '周五', support: 1, t: 25 }], terms: [], covered: 2, final: true },
+  }
+  expect(markdown(s)).toContain('**[00:12] 张三**  \n今天讨论一下信用风险的问题。\n> Credit risk today.\n')
+  expect(markdown(s)).toContain('- [ ] 核对名单（说话人2，周五）')
+  expect(markdown(s, 'notes')).not.toContain('文字记录')
+  expect(markdown(s, 'transcript')).not.toContain('## 纪要')
+  expect(txt(s)).toContain('00:00:12 张三：今天讨论一下信用风险的问题。')
+  expect(srt(s)).toContain('1\n00:00:12,000 --> 00:00:20,000\n[张三] 今天讨论一下信用风险的问题。\nCredit risk today.\n')
+})
+
+test('词库导入导出', () => {
+  const terms = [...parseFile('a.txt', '恒生O32 = 恒生波32、恒生欧32\n敞口'), ...parseFile('b.csv', '词,误听写法,分类,启用\r\n"A,B",甲、乙,机构,否')]
+  expect(terms.map(t => t.word)).toEqual(['恒生O32', '敞口', 'A,B'])
+  for (const back of [readTerms(JSON.parse(writeTerms(terms))), parseFile('x.csv', writeCsv(terms))]) expect(back.map(t => [t.word, t.heard, t.enabled ?? true])).toEqual(terms.map(t => [t.word, t.heard, t.enabled ?? true]))
+  expect(parseFile('x.txt', writeTxt(terms)).map(t => t.word)).toEqual(terms.map(t => t.word))
+})

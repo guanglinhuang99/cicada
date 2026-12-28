@@ -1,0 +1,30 @@
+name: webapp
+
+# Cicada Web (webapp/): types, unit tests and the build. Recognition and the pages are tested in a real browser by hand
+# (webapp/README.md).
+on:
+  push:
+    branches: [main]
+    paths: ["webapp/**", "Resources/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
+  pull_request:
+    paths: ["webapp/**", "Resources/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build

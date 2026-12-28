@@ -1,0 +1,414 @@
+diff --git a/src/context.rs b/src/context.rs
+index b207410..3a34a4e 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -19,6 +19,12 @@ pub const DEFAULT_CONTEXT_SCORE: f32 = 1.3;
+ /// Maximum number of extracted phrases kept in a context graph.
+ const MAX_PHRASES: usize = 32;
+ 
++/// Maximum number of explicit phrases kept by [`ContextGraph::from_phrases`].
++const MAX_EXPLICIT_PHRASES: usize = 1000;
++
++/// Longest explicit phrase, in tokens.
++const MAX_PHRASE_TOKENS: usize = 24;
++
+ #[derive(Clone, Debug)]
+ struct Node {
+     edges: Vec<(u32, u16)>, // sorted by token id
+@@ -48,32 +54,19 @@ impl ContextGraph {
+     }
+ 
+     /// Build a context graph from explicit phrases using `pieces` and `allowed_ids`.
+-    /// Returns `None` if none of the phrases encode into >= 2 valid tokens.
++    /// Returns `None` if none of the phrases can be encoded.
+     pub fn from_phrases(pieces: &[String], allowed_ids: &[u32], phrases: &[&str], score: f32) -> Option<Self> {
+         let score = if score > 0.0 && score.is_finite() { score } else { DEFAULT_CONTEXT_SCORE };
+         let bpe = BpeEncoder::new(pieces, allowed_ids);
+         let mut seqs: Vec<Vec<u32>> = Vec::new();
+-        for &raw in phrases.iter().take(MAX_PHRASES * 2) {
++        for &raw in phrases.iter().take(MAX_EXPLICIT_PHRASES) {
+             let trimmed = raw.trim();
+             if trimmed.is_empty() {
+                 continue;
+             }
+-            // Add original casing, lowercase, and title-case variants so cased models match mid-sentence & sentence-start.
+-            let mut variants: Vec<String> = Vec::with_capacity(3);
+-            variants.push(String::from(trimmed));
+-            let lower = to_lower(trimmed);
+-            if lower != trimmed {
+-                variants.push(lower.clone());
+-            }
+-            let titled = title_case(&lower);
+-            if titled != trimmed && titled != lower {
+-                variants.push(titled);
+-            }
+-            for v in variants {
+-                if let Some(ids) = bpe.encode_phrase(&v) {
+-                    if ids.len() >= 2 && ids.len() <= 12 && !seqs.contains(&ids) {
+-                        seqs.push(ids);
+-                    }
++            for ids in bpe.encode_variants(trimmed) {
++                if !seqs.contains(&ids) {
++                    seqs.push(ids);
+                 }
+             }
+         }
+@@ -83,6 +76,12 @@ impl ContextGraph {
+         Some(Self::from_token_seqs(&seqs, pieces.len(), score))
+     }
+ 
++    /// How many tokens an explicit phrase takes (its shortest encoding); 0 if the language's vocabulary cannot write it
++    /// or it is too long, so [`Self::from_phrases`] skips it.
++    pub fn phrase_tokens(pieces: &[String], allowed_ids: &[u32], phrase: &str) -> usize {
++        BpeEncoder::new(pieces, allowed_ids).encode_variants(phrase.trim()).iter().map(Vec::len).min().unwrap_or(0)
++    }
++
+     /// Build the Aho-Corasick automaton directly from token ID sequences (also used by unit tests).
+     pub(crate) fn from_token_seqs(seqs: &[Vec<u32>], vocab_size: usize, score: f32) -> Self {
+         let mut nodes = vec![Node { edges: Vec::new(), fail: 0, pending: 0.0, output: 0.0 }];
+@@ -229,6 +228,7 @@ struct BpeEncoder<'a> {
+     pieces: &'a [String],
+     allowed: Vec<u32>,
+     vocab_size: usize,
++    unspaced: bool, // the language writes words without spaces (Han, kana): a phrase can start inside a `▁` word
+ }
+ 
+ impl<'a> BpeEncoder<'a> {
+@@ -244,17 +244,25 @@ impl<'a> BpeEncoder<'a> {
+             .collect();
+         allowed.sort_unstable();
+         allowed.dedup();
+-        BpeEncoder { pieces, allowed, vocab_size: pieces.len().max(1) }
++        let unspaced = allowed.iter().any(|&id| pieces.get(id as usize).is_some_and(|p| p.chars().any(wide)));
++        BpeEncoder { pieces, allowed, vocab_size: pieces.len().max(1), unspaced }
+     }
+ 
+     /// Encode a single word (prepends SentencePiece `▁`) using DP to find the minimum-piece,
+     /// highest-frequency segmentation. Returns `None` if any byte cannot be covered.
+     fn encode_word(&self, word: &str) -> Option<Vec<u32>> {
++        self.encode(word, true)
++    }
++
++    /// [`Self::encode_word`], with or without the word-start `▁`.
++    fn encode(&self, word: &str, start: bool) -> Option<Vec<u32>> {
+         if word.is_empty() {
+             return None;
+         }
+         let mut s = String::with_capacity(word.len() + 3);
+-        s.push('▁');
++        if start {
++            s.push('▁');
++        }
+         s.push_str(word);
+         let n = s.len();
+         // dp[i] = (piece_count, piece_id_sum, prev_byte_pos, piece_id)
+@@ -302,11 +310,51 @@ impl<'a> BpeEncoder<'a> {
+         Some(out)
+     }
+ 
+-    /// Encode a single word or multi-word phrase (space-separated).
+-    fn encode_phrase(&self, phrase: &str) -> Option<Vec<u32>> {
++    /// The token sequences of an explicit phrase: as written, lowercase and title case (cased models, mid-sentence and
++    /// sentence start), and in a language without spaces also from inside a `▁` word and character by character.
++    fn encode_variants(&self, phrase: &str) -> Vec<Vec<u32>> {
++        let mut texts = vec![String::from(phrase)];
++        let lower = to_lower(phrase);
++        let titled = title_case(&lower);
++        for t in [lower, titled] {
++            if !texts.contains(&t) {
++                texts.push(t);
++            }
++        }
++        let mut out: Vec<Vec<u32>> = Vec::new();
++        let mut add = |ids: Option<Vec<u32>>| {
++            if let Some(ids) = ids.filter(|ids| !ids.is_empty() && ids.len() <= MAX_PHRASE_TOKENS && !out.contains(ids)) {
++                out.push(ids);
++            }
++        };
++        for t in &texts {
++            add(self.encode_phrase(t, true));
++            if self.unspaced {
++                add(self.encode_phrase(t, false));
++                add(self.encode_chars(t));
++            }
++        }
++        out
++    }
++
++    /// One token per character, without `▁`.
++    fn encode_chars(&self, phrase: &str) -> Option<Vec<u32>> {
++        let mut buf = [0u8; 4];
++        phrase
++            .chars()
++            .filter(|c| !c.is_whitespace())
++            .map(|c| {
++                let s: &str = c.encode_utf8(&mut buf);
++                self.allowed.iter().copied().find(|&id| self.pieces.get(id as usize).is_some_and(|p| p == s))
++            })
++            .collect()
++    }
++
++    /// Encode a single word or multi-word phrase (space-separated); `start`: the first word starts with `▁`.
++    fn encode_phrase(&self, phrase: &str, start: bool) -> Option<Vec<u32>> {
+         let mut out = Vec::new();
+-        for w in phrase.split_whitespace() {
+-            let ids = self.encode_word(w)?;
++        for (i, w) in phrase.split_whitespace().enumerate() {
++            let ids = self.encode(w, start || i > 0)?;
+             out.extend_from_slice(&ids);
+         }
+         if out.is_empty() { None } else { Some(out) }
+@@ -410,6 +458,11 @@ pub fn extract_phrases(pieces: &[String], allowed_ids: &[u32], sources: &[(&str,
+     best.into_iter().map(|(_, display, _)| display).collect()
+ }
+ 
++/// Han, kana: written without spaces.
++fn wide(c: char) -> bool {
++    matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF)
++}
++
+ fn clean_token(raw: &str) -> &str {
+     let s = raw.trim_start_matches(|c: char| matches!(c, '@' | '#' | '(' | '[' | '{' | '"' | '\'' | '«' | '“' | '—' | '–' | '-'));
+     s.trim_end_matches(|c: char| !c.is_alphanumeric())
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 4d4f8cc..f004000 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -486,6 +486,36 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+     s.s.set_context(&sources, score);
+ }
+ 
++/// Bias a live session's full-context re-decodes toward explicit hotword phrases, one per line (null/empty: none).
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_phrases(s: *mut CSession, phrases: *const c_char, score: f32) {
++    // SAFETY: s is null or came from tinyasr_session_new; phrases is null or NUL-terminated UTF-8.
++    if let Some(s) = unsafe { s.as_mut() } {
++        let list: Vec<&str> = unsafe { text(phrases) }.lines().filter(|l| !l.trim().is_empty()).collect();
++        s.s.set_context_phrases(&list, score);
++    }
++}
++
++/// The same for a file.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_file_set_phrases(f: *mut CFile, phrases: *const c_char, score: f32) {
++    // SAFETY: f is null or came from tinyasr_file_new; phrases is null or NUL-terminated UTF-8.
++    if let Some(f) = unsafe { f.as_mut() } {
++        let list: Vec<&str> = unsafe { text(phrases) }.lines().filter(|l| !l.trim().is_empty()).collect();
++        f.f.set_context_phrases(&list, score);
++    }
++}
++
++/// How many tokens a hotword phrase takes in a language of the model; 0: it cannot be biased.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_phrase_tokens(m: *const Models, lang: *const c_char, phrase: *const c_char) -> u32 {
++    // SAFETY: m is null or came from tinyasr_load; strings are null or NUL-terminated UTF-8.
++    let Some(m) = (unsafe { m.as_ref() }) else {
++        return 0;
++    };
++    m.one_lang(unsafe { text(lang) }).map_or(0, |l| m.asr.phrase_tokens(l, unsafe { text(phrase) }) as u32)
++}
++
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
+     if !s.is_null() {
+diff --git a/src/file.rs b/src/file.rs
+index d761668..448740a 100644
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -14,8 +14,8 @@ use alloc::vec::Vec;
+ 
+ use crate::model::Token;
+ 
+-use crate::session::{CAP, FR, PAD, SR, close, compress, longest_pause, open_end};
+-use crate::text::{W, balance_quotes, cap, end_mark, heard_until, is_end, show_quotes, spans, trim_trail, units, words};
++use crate::session::{CAP, FR, PAD, SR, SURE, close, compress, longest_pause, open_end};
++use crate::text::{W, balance_quotes, cap, cuttable, end_mark, heard_until, is_end, show_quotes, spans, trim_trail, units, words};
+ use crate::vad::{CHUNK, VadState};
+ use crate::{Models, Word};
+ 
+@@ -346,7 +346,7 @@ impl Transcription<'_> {
+             };
+             // the left context's own words are dropped
+             let o0 = (self.open0 as i64 * FR) as f64 / SR as f64 - 0.02;
+-            let mut ws: Vec<W> = words(&self.m.asr.pieces, &tk, 0.0).into_iter().filter(|w| w.t >= o0).collect();
++            let mut ws: Vec<W> = cuttable(words(&self.m.asr.pieces, &tk, 0.0), self.m.asr.langs[self.lang].units).into_iter().filter(|w| w.t >= o0).collect();
+             if let (Some(t), Some(w)) = (heard, ws.last_mut()) {
+                 heard_until(w, t);
+             }
+@@ -370,10 +370,12 @@ impl Transcription<'_> {
+                     }
+                 }
+                 (ws.len(), b, 0)
+-            } else if let Some(j) = (0..ws.len() - 1).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
++            } else if let Some(j) = (0..ws.len() - 1).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang]) && heard_past(&ws, j, b)) {
+                 (j + 1, cut(&ws, j), (SR / FR) as usize)
+             } else {
+-                let j = longest_pause(&ws).unwrap_or(ws.len() - 2);
++                // the words next to the cut were read from half a word: a pause among the ones before them
++                let sure = (0..ws.len()).filter(|&j| heard_past(&ws, j, b)).count();
++                let j = longest_pause(&ws[..sure]).unwrap_or(ws.len() - 2);
+                 (j + 1, cut(&ws, j), (4 * SR / FR) as usize)
+             };
+             let next = next.max(self.open0 + 1);
+@@ -400,6 +402,11 @@ impl Transcription<'_> {
+     }
+ }
+ 
++/// Whether the decoding that stopped at frame b heard `SURE` of audio after word j (as live).
++fn heard_past(ws: &[W], j: usize, b: usize) -> bool {
++    b as f64 * FR as f64 / SR as f64 - ws[j].te >= SURE
++}
++
+ /// Frame halfway between word j and j + 1.
+ fn cut(ws: &[W], j: usize) -> usize {
+     ((ws[j].te + ws[j + 1].t) / 2.0 / 0.04 + 0.5) as usize
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..672dc63 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -2133,6 +2133,11 @@ impl Model {
+         crate::context::ContextGraph::from_phrases(&self.pieces, ids, phrases, score)
+     }
+ 
++    /// Tokens an explicit hotword phrase takes in a language; 0: it cannot be biased.
++    pub fn phrase_tokens(&self, lang: usize, phrase: &str) -> usize {
++        self.joiner.out.get(lang).map_or(0, |(_, ids)| crate::context::ContextGraph::phrase_tokens(&self.pieces, ids, phrase))
++    }
++
+     /// modified_beam_search (icefall beam_search.py): per frame, every hypothesis is extended by its log-softmax over the
+     /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
+     /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..d9e5ee4 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -12,11 +12,11 @@ use alloc::string::String;
+ use alloc::vec;
+ use alloc::vec::Vec;
+ 
+-use crate::model::Token;
++use crate::model::{Token, Units};
+ 
+ #[cfg(not(feature = "std"))]
+ use crate::compat::F64Ext;
+-use crate::text::{W, balance_quotes, cap, end_mark, is_end, norm, show_quotes, spans, trim_trail, units, words};
++use crate::text::{W, balance_quotes, cap, cuttable, end_mark, is_end, norm, show_quotes, spans, trim_trail, units, words};
+ use crate::vad::{CHUNK, VadState};
+ use crate::{Event, Models, Options, Word};
+ 
+@@ -38,7 +38,7 @@ const ONSET: usize = 5;
+ /// Frames of speech (0.4 s) behind words that stay when the next re-decode writes nothing.
+ const HEARD: usize = 10;
+ /// Audio a re-decode must have heard after a sentence end it writes before that sentence is frozen (s).
+-const SURE: f64 = 1.5;
++pub(crate) const SURE: f64 = 1.5;
+ /// Re-decoded length that forces a cut at the longest pause.
+ pub(crate) const CAP: i64 = 20 * SR;
+ /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
+@@ -243,7 +243,7 @@ impl<'m> Session<'m> {
+     }
+ 
+     fn stream_words(&self) -> Vec<W> {
+-        words(&self.m.asr.pieces, &self.stoks, 0.0)
++        cuttable(words(&self.m.asr.pieces, &self.stoks, 0.0), self.m.asr.langs[self.lang].units)
+     }
+ 
+     /// Frames [a, b) of the kept buffer, with their voiced flags. Clamped: at a sentence end the current frame's
+@@ -272,7 +272,8 @@ impl<'m> Session<'m> {
+         self.aud0 += k as i64 * FR;
+         // stream tokens before that too, up to a word start (the words after it come out the same)
+         let first = |t: &Token| t.frame as i64 * FR >= keep;
+-        let word = |t: &Token| self.m.asr.pieces.get(t.id as usize).is_some_and(|p| p.starts_with('▁'));
++        let chars = self.m.asr.langs[self.lang].units == Units::Char; // no spaces: any token will do
++        let word = |t: &Token| chars || self.m.asr.pieces.get(t.id as usize).is_some_and(|p| p.starts_with('▁'));
+         if let Some(j) = self.stoks.iter().position(first).and_then(|i| (1..=i).rev().find(|&j| word(&self.stoks[j]))) {
+             self.stoks.drain(..j);
+             self.ntok = self.ntok.saturating_sub(j);
+@@ -379,7 +380,7 @@ impl<'m> Session<'m> {
+         self.gap = mult * secs * SR as f64;
+         // output frames are 40 ms = one input frame: back to the original timeline
+         let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
+-        let all = words(&self.m.asr.pieces, &tk, 0.0);
++        let all = cuttable(words(&self.m.asr.pieces, &tk, 0.0), self.m.asr.langs[self.lang].units); // as in file mode
+         let prev = core::mem::take(&mut self.open);
+         // the left context's own words are dropped
+         let o0 = self.open0 as f64 / SR as f64 - 0.02;
+@@ -401,7 +402,7 @@ impl<'m> Session<'m> {
+             self.heard = self.frames(a, b).1.iter().filter(|v| **v).count();
+         }
+         self.sure = open.iter().filter(|w| near(w, &prev)).cloned().collect();
+-        let ends = open.iter().filter(|w| is_end(&w.w, &self.m.asr.langs[self.lang])).map(|w| (w.te, norm(&w.w))).collect();
++        let ends = open.iter().filter(|w| is_end(&w.w, &self.m.asr.langs[self.lang])).map(|w| (w.tw, norm(&w.w))).collect();
+         self.prev_ends = core::mem::replace(&mut self.open_ends, ends);
+         self.open = open;
+         self.full_at = b * FR;
+@@ -448,18 +449,26 @@ impl<'m> Session<'m> {
+         // a sentence end that the next sentence has already followed, once the re-decode heard SURE of audio after it
+         // and the one before wrote it there too (one over a short stretch can end a sentence at a pause that more
+         // audio shows to go on; the open text is on screen either way)
+-        if let Some(j) = (0..ws.len().saturating_sub(1)).rev().find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang])) {
+-            let heard = (self.full_at as f64 / SR as f64 - ws[j].te) >= SURE;
+-            if !heard || !self.prev_ends.iter().any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w)) {
+-                return;
+-            }
++        let lang = &self.m.asr.langs[self.lang];
++        let heard = |w: &W| self.full_at as f64 / SR as f64 - w.te >= SURE;
++        let end = |j: &usize| is_end(&ws[*j].w, lang) && heard(&ws[*j]);
++        let twice = |j: &usize| self.prev_ends.iter().any(|(tw, w)| (tw - ws[*j].tw).abs() < 0.12 && *w == norm(&ws[*j].w));
++        let n = ws.len().saturating_sub(1);
++        if let Some(j) = (0..n).rev().find(|j| end(j) && twice(j)) {
+             let cut = at(j);
+             self.freeze(j + 1, cut, SR);
+             return;
+         }
+-        // no dot: when the re-decoded audio passes CAP, cut at the longest pause between words
+-        if self.dec_len > CAP && ws.len() > 1 {
+-            if let Some(j) = longest_pause(ws) {
++        // when the re-decoded audio passes CAP: at the last sentence end, though no other re-decode wrote it, else at
++        // the longest pause between words; not among the last words, which were read from half a word
++        if self.dec_len > CAP && n > 0 {
++            if let Some(j) = (0..n).rev().find(|j| end(j)) {
++                let cut = at(j);
++                self.freeze(j + 1, cut, SR);
++                return;
++            }
++            let sure = ws.iter().filter(|w| heard(w)).count();
++            if let Some(j) = longest_pause(&ws[..sure]) {
+                 let cut = at(j);
+                 self.freeze(j + 1, cut, CTX);
+             }
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..3414907 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -69,6 +69,11 @@ pub fn units(ws: Vec<W>, mode: Units) -> Vec<W> {
+     }
+ }
+ 
++/// Words as cuts see them: a script without spaces (Chinese) by character, or a whole phrase would be one word.
++pub fn cuttable(ws: Vec<W>, mode: Units) -> Vec<W> {
++    if mode == Units::Char { units(ws, mode) } else { ws }
++}
++
+ /// Khmer syllables (see [`units`]).
+ fn khmer_units(ws: Vec<W>) -> Vec<W> {
+     let khmer = |c: char| ('\u{1780}'..='\u{17FF}').contains(&c);
+@@ -155,12 +160,17 @@ fn char_units(w: W, out: &mut Vec<W>) {
+             a = i;
+         }
+     }
++    if cl.len() < 2 {
++        out.push(w); // a unit already: keep its times
++        return;
++    }
+     let time = |bt: usize| w.ts.iter().rev().find(|(o, _)| *o <= bt).map_or(w.t, |x| x.1);
+     for (k, &(x, y)) in cl.iter().enumerate() {
+         let (b0, b1) = (ch[x].0, ch[y - 1].0);
+         let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+         let (t, te) = (time(b0), time(b1));
+-        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++        let tw = ch[x..y].iter().rev().find(|(_, c)| c.is_alphanumeric()).map_or(te, |x| time(x.0));
++        out.push(W { w: w.w[b0..end].into(), t, te, tw, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
+     }
+ }
+ 

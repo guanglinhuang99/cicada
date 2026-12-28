@@ -1,0 +1,131 @@
+import { clock, displayTitle, duration, notesEmpty, pad, recordName, type NoteItem, type Notes, type Session } from './models.ts'
+import { shown } from './correction.ts'
+import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
+import { labels, type Labels } from './speakers.ts'
+
+export type Scope = 'notes' | 'transcript' | 'both'
+
+interface Local { y: number; mo: number; d: number; h: number; mi: number; s: number; offset: number }
+
+function local(isoTime: string, timeZone?: string): Local {
+  const at = new Date(isoTime)
+  if (!timeZone) return { y: at.getFullYear(), mo: at.getMonth() + 1, d: at.getDate(), h: at.getHours(), mi: at.getMinutes(), s: at.getSeconds(), offset: -at.getTimezoneOffset() }
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(at).map(x => [x.type, Number(x.value)]))
+  const utc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute, s: p.second, offset: Math.round((utc - Math.floor(at.getTime() / 1000) * 1000) / 60000) }
+}
+
+function stamp(isoTime: string, tz?: string): string {
+  const l = local(isoTime, tz)
+  const m = Math.abs(l.offset)
+  return `${l.y}-${pad(l.mo)}-${pad(l.d)}T${pad(l.h)}:${pad(l.mi)}:${pad(l.s)}${l.offset < 0 ? '-' : '+'}${pad(Math.floor(m / 60))}:${pad(m % 60)}`
+}
+
+export function safeName(name: string): string {
+  const trim = (s: string) => s.replace(/^[ .]+|[ .]+$/g, '')
+  const out = trim(name.replace(/[/\\:*?"<>|#^[\]\u0000-\u001f]/g, ' ').split(/\s+/).join(' '))
+  let size = 0
+  let cut = ''
+  for (const c of out) {
+    size += new TextEncoder().encode(c).length
+    if (size > 120) return trim(cut)
+    cut += c
+  }
+  return out
+}
+
+export function stem(s: Session, tz?: string): string {
+  const l = local(s.startedAt, tz)
+  const safe = safeName(recordName(s))
+  return `${l.y}-${pad(l.mo)}-${pad(l.d)} ${pad(l.h)}${pad(l.mi)}${safe ? ' ' + safe : ''}`
+}
+
+export function fileName(name: string, taken: (n: string) => boolean): string {
+  for (let n = 1; ; n++) {
+    const c = n === 1 ? `${name}.md` : `${name} ${n}.md`
+    if (!taken(c)) return c
+  }
+}
+
+export function quote(s: string): string {
+  return '"' + [...s].map(c => ({ '\\': '\\\\', '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t' })[c] ?? (c < ' ' ? '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0') : c)).join('') + '"'
+}
+
+export function frontmatter(s: Session, tz?: string): string {
+  const ended = s.endedAt ?? s.startedAt
+  const point = (x: string) => [...x].map(c => c.codePointAt(0)!)
+  const languages = [...new Set(s.lines.map(l => l.srcLang))].sort((a, b) => { const x = point(a); const y = point(b); const i = x.findIndex((c, k) => c !== y[k]); return i < 0 ? x.length - y.length : x[i] - (y[i] ?? -1) })
+  return [
+    '---', 'cicada: 1', `id: ${quote(s.id)}`, `title: ${quote(recordName(s))}`, `started: ${quote(stamp(s.startedAt, tz))}`, `ended: ${quote(stamp(ended, tz))}`,
+    `minutes: ${Math.max(0, Math.floor((Date.parse(ended) - Date.parse(s.startedAt)) / 60000))}`, `languages: [${languages.map(quote).join(', ')}]`,
+    `source: "${s.sourceFile ? 'file' : 'meeting'}"`, `notes: "${notesEmpty(s.notes) ? 'none' : s.notes!.final ? 'final' : 'draft'}"`, 'tags: ["cicada"]', '---', '',
+  ].join('\n')
+}
+
+export function header(s: Session): string {
+  const d = new Date(s.startedAt)
+  const mins = Math.floor(duration(s) / 60)
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())} · ${mins < 1 ? '不到 1 分钟' : `${mins} 分钟`}`
+}
+
+export function notesMarkdown(n: Notes): string {
+  let out = `## 纪要\n\n${n.summary}\n\n`
+  const list = (title: string, items: NoteItem[], mark: string) => { if (items.length) out += `### ${title}\n\n${items.map(i => `- ${mark}${withOwner(i)}\n`).join('')}\n` }
+  for (const part of orderOf(n)) {
+    if (part === '#topics') for (const t of n.topics) {
+      out += `### ${clock(t.start)} ${shortenedTitle(t.title)}\n\n${t.summary ? t.summary + '\n\n' : ''}${t.points.map(p => `- ${p}\n`).join('')}`
+      if (t.fishbone) out += `\n**${t.fishbone.question || '为什么'}**\n\n${t.fishbone.branches.map(b => `- ${b.label}：${b.detail}\n`).join('')}`
+      out += '\n'
+    } else if (part === '#conclusions') list('结论', n.conclusions, '')
+    else if (part === '#todos') list('待办', n.todos, '[ ] ')
+    else if (part === '#terms') { if (n.terms.length) out += `### 人名和术语\n\n${n.terms.map(t => `- **${t.name}** ${t.note}\n`).join('')}\n` } else list(part, n.sections?.find(s => s.title === part)?.items ?? [], '')
+  }
+  return out
+}
+
+const saysWho = (s: Session, who: Labels): boolean => !s.sourceFile || who.any
+
+export function markdown(s: Session, scope: Scope = 'both'): string {
+  const who = labels(s)
+  const n = shownNotes(s)
+  let out = `# ${displayTitle(s)}\n\n${header(s)}\n\n`
+  if (n && scope !== 'transcript') out += notesMarkdown(n) + (scope === 'both' ? '## 文字记录\n\n' : '')
+  if (scope === 'notes') return out
+  for (const l of s.lines) {
+    const text = shown(l)
+    out += `**[${clock(l.t)}]${saysWho(s, who) ? ' ' + who.name(l) : ''}**  \n${text}\n${l.dst && l.dst !== text ? `> ${l.dst}\n` : ''}\n`
+  }
+  return out
+}
+
+export function txt(s: Session, scope: Scope = 'both'): string {
+  const who = labels(s)
+  const n = shownNotes(s)
+  let out = `${displayTitle(s)}\n${header(s)}\n\n`
+  if (n && scope !== 'transcript') out += notesMarkdown(n).replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- /gm, '· ')
+  if (scope === 'notes') return out
+  for (const l of s.lines) {
+    const text = shown(l)
+    const t = clock(l.t)
+    out += `${t.length === 5 ? '00:' + t : t.padStart(8, '0')} ${saysWho(s, who) ? who.name(l) + '：' : ''}${text}\n${l.dst && l.dst !== text ? `         ${l.dst}\n` : ''}`
+  }
+  return out
+}
+
+export function srt(s: Session): string {
+  const who = labels(s)
+  const ts = (t: number) => { const ms = Math.round(Math.max(0, t) * 1000); return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${String(ms % 1000).padStart(3, '0')}` }
+  return s.lines.map((l, i) => {
+    const end = Math.max(l.t + 1, Math.min(s.lines[i + 1]?.t ?? l.t + 4, l.t + 8))
+    const text = shown(l)
+    return `${i + 1}\n${ts(l.t)} --> ${ts(end)}\n${l.speaker === 'me' || who.any ? `[${who.name(l)}] ` : ''}${text}\n${l.dst && l.dst !== text ? l.dst + '\n' : ''}\n`
+  }).join('')
+}
+
+export function wavHeader(samples: number, rate = 16000): Uint8Array<ArrayBuffer> {
+  const b = new DataView(new ArrayBuffer(44))
+  const put = (o: number, s: string) => { for (let i = 0; i < 4; i++) b.setUint8(o + i, s.charCodeAt(i)) }
+  put(0, 'RIFF'); b.setUint32(4, 36 + samples * 2, true); put(8, 'WAVE'); put(12, 'fmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true)
+  b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); put(36, 'data'); b.setUint32(40, samples * 2, true)
+  return new Uint8Array(b.buffer)
+}
