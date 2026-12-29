@@ -4,7 +4,7 @@ import { Live } from '../app/live.ts'
 import { LANGUAGES, needed } from '../asr/catalog.ts'
 import { has } from '../asr/modelstore.ts'
 import { MODELS } from '../asr/catalog.ts'
-import { CaptureError, microphones, platform, support, type Source } from '../audio/capture.ts'
+import { CaptureError, microphones, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
 import { candidates, key } from '../core/vocabulary.ts'
 import { Icon, megabytes, Segmented, Toggle } from './bits.tsx'
 
@@ -70,9 +70,9 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
               <button type="button" role="radio" aria-checked={remote === v} key={v} onClick={() => app.set({ remote: v })}><i /><span><b>{name}</b><small>{help}</small></span></button>
             ))}</div>
           </div>
-          {remote === 'app' && <p className="hint">点「开始听」后，在浏览器弹出的窗口里选中会议软件，并打开「同时分享窗口音频」。{platform() === 'windows' ? '需要 Windows 11。' : platform() === 'mac' ? '需要 macOS 14.2 以上。' : ''}{!can.windowAudio && <strong> 当前浏览器版本可能不支持，建议用 141 以上的 Chrome 或 Edge。</strong>}</p>}
-          {remote === 'system' && <p className="hint">选中整个屏幕，并打开「同时分享系统音频」。通知音、音乐等其他声音也会录进去。</p>}
-          {remote === 'tab' && <p className="hint">选中会议所在的标签页，并打开「同时分享标签页音频」。</p>}
+          {remote === 'app' && <p className="hint">点「开始听」后，在浏览器弹出的窗口里选中会议软件，并{soundSwitch('app')}。{platform() === 'windows' ? '需要 Windows 11。' : platform() === 'mac' ? '需要 macOS 14.2 以上。' : ''}{!can.windowAudio && <strong> 当前浏览器版本可能不支持，建议用 141 以上的 Chrome 或 Edge。</strong>}</p>}
+          {remote === 'system' && <p className="hint">选中整个屏幕，并{soundSwitch('system')}。通知音、音乐等其他声音也会录进去。</p>}
+          {remote === 'tab' && <p className="hint">选中会议所在的标签页，并{soundSwitch('tab')}。</p>}
           {remote !== 'none' && <p className="hint">浏览器会同时请求画面，知了不保存画面。</p>}
         </>}
         <div className="line">

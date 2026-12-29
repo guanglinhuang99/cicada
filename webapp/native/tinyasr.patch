@@ -288,7 +288,7 @@ index d9b2588..672dc63 100644
      /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
      /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..07b00bf 100644
+index 21ba657..4e543cf 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -12,11 +12,11 @@ use alloc::string::String;
@@ -398,6 +398,20 @@ index 21ba657..07b00bf 100644
                  let cut = at(j);
                  self.freeze(j + 1, cut, CTX);
              }
+@@ -610,9 +624,12 @@ impl<'m> Session<'m> {
+         let refresh = if self.opt.low_cpu { REFRESH * 2 } else { REFRESH };
+         // not on the first moments of a sound: the model guesses whole words from 40 ms of it
+         let onset = voiced && self.vf.iter().rev().take(ONSET).any(|v| !v);
++        // a device whose re-decodes take long still cuts the open region at CAP: the wait would else grow with the
++        // region, and the region with the wait
++        let overdue = self.pos - self.open0 >= CAP && self.pos - self.full_at >= CAP / 4;
+         if self.full_dirty
+             && !onset
+-            && (self.pos - self.full_at) as f64 >= self.gap
++            && (overdue || (self.pos - self.full_at) as f64 >= self.gap)
+             && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
+         {
+             self.redecode(false);
 diff --git a/src/text.rs b/src/text.rs
 index 6359e55..3414907 100644
 --- a/src/text.rs

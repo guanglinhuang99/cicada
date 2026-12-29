@@ -28,7 +28,10 @@ export function support(): { mic: boolean; share: boolean; windowAudio: boolean;
   return { secure: isSecureContext, mic: !!navigator.mediaDevices?.getUserMedia, share, windowAudio: share && b.chromium && b.version >= 141 }
 }
 
-const OFF_HINT = '在浏览器弹出的分享窗口里选中会议软件的窗口，并打开下方的「同时分享窗口音频」开关'
+export function soundSwitch(source: Source): string {
+  if (browserInfo().name === 'Edge') return { app: '打开下方的「同时共享应用音频」开关（默认是关的）', system: '打开下方的「共享时包含系统音频」开关（默认是关的）', tab: '打开下方的声音开关' }[source]
+  return `打开下方的「${{ app: '同时分享窗口音频', system: '同时分享系统音频', tab: '同时分享标签页音频' }[source]}」开关`
+}
 
 function shareOptions(source: Source): DisplayMediaStreamOptions {
   const surface = { app: 'window', system: 'monitor', tab: 'browser' }[source]
@@ -65,7 +68,7 @@ export async function share(source: Source): Promise<MediaStream> {
   if (!a) {
     stopAll(s)
     const old = source === 'app' && !support().windowAudio
-    const how = { app: old ? '这个浏览器版本还不能单独采集应用窗口的声音，请升级 Chrome 或 Edge 到 141 以上，或改选「整个系统的声音」。' : `请重新选择，${OFF_HINT}。Windows 需要 Windows 11，macOS 需要 14.2 以上；不满足时可以改选「整个系统的声音」。`, system: '请重新选择整个屏幕，并打开下方的「同时分享系统音频」开关。', tab: '请重新选择标签页，并打开下方的「同时分享标签页音频」开关。' }[source]
+    const how = { app: old ? '这个浏览器版本还不能单独采集应用窗口的声音，请升级 Chrome 或 Edge 到 141 以上，或改选「整个系统的声音」。' : `请重新选择，在浏览器弹出的分享窗口里选中会议软件的窗口，并${soundSwitch('app')}。Windows 需要 Windows 11，macOS 需要 14.2 以上；不满足时可以改选「整个系统的声音」。`, system: `请重新选择整个屏幕，并${soundSwitch('system')}。`, tab: `请重新选择标签页，并${soundSwitch('tab')}。` }[source]
     throw new CaptureError('silent-source', '共享里没有声音。' + how)
   }
   for (const v of s.getVideoTracks()) v.enabled = false

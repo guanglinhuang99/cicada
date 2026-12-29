@@ -32,6 +32,7 @@ export class Resampler {
   private half: number
   private table: Float32Array
   private buf: Float32Array
+  private n: number
   private pos: number
 
   constructor(from: number, to = RATE) {
@@ -39,31 +40,41 @@ export class Resampler {
     const { half, table } = kernel(this.ratio)
     this.half = half
     this.table = table
-    this.buf = new Float32Array(half - 1)
+    this.buf = new Float32Array(half * 2 + 1024)
+    this.n = half - 1
     this.pos = half - 1
   }
 
-  push(x: Float32Array): Float32Array<ArrayBuffer> {
-    if (this.ratio === 1) return Float32Array.from(x)
+  size(input: number): number { return this.ratio === 1 ? input : Math.ceil((this.n + input) / this.ratio) + 1 }
+
+  into(x: Float32Array, out: Float32Array, at: number): number {
+    if (this.ratio === 1) { out.set(x, at); return x.length }
     const { half, table } = this
     const width = half * 2
-    const buf = new Float32Array(this.buf.length + x.length)
-    buf.set(this.buf)
-    buf.set(x, this.buf.length)
-    const out: number[] = []
-    while (Math.floor(this.pos) + half < buf.length) {
+    if (this.n + x.length > this.buf.length) { const b = new Float32Array((this.n + x.length) * 2); b.set(this.buf.subarray(0, this.n)); this.buf = b }
+    const { buf } = this
+    buf.set(x, this.n)
+    this.n += x.length
+    let made = 0
+    while (Math.floor(this.pos) + half < this.n) {
       const i = Math.floor(this.pos)
       const row = Math.round((this.pos - i) * PHASES) * width
-      const at = i - half + 1
+      const from = i - half + 1
       let s = 0
-      for (let k = 0; k < width; k++) s += buf[at + k] * table[row + k]
-      out.push(s)
+      for (let k = 0; k < width; k++) s += buf[from + k] * table[row + k]
+      out[at + made++] = s
       this.pos += this.ratio
     }
-    const drop = Math.max(0, Math.floor(this.pos) - half + 1)
-    this.buf = buf.slice(drop)
+    const drop = Math.min(this.n, Math.max(0, Math.floor(this.pos) - half + 1))
+    buf.copyWithin(0, drop, this.n)
+    this.n -= drop
     this.pos -= drop
-    return Float32Array.from(out)
+    return made
+  }
+
+  push(x: Float32Array): Float32Array<ArrayBuffer> {
+    const out = new Float32Array(this.size(x.length))
+    return out.slice(0, this.into(x, out, 0))
   }
 
   flush(): Float32Array<ArrayBuffer> { return this.push(new Float32Array(this.half)) }
