@@ -213,6 +213,16 @@ final class SessionStore: ObservableObject {
         scheduleSave(id)
     }
 
+    func regroup(_ id: String, _ changes: [VoiceChange]) {
+        guard let i = index(id), !changes.isEmpty else { return }
+        let to = Dictionary(uniqueKeysWithValues: changes.map { ($0.line, $0) })
+        for j in sessions[i].lines.indices {
+            let l = sessions[i].lines[j]
+            if let c = to[l.id], l.voice == nil || l.voice == c.from { sessions[i].lines[j].voice = c.to }
+        }
+        scheduleSave(id)
+    }
+
     func setLineVoices(_ id: String, lines ids: Set<String>, _ voice: Int) {
         guard let i = index(id) else { return }
         for j in sessions[i].lines.indices where ids.contains(sessions[i].lines[j].id) && sessions[i].lines[j].speaker == "them" {

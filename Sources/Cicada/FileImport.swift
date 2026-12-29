@@ -406,14 +406,17 @@ final class ImportVoices {
             guard self?.on == true else { return }
             store?.setVoice(in: id, lineID: line, voice)
         }
-        tagger.onProfile = { [weak self, weak store] line, voice, match in
+        tagger.state = { [weak store] in store?.session(id).map(VoiceState.init) }
+        tagger.onChanges = { [weak self, weak store] changes in
             guard self?.on == true else { return }
-            store?.setVoice(in: id, lineID: line, voice)
+            store?.regroup(id, changes)
+        }
+        tagger.onProfile = { [weak self, weak store] voice, match in
+            guard self?.on == true else { return }
             store?.setVoiceProfile(id, voice: voice, ref: match.ref)
         }
-        tagger.onSuggestion = { [weak self, weak store] line, voice, match in
+        tagger.onSuggestion = { [weak self, weak store] voice, match in
             guard self?.on == true else { return }
-            store?.setVoice(in: id, lineID: line, voice)
             store?.setVoiceSuggestion(id, voice: voice, match.ref)
         }
     }
@@ -425,7 +428,7 @@ final class ImportVoices {
 
     func finish() async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            tagger.voice(of: []) { _ in c.resume() }
+            tagger.finish { c.resume() }
         }
     }
 

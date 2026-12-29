@@ -31,15 +31,6 @@ import Testing
         return v.map { $0 / n }
     }
 
-    @Test func clustererJoinsStartsAndAbstains() {
-        var c = VoiceClusterer()
-        #expect(c.label(unit(0), seconds: 3) == 0)
-        #expect(c.label(unit(0, noise: 0.02), seconds: 1) == 0)
-        #expect(c.label(unit(1), seconds: 1) == nil)
-        #expect(c.label(unit(1), seconds: 2.5) == 1)
-        #expect(c.sums.count == 2)
-    }
-
     private func line(_ id: Int, _ voice: Int?, me: Bool = false) -> TranscriptLine {
         TranscriptLine(id: "l\(id)", t: Double(id), speaker: me ? "me" : "them", src: "a full line", dst: nil,
                        srcLang: "en", dstLang: "zh-CN", voice: voice)
@@ -175,14 +166,6 @@ import Testing
         #expect(starts == ["l0", "l2", "l3", "l5", "l6"])
         #expect(TranscriptExport.speakerName(lines[3], ["l0": 1]) == L("未识别"))
         #expect(TranscriptExport.speakerName(lines[3]) == L("对方"))
-    }
-
-    @Test func clustererMergeSendsLaterLinesToTarget() {
-        var c = VoiceClusterer()
-        #expect(c.label(unit(0), seconds: 3) == 0)
-        #expect(c.label(unit(1), seconds: 3) == 1)
-        c.merge(1, into: 0)
-        #expect(c.label(unit(1), seconds: 1) == 0)
     }
 
     @Test func selfGreetingIsRejectedWhileRealIntroductionPasses() {

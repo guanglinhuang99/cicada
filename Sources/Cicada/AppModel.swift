@@ -182,16 +182,19 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.speakerProfiles = all } }
         }
         speakers.profiles = profiles
-        speakers.onProfile = { [weak self] line, voice, match in
+        speakers.state = { [weak self] in self?.store.session(self?.store.liveID).map(VoiceState.init) }
+        speakers.onChanges = { [weak self] changes in
             guard let self, let id = self.store.liveID else { return }
-            self.store.setVoice(lineID: line, voice)
+            self.store.regroup(id, changes)
+        }
+        speakers.onProfile = { [weak self] voice, match in
+            guard let self, let id = self.store.liveID else { return }
             self.store.setVoiceProfile(id, voice: voice, ref: match.ref)
             self.profiles.markSeen(id: match.profile.id)
             self.speakerNamer.guess(id)
         }
-        speakers.onSuggestion = { [weak self] line, voice, match in
+        speakers.onSuggestion = { [weak self] voice, match in
             guard let self, let id = self.store.liveID else { return }
-            self.store.setVoice(lineID: line, voice)
             self.store.setVoiceSuggestion(id, voice: voice, match.ref)
         }
         handsFreeSetting = Publishers.CombineLatest4(settings.$speakHandsFree, settings.$listenSource, settings.$speakEnabled, $running)
@@ -1273,6 +1276,7 @@ final class AppModel: ObservableObject {
         guard let s = store.session(id) else { return }
         let first = s.lines.first { lines.contains($0.id) }
         speakerEdit(id) { store.setLineVoices(id, lines: lines, voice) }
+        if id == store.liveID { speakers.edits.locked.formUnion(lines) }
         guard let s2 = store.session(id) else { return }
         let who = SpeakerLabels.label(SpeakerLabels.voiceNumbers(s2)[voice] ?? 0, SpeakerLabels.names(s2))
         speakerUndo?.text = L("\(first.map { TranscriptExport.clock($0.t) } ?? "") 这句已改给 \(who)")
@@ -1282,13 +1286,15 @@ final class AppModel: ObservableObject {
         guard let u = speakerUndo else { return }
         speakerUndo = nil
         store.restore(u.session, u.snapshot)
+        if u.session == store.liveID, let edits = u.edits { speakers.edits = edits }
         debugLog("speakers: undo \(u.session)")
     }
 
     private func speakerEdit(_ id: String, _ change: () -> Void) {
         guard let snap = store.voiceSnapshot(id) else { return }
+        let edits = speakers.edits
         change()
-        let undo = SpeakerUndo(session: id, snapshot: snap, text: "")
+        let undo = SpeakerUndo(session: id, snapshot: snap, edits: edits, text: "")
         speakerUndo = undo
         debugLog("speakers: edit \(id)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -1595,6 +1601,7 @@ final class AppModel: ObservableObject {
         let lines = store.session(store.liveID ?? "")?.lines ?? []
         if let prev = lastHeard, let last = lines.last, last.id == prev.line,
            voice == nil || last.voice == nil || voice == last.voice {
+            speakers.place(assignment.utterance, on: prev.line)
             join(seg, onto: prev)
         } else {
             appendHeard(seg, t: held.t, translation: held.translation)
@@ -1603,16 +1610,8 @@ final class AppModel: ObservableObject {
     }
 
     private func apply(_ assignment: SpeakerAssignment, to line: String) {
-        guard let voice = assignment.voice else { return }
-        speakers.onVoice?(line, voice)
-        guard let match = assignment.match, let id = store.liveID else { return }
-        store.setVoice(lineID: line, voice)
-        if match.kind == .auto {
-            store.setVoiceProfile(id, voice: voice, ref: match.ref)
-            profiles.markSeen(id: match.profile.id)
-        } else {
-            store.setVoiceSuggestion(id, voice: voice, match.ref)
-        }
+        speakers.place(assignment.utterance, on: line)
+        if let voice = assignment.voice { speakers.onVoice?(line, voice) }
     }
 
     private func join(_ seg: Segment, onto prev: (seg: Segment, line: String)) {

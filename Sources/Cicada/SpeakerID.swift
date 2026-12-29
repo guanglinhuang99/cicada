@@ -136,71 +136,6 @@ final class Voiceprints: @unchecked Sendable {
     }
 }
 
-struct VoiceClusterer {
-    static let newSeconds = 2.0
-    static let join: Float = 0.56
-    static let startNew: Float = 0.52
-    static let adaptSeconds = 1.5
-    static let adaptSimilarity: Float = 0.64
-
-    private(set) var sums: [[Float]] = []
-
-    func centroid(_ voice: Int) -> [Float]? {
-        guard sums.indices.contains(voice) else { return nil }
-        return SpeakerEmbedding.normalized(sums[voice])
-    }
-
-    func closest(to embedding: [Float], minimum: Float) -> Int? {
-        guard let probe = SpeakerEmbedding.normalized(embedding) else { return nil }
-        var best: Int?
-        var bestScore = minimum
-        for i in sums.indices {
-            guard let c = centroid(i), let score = SpeakerEmbedding.cosine(probe, c) else { continue }
-            if score >= bestScore { best = i; bestScore = score }
-        }
-        return best
-    }
-
-    mutating func seed(_ embedding: [Float]) -> Int? {
-        guard let v = SpeakerEmbedding.normalized(embedding) else { return nil }
-        sums.append(v)
-        return sums.count - 1
-    }
-
-    mutating func adopt(_ embedding: [Float], into voice: Int) {
-        guard sums.indices.contains(voice), let v = SpeakerEmbedding.normalized(embedding) else { return }
-        vDSP_vadd(sums[voice], 1, v, 1, &sums[voice], 1, vDSP_Length(sums[voice].count))
-    }
-
-    mutating func merge(_ from: Int, into: Int) {
-        guard sums.indices.contains(from), sums.indices.contains(into), from != into else { return }
-        vDSP_vadd(sums[into], 1, sums[from], 1, &sums[into], 1, vDSP_Length(sums[into].count))
-        sums[from] = [Float](repeating: 0, count: sums[from].count)
-    }
-
-    mutating func label(_ v: [Float], seconds: Double) -> Int? {
-        var best = -1, bestSim: Float = -1
-        for (i, s) in sums.enumerated() {
-            var dot: Float = 0, sq: Float = 0
-            vDSP_dotpr(v, 1, s, 1, &dot, vDSP_Length(v.count))
-            vDSP_svesq(s, 1, &sq, vDSP_Length(s.count))
-            let sim = dot / max(sq.squareRoot(), .ulpOfOne)
-            if sim > bestSim { bestSim = sim; best = i }
-        }
-        if best >= 0, bestSim >= Self.join {
-            if seconds >= Self.adaptSeconds, bestSim >= Self.adaptSimilarity {
-                vDSP_vadd(sums[best], 1, v, 1, &sums[best], 1, vDSP_Length(v.count))
-            }
-            return best
-        }
-        if seconds >= Self.newSeconds, sums.isEmpty || bestSim < Self.startNew {
-            sums.append(v)
-            return sums.count - 1
-        }
-        return nil
-    }
-}
-
 enum SpeakerLabels {
     static let shownAfter = 5
 
@@ -330,11 +265,13 @@ enum SpeakerLabels {
 
 struct SpeakerAssignment: Equatable {
     var voice: Int?
-    var match: SpeakerProfileMatch?
+    var utterance: Int?
 }
 
 @MainActor
 final class SpeakerTagger {
+    nonisolated static let matchSeconds = 3.0
+
     private let queue = DispatchQueue(label: "com.wquguru.cicada.voiceprint", qos: .utility)
     private nonisolated(unsafe) var model: Voiceprints?
     private nonisolated(unsafe) var loadFailed = false
@@ -343,11 +280,15 @@ final class SpeakerTagger {
     private nonisolated(unsafe) var suggestedVoices: Set<Int> = []
     var profiles: SpeakerProfileStore?
     var policy = SpeakerMatchPolicy()
+    var edits = VoiceEdits()
+    var state: (() -> VoiceState?)?
     var onVoice: ((_ lineID: String, _ voice: Int) -> Void)?
-    var onProfile: ((_ lineID: String, _ voice: Int, _ match: SpeakerProfileMatch) -> Void)?
-    var onSuggestion: ((_ lineID: String, _ voice: Int, _ match: SpeakerProfileMatch) -> Void)?
+    var onChanges: (([VoiceChange]) -> Void)?
+    var onProfile: ((_ voice: Int, _ match: SpeakerProfileMatch) -> Void)?
+    var onSuggestion: ((_ voice: Int, _ match: SpeakerProfileMatch) -> Void)?
 
     func reset() {
+        edits = VoiceEdits()
         queue.async { [self] in
             clusterer = VoiceClusterer()
             voiceProfiles = [:]
@@ -355,38 +296,55 @@ final class SpeakerTagger {
         }
     }
 
-    func merge(_ from: Int, into: Int) { queue.async { [self] in clusterer.merge(from, into: into) } }
+    func merge(_ from: Int, into: Int) {
+        edits.merged.remove(from)
+        edits.merged.insert(into)
+        queue.async { [self] in
+            clusterer.merge(from, into: into)
+            if let p = voiceProfiles.removeValue(forKey: from), voiceProfiles[into] == nil { voiceProfiles[into] = p }
+        }
+    }
 
     func bind(voice: Int, profile: SpeakerProfile) {
         queue.async { [self] in
             voiceProfiles[voice] = profile.id
             suggestedVoices.insert(voice)
-            clusterer.adopt(profile.embedding, into: voice)
         }
     }
 
-    func centroid(voice: Int, _ done: @escaping @MainActor ([Float]?) -> Void) {
-        queue.async { [self] in
-            let v = clusterer.centroid(voice)
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(v) } }
-        }
+    func place(_ utterance: Int?, on line: String) {
+        guard let utterance else { return }
+        queue.async { [self] in clusterer.place(utterance, on: line) }
     }
 
     func tag(lineID: String, samples: [Float], done: @escaping @MainActor () -> Void = {}) {
-        voice(of: samples) { [weak self] assignment in
-            if let voice = assignment.voice { self?.onVoice?(lineID, voice) }
-            if let voice = assignment.voice, let match = assignment.match {
-                if match.kind == .auto { self?.onProfile?(lineID, voice, match) }
-                else { self?.onSuggestion?(lineID, voice, match) }
-            }
+        hear(samples, line: lineID) { [weak self] a in
+            if let voice = a.voice { self?.onVoice?(lineID, voice) }
             done()
         }
     }
 
-    func voice(of samples: [Float], _ done: @escaping @MainActor (SpeakerAssignment) -> Void) {
-        let seconds = Double(samples.count) / 16000
-        let profiles = profiles
-        let policy = policy
+    func voice(of samples: [Float], _ done: @escaping @MainActor (SpeakerAssignment) -> Void) { hear(samples, line: nil, done) }
+
+    func finish(_ done: @escaping @MainActor () -> Void) {
+        let hear = context()
+        queue.async { [self] in
+            regroup(hear)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
+        }
+    }
+
+    private struct Context {
+        var state: VoiceState
+        var edits: VoiceEdits
+        var profiles: SpeakerProfileStore?
+        var policy: SpeakerMatchPolicy
+    }
+
+    private func context() -> Context { Context(state: state?() ?? VoiceState(), edits: edits, profiles: profiles, policy: policy) }
+
+    private func hear(_ samples: [Float], line: String?, _ done: @escaping @MainActor (SpeakerAssignment) -> Void) {
+        let context = context()
         queue.async { [self] in
             if model == nil, !loadFailed {
                 do { model = try Voiceprints.load() } catch {
@@ -394,44 +352,44 @@ final class SpeakerTagger {
                     debugLog("voiceprint model failed to load: \(error)")
                 }
             }
-            guard let embedding = model.flatMap({ $0.embed(samples) }) else {
+            let clip = samples.prefix(Int(Voiceprints.maxSeconds * 16000))
+            let seconds = Double(clip.count) / 16000
+            let wins = model.map { model in
+                VoiceGroups.spans(seconds).compactMap { span in
+                    model.embed(Array(clip[Int(span.start * 16000)..<min(clip.count, Int(span.end * 16000))]))
+                        .map { VoiceWindow(start: span.start, end: span.end, v: $0) }
+                }
+            } ?? []
+            guard !wins.isEmpty else {
                 DispatchQueue.main.async { MainActor.assumeIsolated { done(SpeakerAssignment()) } }
                 return
             }
-            var voice: Int?
-            var matched = profiles?.match(embedding, policy: policy)
-            if let match = matched, match.kind == .auto, seconds < VoiceClusterer.newSeconds {
-                matched = SpeakerProfileMatch(profile: match.profile, similarity: match.similarity, kind: .suggested)
-            }
-            if let match = matched, match.kind == .auto {
-                if let existing = voiceProfiles.first(where: { $0.value == match.profile.id })?.key {
-                    voice = existing
-                    clusterer.adopt(embedding, into: existing)
-                    matched = nil
-                } else if let nearby = clusterer.closest(to: match.profile.embedding, minimum: VoiceClusterer.join),
-                          let bound = voiceProfiles[nearby] {
-                    voice = clusterer.label(embedding, seconds: seconds)
-                    matched = bound == match.profile.id ? nil : matched.flatMap {
-                        SpeakerProfileMatch(profile: $0.profile, similarity: $0.similarity, kind: .suggested)
-                    }
-                } else {
-                    let nearby = clusterer.closest(to: match.profile.embedding, minimum: VoiceClusterer.join)
-                    voice = nearby ?? clusterer.seed(match.profile.embedding)
-                    if let voice {
-                        voiceProfiles[voice] = match.profile.id
-                        clusterer.adopt(embedding, into: voice)
-                    }
-                }
-            } else {
-                voice = clusterer.label(embedding, seconds: seconds)
-                if let v = voice, matched != nil, voiceProfiles[v] != nil { matched = nil }
-            }
-            if let match = matched, let v = voice, match.kind == .suggested, suggestedVoices.contains(v) {
-                matched = nil
-            }
-            if let match = matched, match.kind == .suggested, let v = voice { suggestedVoices.insert(v) }
-            let assignment = SpeakerAssignment(voice: voice, match: matched)
+            let utterance = clusterer.add(wins, seconds: seconds, line: line)
+            if clusterer.due { regroup(context) }
+            let assignment = SpeakerAssignment(voice: clusterer.voice(utterance), utterance: utterance)
             DispatchQueue.main.async { MainActor.assumeIsolated { done(assignment) } }
+        }
+    }
+
+    private nonisolated func regroup(_ c: Context) {
+        let changes = clusterer.regroup(c.state, edits: c.edits) { centroid in
+            guard let m = c.profiles?.match(centroid, policy: c.policy), m.kind == .auto else { return nil }
+            return voiceProfiles.first { $0.value == m.profile.id }?.key
+        }
+        var found: [(voice: Int, match: SpeakerProfileMatch)] = []
+        for (k, voice) in clusterer.ids.enumerated() where clusterer.spoken[k] >= Self.matchSeconds && voiceProfiles[voice] == nil && !c.state.named.contains(voice) {
+            guard let m = c.profiles?.match(clusterer.centroids[k], policy: c.policy), !voiceProfiles.values.contains(m.profile.id),
+                  m.kind == .auto || !suggestedVoices.contains(voice) else { continue }
+            if m.kind == .auto { voiceProfiles[voice] = m.profile.id }
+            suggestedVoices.insert(voice)
+            found.append((voice, m))
+        }
+        guard !changes.isEmpty || !found.isEmpty else { return }
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                onChanges?(changes)
+                for f in found { f.match.kind == .auto ? onProfile?(f.voice, f.match) : onSuggestion?(f.voice, f.match) }
+            }
         }
     }
 }
@@ -529,6 +487,7 @@ struct SpeakerUndo: Identifiable {
     let id = UUID()
     let session: String
     let snapshot: SessionStore.VoiceSnapshot
+    var edits: VoiceEdits? = nil
     var text: String
 }
 

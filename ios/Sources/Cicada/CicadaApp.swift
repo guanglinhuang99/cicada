@@ -361,6 +361,7 @@ final class AppModel: ObservableObject {
         let numbers = SpeakerLabels.voiceNumbers(s), names = SpeakerLabels.names(s)
         let a = SpeakerLabels.label(numbers[from] ?? 0, names), b = SpeakerLabels.label(numbers[into] ?? 0, names)
         speakerEdit(id) { store.mergeVoice(id, from, into: into) }
+        if id == store.liveID { room.merge(from, into: into) }
         speakerUndo?.text = L("\(a) 已并入 \(b)")
     }
 
@@ -368,13 +369,15 @@ final class AppModel: ObservableObject {
         guard let u = speakerUndo else { return }
         speakerUndo = nil
         store.restore(u.session, u.snapshot)
+        if u.session == store.liveID, let edits = u.edits { room.voiceEdits = edits }
         debugLog("speakers: undo \(u.session)")
     }
 
     private func speakerEdit(_ id: String, _ change: () -> Void) {
         guard let snap = store.voiceSnapshot(id) else { return }
+        let edits = room.voiceEdits
         change()
-        let undo = SpeakerUndo(session: id, snapshot: snap, text: "")
+        let undo = SpeakerUndo(session: id, snapshot: snap, edits: edits, text: "")
         speakerUndo = undo
         debugLog("speakers: edit \(id)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in

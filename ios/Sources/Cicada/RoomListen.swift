@@ -97,12 +97,17 @@ final class RoomListen: ObservableObject {
             self.store.setVoice(lineID: lineID, voice)
             if let i = self.lines.firstIndex(where: { $0.id == lineID }) { self.lines[i].voice = voice }
         }
-        speakers.onProfile = { [weak self] lineID, voice, match in
+        speakers.state = { [weak self] in self?.store.session(self?.store.liveID).map(VoiceState.init) }
+        speakers.onChanges = { [weak self] changes in
             guard let self, let id = self.store.liveID else { return }
-            self.store.setVoice(lineID: lineID, voice)
+            self.store.regroup(id, changes)
+            let voices = Dictionary((self.store.session(id)?.lines ?? []).map { ($0.id, $0.voice) }, uniquingKeysWith: { $1 })
+            for i in self.lines.indices { if let v = voices[self.lines[i].id] { self.lines[i].voice = v } }
+        }
+        speakers.onProfile = { [weak self] voice, match in
+            guard let self, let id = self.store.liveID else { return }
             self.store.setVoiceProfile(id, voice: voice, ref: match.ref)
             self.profiles?.markSeen(id: match.profile.id)
-            if let i = self.lines.firstIndex(where: { $0.id == lineID }) { self.lines[i].voice = voice }
             debugLog("voice profiles: heard \(match.profile.name) (\(String(format: "%.2f", match.similarity)))")
         }
         path.pathUpdateHandler = { [weak self] p in
@@ -128,6 +133,8 @@ final class RoomListen: ObservableObject {
 
     var profiles: SpeakerProfileStore? { didSet { speakers.profiles = profiles } }
 
+    func merge(_ from: Int, into: Int) { speakers.merge(from, into: into) }
+    var voiceEdits: VoiceEdits { get { speakers.edits } set { speakers.edits = newValue } }
     func bind(voice: Int, profile: SpeakerProfile) { speakers.bind(voice: voice, profile: profile) }
 
     var speakerCount: Int { Set(lines.compactMap(\.voice)).count }
@@ -645,6 +652,7 @@ final class RoomListen: ObservableObject {
         heldJoin = nil
         if let prev = last, let line = lines.last, line.id == prev.id,
            a.voice == nil || line.voice == nil || a.voice == line.voice {
+            speakers.place(a.utterance, on: prev.id)
             joinLine(h.piece, h.text, onto: prev)
         } else {
             apply(a, to: appendLine(h.piece, h.text))
@@ -652,8 +660,8 @@ final class RoomListen: ObservableObject {
     }
 
     private func apply(_ a: SpeakerAssignment, to id: String) {
-        guard let voice = a.voice else { return }
-        if let match = a.match, match.kind == .auto { speakers.onProfile?(id, voice, match) } else { speakers.onVoice?(id, voice) }
+        speakers.place(a.utterance, on: id)
+        if let voice = a.voice { speakers.onVoice?(id, voice) }
     }
 
     private func joinLine(_ piece: Recognition.Piece, _ final: String, onto prev: (id: String, src: String, end: Double)) {
