@@ -1296,14 +1296,48 @@ static class Tests
 
     static float[] Unit(params float[] v) { var n = MathF.Sqrt(v.Sum(x => x * x)); return v.Select(x => x / n).ToArray(); }
 
-    public static void ClustersVoicesAsTheMacDoes()
+    static (int? Voice, List<VoiceChange> Changes) Say(VoiceClusterer c, float[] v, string? line = null, double seconds = 3, VoiceState? state = null)
+    {
+        var u = c.Add(VoiceGroups.Spans(seconds).Select(x => new VoiceWindow(x.Start, x.End, v)).ToList(), seconds, line);
+        var changes = c.Due ? c.Regroup(state) : [];
+        return (c.Voice(u), changes);
+    }
+
+    public static void GroupsVoicesAsTheMacDoes()
     {
         var c = new VoiceClusterer();
-        Check(c.Label(Unit(1, 0, 0), 1.0) is null, "a short first line starts no voice");
-        Equal(0, c.Label(Unit(1, 0, 0), 3.0), "a long one does");
-        Equal(0, c.Label(Unit(0.9f, 0.3f, 0), 1.0), "a similar line joins it, even short");
-        Equal(1, c.Label(Unit(0, 1, 0), 2.5), "a long unlike line is a new voice");
-        Check(c.Label(Unit(0, 0, 1), 1.0) is null, "a short unlike line stays 对方");
+        Check(Say(c, Unit(1, 0, 0), seconds: 1).Voice is null, "a short first line waits");
+        Equal(0, Say(c, Unit(1, 0, 0)).Voice, "a long one starts a voice");
+        Equal(1, Say(c, Unit(0, 1, 0)).Voice, "a stranger is a new voice at once");
+        Equal(0, Say(c, Unit(0.9f, 0.3f, 0), seconds: 1).Voice, "a similar short line joins it");
+
+        var cases = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "voices", "cases.json")))!;
+        c = new VoiceClusterer();
+        var live = new List<int>();
+        foreach (var s in cases["said"]!.AsArray())
+        {
+            var seconds = s!["seconds"]!.GetValue<double>();
+            var wins = VoiceGroups.Spans(seconds).Zip(s["windows"]!.AsArray(), (x, v) => new VoiceWindow(x.Start, x.End, v!.AsArray().Select(n => n!.GetValue<float>()).ToArray())).ToList();
+            var u = c.Add(wins, seconds, $"l{live.Count}");
+            if (c.Due) c.Regroup();
+            live.Add(c.Voice(u) ?? -1);
+        }
+        int[] Want(string key) => cases[key]!.AsArray().Select(n => n!.GetValue<int>()).ToArray();
+        Check(live.SequenceEqual(Want("live")), "the same voices while listening as on the Mac");
+        c.Regroup();
+        Check(Enumerable.Range(0, live.Count).Select(i => c.Voice(i)!.Value).SequenceEqual(Want("final")), "and once corrected");
+    }
+
+    public static void LaterCorrectionsReachTheRecordAndSurviveATranslation()
+    {
+        var store = new SessionStore();
+        var id = store.Begin().Id;
+        var line = new TranscriptLine { Id = "a", Speaker = "them", Src = "so what we need", Voice = 1 };
+        store.Append(id, line.Copy());
+        store.SetVoices(id, [new("a", 1, 2)]);
+        line.Dst = "所以我们需要";
+        store.Replace(id, line.Copy());
+        Equal(2, store.Get(id)!.Lines[0].Voice, "a translation that arrives later keeps the corrected voice");
     }
 
     public static void NumbersVoicesOnceTwoHaveSaidEnough()
@@ -1474,10 +1508,10 @@ static class Tests
             var store = new SessionStore();
             var engine = new ListenEngine(ling, new Translator(ling), store, new NotesEngine(ling, store), new AppSettings { Target = "zh-CN" })
             {
-                Voiceprint = new FakePrint(s => s.Length < 50_000 ? Unit(1, 0, 0) : Unit(0, 1, 0)),
+                Voiceprint = new FakePrint(s => s.Max() < 7000 ? Unit(1, 0, 0) : Unit(0, 1, 0)),
             };
             var path = Path.Combine(Path.GetTempPath(), $"cicada-voices-{Environment.ProcessId}.wav");
-            File.WriteAllBytes(path, Wav.Bytes([.. Tone(2.5), .. Silence(0.7), .. Tone(3), .. Silence(1)]));
+            File.WriteAllBytes(path, Wav.Bytes([.. Tone(2.5, 0.15), .. Silence(0.7), .. Tone(3), .. Silence(1)]));
             var src = new FileAudioSource(path, speed: 0);
             var ended = new TaskCompletionSource();
             src.Ended += _ => ended.TrySetResult();
@@ -4068,17 +4102,6 @@ static class Tests
         var parsed = NotesEngine.Parse(raw, [0, 10], 0)!;
         Check(parsed.Topics[0].Fishbone is null, "degenerate fishbone with empty question and 0 support dropped");
         Equal(5, parsed.Topics[1].Fishbone!.Branches.Count, "fishbone branches capped at 5");
-    }
-
-    public static void VoiceClustererThresholdsAndGatedAdaptation()
-    {
-        Equal(0.56f, VoiceClusterer.Join, "join threshold");
-        Equal(0.52f, VoiceClusterer.StartNew, "start new threshold");
-        var c = new VoiceClusterer();
-        Equal(0, c.Label(Unit(1, 0, 0), 2.5), "first voice");
-        Check(c.Label(Unit(0.54f, 0.841665f, 0), 2.5) is null, "between StartNew and Join neither joins nor starts new");
-        Equal(0, c.Label(Unit(0.60f, 0.80f, 0), 2.5), "joins at 0.60 without adapting centroid");
-        Equal(1, c.Label(Unit(0.45f, 0.89302855f, 0), 2.5), "centroid did not drift toward 0.60 vector");
     }
 
     public static void SpeakerNameGuessSamplesHeadAndTailAndRejectsSelfGreeting()

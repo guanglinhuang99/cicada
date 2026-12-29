@@ -84,9 +84,31 @@ public sealed class SessionStore
             if (i < 0) return;
             grew = line.Src.Length > s.Lines[i].Src.Length;
             line.Fixes ??= s.Lines[i].Fixes;
+            line.Voice = s.Lines[i].Voice;
             s.Lines[i] = line;
         });
         if (grew) Words?.Invoke(id);
+    }
+
+    public VoiceState Voices(string id)
+    {
+        lock (gate) return sessions.TryGetValue(id, out var s) ? new VoiceState(s) : new VoiceState();
+    }
+
+    public void SetVoices(string id, IReadOnlyList<VoiceChange> changes)
+    {
+        if (changes.Count == 0) return;
+        var to = changes.ToDictionary(c => c.Line, c => c.To);
+        Mutate(id, s =>
+        {
+            for (int i = 0; i < s.Lines.Count; i++)
+            {
+                if (!to.TryGetValue(s.Lines[i].Id, out var v)) continue;
+                var line = s.Lines[i].Copy();
+                line.Voice = v;
+                s.Lines[i] = line;
+            }
+        });
     }
 
     public void SetFixes(string id, string lineId, IReadOnlyList<LineFix> fixes)

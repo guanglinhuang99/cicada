@@ -21,7 +21,7 @@ public sealed class ListenEngine
     Segmenter? segmenter;
     readonly Dictionary<int, Heard?> done = [];
     readonly Dictionary<int, Segment> segments = [];
-    readonly Dictionary<int, Task<float[]?>> prints = [];
+    readonly Dictionary<int, Task<List<VoiceWindow>>> prints = [];
     VoiceClusterer clusterer = new();
     public IVoiceprint? Voiceprint { get; set; }
     readonly List<Task> inFlight = [];
@@ -290,7 +290,7 @@ public sealed class ListenEngine
         {
             segments[seg.Index] = seg; lang = hint;
             if (Echo is { } echo) emitted[seg.Index] = echo.Gate.Clock();
-            if (settings.SpeakerVoices && Voiceprint is { } vp) prints[seg.Index] = Task.Run(() => vp.Embed(seg.Samples));
+            if (settings.SpeakerVoices && Voiceprint is { } vp) prints[seg.Index] = Task.Run(() => VoiceGroups.Hear(vp, seg.Samples));
         }
         Changed?.Invoke();
         var task = Task.Run(async () =>
@@ -369,12 +369,18 @@ public sealed class ListenEngine
         }
 
         int? voice = null;
-        Task<float[]?>? print;
+        int? utterance = null;
+        Task<List<VoiceWindow>>? print;
         lock (gate) { prints.Remove(seg.Index, out print); }
         if (print is not null && heard.Original.Count(char.IsLetter) >= 2)
         {
-            var v = print.Wait(3000) ? print.Result : null;
-            if (v is not null) lock (gate) voice = clusterer.Label(v, seg.Seconds);
+            if (print.Wait(3000) && print.Result is { Count: > 0 } wins)
+            {
+                bool due;
+                lock (gate) { utterance = clusterer.Add(wins, seg.Seconds); due = clusterer.Due; }
+                if (due) Regroup(id);
+                lock (gate) voice = clusterer.Voice(utterance.Value);
+            }
         }
 
         TranscriptLine line;
@@ -399,6 +405,7 @@ public sealed class ListenEngine
                 last = line;
             }
             lastEnd = seg.Start + seg.Seconds;
+            if (utterance is { } u) clusterer.Place(u, line.Id);
         }
         if (joined) store.Replace(id, line.Copy()); else store.Append(id, line.Copy());
         Fixes?.ApplyKnown(id, line.Id);
@@ -432,6 +439,18 @@ public sealed class ListenEngine
                 Changed?.Invoke();
             });
         }
+    }
+
+    void Regroup(string id)
+    {
+        List<VoiceChange> changes;
+        var state = store.Voices(id);
+        lock (gate)
+        {
+            changes = clusterer.Regroup(state);
+            foreach (var c in changes) if (c.Line == last?.Id) last.Voice = c.To;
+        }
+        store.SetVoices(id, changes);
     }
 
     public static bool Continues(TranscriptLine last, double gap, Heard next)

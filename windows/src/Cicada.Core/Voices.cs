@@ -108,37 +108,6 @@ public static class Fbank
     }
 }
 
-public sealed class VoiceClusterer
-{
-    public const double NewSeconds = 2.0, AdaptSeconds = 1.5;
-    public const float Join = 0.56f, StartNew = 0.52f, AdaptSimilarity = 0.64f;
-    readonly List<float[]> sums = [];
-
-    public int? Label(float[] v, double seconds)
-    {
-        int best = -1; float bestSim = -1;
-        for (int i = 0; i < sums.Count; i++)
-        {
-            float dot = 0, sq = 0;
-            for (int k = 0; k < v.Length; k++) { dot += v[k] * sums[i][k]; sq += sums[i][k] * sums[i][k]; }
-            var sim = dot / Math.Max(MathF.Sqrt(sq), float.Epsilon);
-            if (sim > bestSim) { bestSim = sim; best = i; }
-        }
-        if (best >= 0 && bestSim >= Join)
-        {
-            if (seconds >= AdaptSeconds && bestSim >= AdaptSimilarity)
-                for (int k = 0; k < v.Length; k++) sums[best][k] += v[k];
-            return best;
-        }
-        if (seconds >= NewSeconds && (sums.Count == 0 || bestSim < StartNew))
-        {
-            sums.Add((float[])v.Clone());
-            return sums.Count - 1;
-        }
-        return null;
-    }
-}
-
 public static class SpeakerLabels
 {
     public const int ShownAfter = 5;
