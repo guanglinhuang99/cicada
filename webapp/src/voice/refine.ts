@@ -43,8 +43,8 @@ export function applyVoices(s: Session, words: Words, d: Diarized): Refined {
 
   const share = new Map<string, number>()
   const total = new Map<number, number>()
-  for (const p of placed) if (p.cluster !== undefined && p.old !== undefined) {
-    const w = p.weight * (p.line.id in locks ? 100 : 1)
+  for (const p of placed) if (p.cluster !== undefined && p.old !== undefined && !(p.line.id in locks)) {
+    const w = p.weight
     share.set(`${p.cluster},${p.old}`, (share.get(`${p.cluster},${p.old}`) ?? 0) + w)
     total.set(p.cluster, (total.get(p.cluster) ?? 0) + w)
   }

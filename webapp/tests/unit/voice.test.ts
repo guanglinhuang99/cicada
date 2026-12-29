@@ -100,6 +100,14 @@ test('会后重分保留手动改过的名字、合并和单段归属', () => {
   expect(by.c).not.toBe(by.a)
 })
 
+test('把一句话改给别人，不会把原来那个人的其他话也带过去', () => {
+  const l = (id: string, t: number, voice: number) => ({ id, t, voice, speaker: 'them' as const, src: '这是一句话。', srcLang: 'zh-CN', dstLang: 'en' })
+  const s: Session = { id: 's', title: '', startedAt: '', hasAudio: true, lines: [l('a', 0, 0), l('b', 3, 0), l('c', 6, 0), l('d', 9, 1)], web: { locks: { c: 0 }, merged: [0] } }
+  const words = Object.fromEntries(s.lines.map(x => [x.id, [word('这是', x.t), word('一句话。', x.t + 0.4)]]))
+  const r = applyVoices(s, words, { centroids: [axis(0), axis(1)], seconds: [5, 5], at: t => (t < 5 ? 0 : 1) })
+  expect(r.lines.map(x => x.voice)).toEqual([0, 0, 0, 1])
+})
+
 test('声纹匹配：接近才认，两个人差不多像时只提示，不像就不认', () => {
   const a = create('张三', axis(0))
   const b = create('李四', axis(1))
