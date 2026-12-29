@@ -9,7 +9,10 @@ import { isEcho, type Heard } from '../core/echo.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { defaultTitle, iso, sessionId, type Line, type MeetingContext, type Session, type Track } from '../core/models.ts'
 import type { Words } from '../store/db.ts'
-import { LiveClusterer, normalized } from '../voice/cluster.ts'
+import { assign, clean, windows } from '../voice/cluster.ts'
+import { LiveVoices } from '../voice/live.ts'
+import { applyVoices, divide, fixedLine } from '../voice/refine.ts'
+import { SPAN, STEP } from '../voice/turns.ts'
 import { applied } from '../core/correction.ts'
 
 export interface StartOptions { title: string; mic: boolean; remote: Source | 'none'; room: boolean; language: string; context: MeetingContext }
@@ -38,8 +41,10 @@ export class Live {
   private asr: AsrClient
   private lanes: Record<Track, Lane>
   private words_: Words = {}
-  private clusters = new LiveClusterer()
-  private seconds: number[] = []
+  private voices = new LiveVoices()
+  private unnamed: (Piece & { id: string })[] = []
+  private listening = false
+  private nextTurn = 0
   private history: { t: number; mic: Float32Array; remote: Float32Array }[] = []
   private early: { mic: Float32Array; remote: Float32Array }[] = []
   private language: string
@@ -232,39 +237,84 @@ export class Live {
         lines.splice(i, 0, line)
         return { ...s, lines }
       })
-      if (line.speaker === 'them' && this.app.settings.voices && t === this.app.voiceTrack(this.session)) void this.who(t, line.id, p)
+      if (line.speaker === 'them' && this.app.settings.voices && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
       if (this.app.settings.translate) this.app.translate(this.id, line.id)
     }
   }
 
   private pcm(t: Track, start: number, end: number): Float32Array {
-    const parts = this.history.filter(h => h.t + 0.04 > start && h.t < end).map(h => h[t])
-    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0))
-    let at = 0
-    for (const p of parts) { out.set(p, at); at += p.length }
+    const first = Math.round((this.history[0]?.t ?? 0) * RATE)
+    const from = Math.max(first, Math.round(start * RATE))
+    const out = new Float32Array(Math.max(0, Math.min(this.samples, Math.round(end * RATE)) - from))
+    for (const h of this.history) {
+      const at = Math.round(h.t * RATE) - from
+      if (at < out.length && at + h[t].length > 0) out.set(h[t].subarray(Math.max(0, -at), out.length - at), Math.max(0, at))
+    }
     return out
   }
 
-  private async who(t: Track, lineId: string, p: Piece): Promise<void> {
-    const seconds = p.end - p.start
+  private async listen(): Promise<void> {
+    if (this.listening) return
+    this.listening = true
     const client = this.app.voiceClient()
-    if (seconds < 0.8 || client.pending > 3 || this.behind > 5) return
-    const v = await client.embed(this.pcm(t, p.start, Math.min(p.end, p.start + 8))).catch(() => null)
-    if (!v || this.app.live !== this) return
-    const voice = this.clusters.label(v, seconds, this.session.web?.context?.speakers)
-    if (voice === undefined) return
-    this.seconds[voice] = (this.seconds[voice] ?? 0) + seconds
-    this.app.updateLine(this.id, lineId, l => (this.session.web?.locks?.[lineId] === undefined && l.voice === undefined ? { ...l, voice } : l))
-    if (this.app.settings.memory && this.seconds[voice] >= 4 && !this.session.voiceProfiles?.[voice]) this.app.matchVoices(this.id, { [voice]: { v: Array.from(normalized(this.clusters.sums[voice])), seconds: this.seconds[voice] } })
+    const t = this.app.voiceTrack(this.session)
+    try {
+      while (!this.stopping && this.model === 'ready' && this.behind <= 5) {
+        const { voices } = this
+        const oldest = this.history[0]?.t ?? 0
+        const piece = this.unnamed[0]
+        if (this.time >= this.nextTurn + SPAN && (!piece || this.nextTurn < piece.end)) {
+          const start = this.nextTurn
+          this.nextTurn += STEP
+          if (start >= oldest && this.lanes[t].heardAt >= start) voices.turns.add(start, await client.turn(this.pcm(t, start, start + SPAN)))
+          continue
+        }
+        if (!piece) break
+        this.unnamed.shift()
+        if (piece.start < oldest) continue
+        const wins = await Promise.all(windows(piece.words).map(async ([start, end]) => ({ start, end, v: await client.embed(this.pcm(t, start, end)) })))
+        if (this.stopping || this.voices !== voices) continue
+        voices.add(wins.flatMap(({ start, end, v }) => (v ? [{ start, end, v }] : [])))
+        this.name(piece.id, voices.at(piece.start))
+        if (voices.due) await this.regroup()
+      }
+    } catch { this.unnamed = [] } finally { this.listening = false }
   }
 
-  merge(from: number, into: number): void { this.clusters.merge(from, into) }
+  private name(lineId: string, at: (t: number) => number | undefined): void {
+    const line = this.session.lines.find(l => l.id === lineId)
+    if (!line || line.voice !== undefined || line.speaker !== 'them' || fixedLine(line, this.words_[lineId], this.session.web?.locks ?? {})) return
+    const parts = divide(line, this.words_[lineId], at)
+    this.place(parts.length > 1 ? new Set(parts.map(p => p.line.id)) : new Set(), Object.fromEntries(parts.map(p => [p.line.id, p.words])), this.session.lines.flatMap(l => (l.id === lineId ? parts.map(p => ({ ...p.line, voice: p.voice })) : [l])))
+  }
+
+  private async regroup(): Promise<void> {
+    const { voices } = this
+    voices.begin()
+    const centroids = await this.app.voiceClient().group(clean(voices.wins, voices.turns), this.session.web?.context?.speakers)
+    if (this.stopping || this.voices !== voices) return
+    const d = assign(voices.wins, centroids, voices.turns)
+    const r = applyVoices(this.session, this.words_, d)
+    this.place(r.split, r.words, r.lines)
+    voices.settle(d, r.voices)
+    this.app.matchVoices(this.id, r.heard)
+  }
+
+  private place(split: Set<string>, words: Words, lines: Line[]): void {
+    Object.assign(this.words_, words)
+    this.dirty = true
+    this.app.mutate(this.id, s => ({ ...s, lines: lines.map(l => (split.has(l.id) ? this.app.fixes.settle(l) : l)).sort((a, b) => a.t - b.t) }))
+    if (this.app.settings.translate) for (const id of split) this.app.translate(this.id, id)
+  }
+
+  merge(from: number, into: number): void { this.voices.merge(from, into) }
 
   private tick(): void {
     if (this.stopping) return
     this.app.changed()
     if (this.dirty && Math.floor(this.time) % 5 === 0) this.saveWords()
     this.app.tickNotes(this.id)
+    if (this.app.settings.voices) void this.listen()
     void this.identify()
   }
 
@@ -286,7 +336,8 @@ export class Live {
       this.language = lang
       this.app.mutate(this.id, s => ({ ...s, lines: [], notes: undefined, web: { ...s.web, language: lang } }))
       this.words_ = {}
-      this.clusters = new LiveClusterer()
+      this.voices = new LiveVoices(this.voices.turns)
+      this.unnamed = []
       const from = this.history[0]?.t ?? 0
       this.model = 'loading'
       await this.asr.load(lang)

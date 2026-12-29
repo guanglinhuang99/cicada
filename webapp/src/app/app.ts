@@ -3,7 +3,8 @@ import { CANDIDATES, LID, needed } from '../asr/catalog.ts'
 import * as models from '../asr/modelstore.ts'
 import { AsrClient } from '../asr/client.ts'
 import { VoiceClient } from '../voice/client.ts'
-import { diarize, normalized, windows, type Win } from '../voice/cluster.ts'
+import { assign, clean, normalized, windows, type Win } from '../voice/cluster.ts'
+import { SPAN, STEP, Turns } from '../voice/turns.ts'
 import { applyVoices, newId, speech } from '../voice/refine.ts'
 import { AudioReader, Recorder, wav } from '../audio/record.ts'
 import { decode } from '../audio/decode.ts'
@@ -360,24 +361,29 @@ export class App {
     const voice = this.voiceClient()
     const total = said.reduce((t, w) => t + w.end - w.start, 0)
     const spans = windows(said, total > 2400 ? 1.2 : undefined)
+    const starts = [...new Set(said.flatMap(w => { const k = Math.floor(w.start / STEP) * STEP; return [k - STEP, k] }))].filter(t => t >= 0).sort((a, b) => a - b)
+    const turns = new Turns()
+    for (const [i, start] of starts.entries()) {
+      if (signal.aborted) throw new DOMException('已取消', 'AbortError')
+      turns.add(start, await voice.turn(await reader.slice(this.voiceTrack(s0), start, start + SPAN)))
+      this.job(id, 'voices', '分辨是谁在说', (i + 1) / (starts.length + spans.length))
+    }
     const wins: Win[] = []
     for (const [i, [start, end]] of spans.entries()) {
       if (signal.aborted) throw new DOMException('已取消', 'AbortError')
       const v = await voice.embed(await reader.slice(this.voiceTrack(s0), start, end))
       if (v) wins.push({ start, end, v })
-      if (i % 4 === 0) this.job(id, 'voices', '分辨是谁在说', (i + 1) / spans.length)
+      if (i % 4 === 0) this.job(id, 'voices', '分辨是谁在说', (starts.length + i + 1) / (starts.length + spans.length))
     }
     if (!wins.length) return
-    const d = diarize(wins, s0.web?.context?.speakers)
+    const d = assign(wins, await voice.group(clean(wins, turns), s0.web?.context?.speakers), turns)
     const s = this.get(id)
     if (!s) return
     const r = applyVoices(s, words, d)
-    const voices: Centroids = {}
-    for (const [c, v] of r.voices) if (!voices[v] || voices[v].seconds < d.seconds[c]) voices[v] = { v: Array.from(d.centroids[c]), seconds: d.seconds[c] }
     await this.db.putWords(id, r.words)
-    await this.db.putVoices(id, voices)
+    await this.db.putVoices(id, r.heard)
     this.mutate(id, x => ({ ...x, lines: r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l)), web: { ...x.web, refined: true } }))
-    this.matchVoices(id, voices)
+    this.matchVoices(id, r.heard)
     if (this.settings.translate) for (const l of r.lines) if (r.split.has(l.id)) this.translate(id, l.id)
   }
 

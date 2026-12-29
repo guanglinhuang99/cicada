@@ -1,3 +1,5 @@
+import type { Turns } from './turns.ts'
+
 export type Vec = Float32Array | number[]
 
 export const dot = (a: Vec, b: Vec): number => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s }
@@ -13,36 +15,14 @@ export function sum(vs: Vec[], weights?: number[]): Float32Array<ArrayBuffer> {
   return out
 }
 
-export class LiveClusterer {
-  sums: Float32Array[] = []
-
-  label(v: Vec, seconds: number, max = Infinity): number | undefined {
-    let best = -1
-    let sim = -1
-    this.sums.forEach((s, i) => { const x = dot(v, normalized(s)); if (x > sim) { sim = x; best = i } })
-    if (best >= 0 && sim >= 0.56) {
-      if (seconds >= 1.5 && sim >= 0.64) this.sums[best] = sum([this.sums[best], v])
-      return best
-    }
-    if (seconds >= 2 && (best < 0 || sim < 0.52) && this.sums.length < max) { this.sums.push(Float32Array.from(v)); return this.sums.length - 1 }
-    return this.sums.length >= max && seconds >= 1 ? best : undefined
-  }
-
-  merge(from: number, into: number): void {
-    if (from === into || !this.sums[from] || !this.sums[into]) return
-    this.sums[into] = sum([this.sums[into], this.sums[from]])
-    this.sums[from] = new Float32Array(this.sums[from].length)
-  }
-}
-
 export interface Win { start: number; end: number; v: Float32Array }
 
 export const STOP = 0.42
 
-export function agglomerate(vs: Float32Array[], weights: number[], stop: number, count?: number): number[] {
+export function agglomerate(vs: Float32Array[], weights: number[], stop: number): number[] {
   const n = vs.length
   if (!n) return []
-  const sums: (Float32Array | null)[] = vs.map((v, i) => v.map(x => x * weights[i]))
+  const open = new Uint8Array(n).fill(1)
   const size = [...weights]
   const members = vs.map((_, i) => [i])
   const sim = Array.from({ length: n }, () => new Float32Array(n))
@@ -50,28 +30,28 @@ export function agglomerate(vs: Float32Array[], weights: number[], stop: number,
   const best = new Int32Array(n).fill(-1)
   const find = (i: number) => {
     best[i] = -1
-    for (let j = 0; j < n; j++) if (j !== i && sums[j] && (best[i] < 0 || sim[i][j] > sim[i][best[i]])) best[i] = j
+    for (let j = 0; j < n; j++) if (j !== i && open[j] && (best[i] < 0 || sim[i][j] > sim[i][best[i]])) best[i] = j
   }
   for (let i = 0; i < n; i++) find(i)
   let left = n
   while (left > 1) {
     let a = -1
-    for (let i = 0; i < n; i++) if (sums[i] && best[i] >= 0 && (a < 0 || sim[i][best[i]] > sim[a][best[a]])) a = i
+    for (let i = 0; i < n; i++) if (open[i] && best[i] >= 0 && (a < 0 || sim[i][best[i]] > sim[a][best[a]])) a = i
     if (a < 0) break
     const b = best[a]
-    if (count ? left <= count : sim[a][b] < stop) break
-    sums[a] = sum([sums[a]!, sums[b]!])
-    size[a] += size[b]
+    if (sim[a][b] < stop) break
+    const all = size[a] + size[b]
     members[a].push(...members[b])
-    sums[b] = null
+    open[b] = 0
     left--
-    for (let j = 0; j < n; j++) if (j !== a && sums[j]) sim[a][j] = sim[j][a] = dot(sums[a]!, sums[j]!) / (size[a] * size[j])
+    for (let j = 0; j < n; j++) if (j !== a && open[j]) sim[a][j] = sim[j][a] = (sim[a][j] * size[a] + sim[b][j] * size[b]) / all
+    size[a] = all
     find(a)
-    for (let j = 0; j < n; j++) if (j !== a && sums[j]) { if (best[j] === a || best[j] === b) find(j); else if (sim[j][a] > sim[j][best[j]]) best[j] = a }
+    for (let j = 0; j < n; j++) if (j !== a && open[j]) { if (best[j] === a || best[j] === b) find(j); else if (sim[j][a] > sim[j][best[j]]) best[j] = a }
   }
   const out = new Array<number>(n).fill(-1)
   let k = 0
-  members.forEach((m, i) => { if (sums[i]) { for (const x of m) out[x] = k; k++ } })
+  members.forEach((m, i) => { if (open[i]) { for (const x of m) out[x] = k; k++ } })
   return out
 }
 
@@ -80,12 +60,14 @@ const MIN_VOICE_SECONDS = 4
 const SHORT = 8
 const NEAR = 0.36
 const SAME = 0.6
+export const MIXED = 0.2
+const RARE = 0.03
+const LOOSE = 0.8
 
 export interface Diarized { centroids: Float32Array[]; seconds: number[]; at: (t: number) => number | undefined }
 
-export function diarize(wins: Win[], count?: number): Diarized {
-  if (!wins.length) return { centroids: [], seconds: [], at: () => undefined }
-  let runs = wins.map(w => ({ wins: [w], sum: Float32Array.from(w.v) }))
+function join(all: Win[], stop: number, count?: number): Float32Array[] {
+  let runs = all.map(w => ({ wins: [w], sum: Float32Array.from(w.v) }))
   for (let limit = 0.75; ; limit -= 0.05) {
     const next: typeof runs = []
     for (const r of runs) {
@@ -95,62 +77,95 @@ export function diarize(wins: Win[], count?: number): Diarized {
     runs = next
     if (runs.length <= MAX_NODES || limit < 0.5) break
   }
-  let nodes = runs
-  while (nodes.length > MAX_NODES) nodes = nodes.filter((_, i) => i % 2 === 0)
-  const ids = agglomerate(nodes.map(r => normalized(r.sum)), nodes.map(r => r.wins.length), STOP, count)
-  let centroids = Array.from({ length: Math.max(...ids) + 1 }, (_, k) => normalized(sum(nodes.filter((_, i) => ids[i] === k).map(r => r.sum))))
-
-  const nearest = (v: Vec) => { let b = 0; centroids.forEach((c, k) => { if (dot(v, c) > dot(v, centroids[b])) b = k }); return b }
-  const spoken = (own: number[], k: number) => wins.reduce((t, w, i) => (own[i] === k ? t + Math.min(w.end, wins[i + 1]?.start ?? w.end) - w.start : t), 0)
+  while (runs.length > MAX_NODES) runs = runs.filter((_, i) => i % 2 === 0)
+  const ids = agglomerate(runs.map(r => normalized(r.sum)), runs.map(r => r.wins.length), stop)
+  let centroids = Array.from({ length: Math.max(...ids) + 1 }, (_, k) => normalized(sum(runs.filter((_, i) => ids[i] === k).map(r => r.sum))))
   let own: number[] = []
   let seconds: number[] = []
-  const tally = () => { own = wins.map(w => nearest(w.v)); seconds = centroids.map((_, k) => spoken(own, k)) }
-  const join = () => {
+  const tally = () => { own = all.map(w => nearest(w.v, centroids)); seconds = spoken(all, own, centroids.length) }
+  const merge = () => {
     tally()
-    if (count) return
-    for (;;) {
+    const like = centroids.map(a => centroids.map(b => dot(a, b)))
+    while (!count || centroids.length > count) {
       let pair: [number, number] | undefined
       let top = 0
-      for (let a = 0; a < centroids.length; a++) for (let b = a + 1; b < centroids.length; b++) {
-        const s = dot(centroids[a], centroids[b])
+      for (let a = 0; a < like.length; a++) for (let b = a + 1; b < like.length; b++) {
+        const s = like[a][b]
         if (s > top && s >= (Math.min(seconds[a], seconds[b]) < SHORT ? NEAR : SAME)) { top = s; pair = [a, b] }
       }
       if (!pair) break
       const [a, b] = pair
       own = own.map(k => (k === b ? a : k > b ? k - 1 : k))
-      centroids[a] = normalized(sum(wins.filter((_, i) => own[i] === a).map(w => w.v)))
+      const vs = all.filter((_, i) => own[i] === a).map(w => w.v)
+      if (vs.length) centroids[a] = normalized(sum(vs))
       seconds[a] += seconds[b]
-      centroids.splice(b, 1)
-      seconds.splice(b, 1)
+      for (const x of [centroids, seconds, like, ...like]) x.splice(b, 1)
+      centroids.forEach((c, k) => { like[a][k] = like[k][a] = dot(centroids[a], c) })
     }
     tally()
   }
-  join()
-  for (let pass = 0; pass < 4; pass++) {
-    tally()
+  const settle = (keep: (k: number, total: number) => boolean) => {
     const total = seconds.reduce((a, b) => a + b, 0)
-    const keep = centroids.map((_, k) => (count ? seconds[k] > 0 : seconds[k] >= Math.min(MIN_VOICE_SECONDS, Math.max(2, total * 0.05))))
-    if (!keep.some(Boolean)) keep[0] = true
-    const next = centroids.flatMap((_, k) => { const vs = wins.filter((_, i) => own[i] === k).map(w => w.v); return keep[k] && vs.length ? [normalized(sum(vs))] : [] })
-    const settled = next.length === centroids.length && next.every((c, i) => dot(c, centroids[i]) > 0.9999)
-    if (next.length) centroids = next
-    if (settled) break
+    const top = seconds.indexOf(Math.max(...seconds))
+    centroids = centroids.flatMap((_, k) => { const vs = all.filter((_, i) => own[i] === k).map(w => w.v); return vs.length && (k === top || keep(k, total)) ? [normalized(sum(vs))] : [] })
+    tally()
   }
-  join()
+  merge()
+  for (let pass = 0; pass < 4; pass++) {
+    const most = new Set(seconds.map((_, k) => k).sort((a, b) => seconds[b] - seconds[a]).slice(0, count))
+    settle((k, total) => (count ? seconds[k] > 0 && most.has(k) : seconds[k] >= Math.min(MIN_VOICE_SECONDS, Math.max(2, total * 0.05))))
+  }
+  merge()
+  if (!count) {
+    const tight = centroids.map((c, k) => { const m = all.filter((_, i) => own[i] === k); return m.reduce((t, w) => t + dot(w.v, c), 0) / Math.max(1, m.length) })
+    const usual = seconds.reduce((t, s, k) => t + s * tight[k], 0) / Math.max(1e-9, seconds.reduce((a, b) => a + b, 0))
+    settle((k, total) => seconds[k] >= total * RARE || total < 120 || tight[k] >= usual * LOOSE)
+  }
+  return centroids
+}
 
+const nearest = (v: Vec, centroids: Vec[]): number => { let b = 0; let top = -Infinity; centroids.forEach((c, k) => { const s = dot(v, c); if (s > top) { top = s; b = k } }); return b }
+const spoken = (wins: Win[], own: number[], n: number): number[] => { const out = new Array<number>(n).fill(0); wins.forEach((w, i) => { out[own[i]] += Math.min(w.end, Math.max(w.start, wins[i + 1]?.start ?? w.end)) - w.start }); return out }
+
+export function clean(wins: Win[], turns: Turns): Win[] {
+  const alone = wins.filter(w => turns.mixed(w.start, w.end) < MIXED)
+  return alone.length * 4 >= wins.length ? alone : wins
+}
+
+export function group(all: Win[], count?: number): Float32Array[] {
+  if (!all.length) return []
+  let best: Float32Array[] = []
+  for (let stop = STOP; stop < 0.75; stop += 0.06) {
+    const centroids = join(all, stop, count)
+    if (!best.length || Math.abs(centroids.length - (count ?? 0)) < Math.abs(best.length - (count ?? 0))) best = centroids
+    if (!count || centroids.length >= count) break
+  }
+  return best
+}
+
+export function assign(wins: Win[], centroids: Float32Array[], turns: Turns): Diarized {
+  if (!wins.length || !centroids.length) return { centroids: [], seconds: [], at: () => undefined }
+  const extra = turns.voices(wins, centroids)
+  const scores = wins.map(w => centroids.map(c => dot(w.v, c)))
+  const longest = wins.reduce((t, w) => Math.max(t, w.end - w.start), 0)
   return {
-    centroids, seconds,
+    centroids, seconds: spoken(wins, scores.map(s => s.indexOf(Math.max(...s))), centroids.length),
     at: t => {
+      let lo = 0
+      for (let hi = wins.length; lo < hi;) { const m = (lo + hi) >> 1; if (wins[m].start < t - 0.4 - longest) lo = m + 1; else hi = m }
       const score = new Array<number>(centroids.length).fill(0)
-      let any = false
-      for (const w of wins) {
-        if (w.start > t + 0.4) break
+      let all = 0
+      for (let i = lo; i < wins.length && wins[i].start <= t + 0.4; i++) {
+        const w = wins[i]
         if (w.end < t - 0.4) continue
         const weight = Math.max(0.05, 1 - Math.abs((w.start + w.end) / 2 - t) / ((w.end - w.start) / 2 + 0.4))
-        centroids.forEach((c, k) => { score[k] += weight * dot(w.v, c) })
-        any = true
+        scores[i].forEach((s, k) => { score[k] += weight * s })
+        all += weight
       }
-      return any ? score.indexOf(Math.max(...score)) : undefined
+      if (!all) return undefined
+      const more = extra(t)
+      const out = score.map((s, k) => s / all + more[k])
+      return out.indexOf(Math.max(...out))
     },
   }
 }

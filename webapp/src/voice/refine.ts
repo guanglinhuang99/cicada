@@ -1,11 +1,21 @@
 import type { Line, Session } from '../core/models.ts'
 import { splitByVoice, wordsText, type TimedWord } from '../core/lines.ts'
-import type { Words } from '../store/db.ts'
+import type { Centroids, Words } from '../store/db.ts'
 import type { Diarized } from './cluster.ts'
 
 export const newId = (): string => crypto.randomUUID().toUpperCase()
 
-export interface Refined { lines: Line[]; words: Words; voices: Map<number, number>; split: Set<string> }
+export interface Refined { lines: Line[]; words: Words; voices: Map<number, number>; heard: Centroids; split: Set<string> }
+
+export interface Part { line: Line; words: TimedWord[]; voice?: number }
+
+export const fixedLine = (l: Line, words: TimedWord[] | undefined, locks: Record<string, number>): boolean => l.id in locks || !!l.fixes?.some(f => f.user) || !words?.length
+
+export function divide(l: Line, words: TimedWord[], at: Diarized['at']): Part[] {
+  const pieces = splitByVoice({ text: l.src, start: l.t, end: words.at(-1)!.end, words }, at)
+  if (pieces.length === 1) return [{ line: l, words, voice: pieces[0].voice }]
+  return pieces.map((p, i) => ({ line: { ...l, id: i ? newId() : l.id, t: p.start, src: wordsText(p.words), dst: undefined, fixes: undefined }, words: p.words, voice: p.voice }))
+}
 
 export function applyVoices(s: Session, words: Words, d: Diarized): Refined {
   const locks = s.web?.locks ?? {}
@@ -17,21 +27,18 @@ export function applyVoices(s: Session, words: Words, d: Diarized): Refined {
     if (l.speaker !== 'them') { placed.push({ line: l, weight: 0 }); continue }
     const ws = words[l.id]
     const weight = ws?.length ? ws.at(-1)!.end - ws[0].start : 1
-    const fixed = l.id in locks || !!l.fixes?.some(f => f.user) || !ws?.length
-    if (fixed) {
+    if (fixedLine(l, ws, locks)) {
       const votes = new Map<number, number>()
       for (const t of ws?.length ? ws.map(w => (w.start + w.end) / 2) : [l.t + 1]) { const c = d.at(t); if (c !== undefined) votes.set(c, (votes.get(c) ?? 0) + 1) }
       placed.push({ line: l, old: l.voice, cluster: [...votes].sort((a, b) => b[1] - a[1])[0]?.[0], weight })
       continue
     }
-    const pieces = splitByVoice({ text: l.src, start: l.t, end: ws.at(-1)!.end, words: ws }, d.at)
-    if (pieces.length === 1) { placed.push({ line: l, old: l.voice, cluster: pieces[0].voice, weight }); continue }
-    pieces.forEach((p, i) => {
-      const id = i ? newId() : l.id
-      outWords[id] = p.words
-      split.add(id)
-      placed.push({ line: { ...l, id, t: p.start, src: wordsText(p.words), dst: undefined, fixes: undefined }, old: l.voice, cluster: p.voice, weight: p.end - p.start })
-    })
+    const parts = divide(l, ws, d.at)
+    for (const p of parts) {
+      outWords[p.line.id] = p.words
+      if (parts.length > 1) split.add(p.line.id)
+      placed.push({ line: p.line, old: l.voice, cluster: p.voice, weight: p.words.at(-1)!.end - p.words[0].start })
+    }
   }
 
   const share = new Map<string, number>()
@@ -59,7 +66,9 @@ export function applyVoices(s: Session, words: Words, d: Diarized): Refined {
     if (named(old) && !taken.has(old!)) return line
     return { ...line, voice: cluster === undefined ? old : voices.get(cluster) }
   }).sort((a, b) => a.t - b.t)
-  return { lines, words: outWords, voices, split }
+  const heard: Centroids = {}
+  for (const [c, v] of voices) if (!heard[v] || heard[v].seconds < d.seconds[c]) heard[v] = { v: Array.from(d.centroids[c]), seconds: d.seconds[c] }
+  return { lines, words: outWords, voices, heard, split }
 }
 
 export const speech = (s: Session, words: Words): TimedWord[] => s.lines.filter(l => l.speaker === 'them').flatMap(l => words[l.id] ?? []).sort((a, b) => a.start - b.start)

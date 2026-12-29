@@ -1,3 +1,6 @@
+import type { Ask } from './voice.worker.ts'
+import type { Win } from './cluster.ts'
+
 export class VoiceClient {
   private w: Worker
   private n = 0
@@ -17,11 +20,12 @@ export class VoiceClient {
     this.ready.catch(() => {})
   }
 
-  private ask(m: { base?: string; threads?: number; pcm?: Float32Array }): Promise<unknown> {
+  private ask(ask: Ask): Promise<unknown> {
     const id = ++this.n
-    return new Promise((ok, no) => { this.wait.set(id, { ok, no }); this.w.postMessage({ id, ...m }) })
+    return new Promise((ok, no) => { this.wait.set(id, { ok, no }); this.w.postMessage({ id, ask }) })
   }
 
-  get pending(): number { return this.wait.size }
-  embed(pcm: Float32Array): Promise<Float32Array | null> { return this.ask({ pcm }) as Promise<Float32Array | null> }
+  embed(pcm: Float32Array): Promise<Float32Array | null> { return this.ask({ embed: pcm }) as Promise<Float32Array | null> }
+  turn(pcm: Float32Array): Promise<Uint8Array> { return this.ask({ turn: pcm }) as Promise<Uint8Array> }
+  group(wins: Win[], count?: number): Promise<Float32Array[]> { return this.ask({ group: wins, count }) as Promise<Float32Array[]> }
 }

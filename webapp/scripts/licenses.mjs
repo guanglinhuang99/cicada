@@ -16,10 +16,11 @@ let out = `知了网页版整体按 GPL-3.0-or-later 分发，因为它包含 GP
 - Cicada（知了）：Apache-2.0，界面、提示词、数据格式和部分算法移植自原项目，已为浏览器修改。
 - TinyASR、tinylid 和它们的识别模型：GPL-3.0。
 - WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0，https://github.com/wenet-e2e/wespeaker 。
+- pyannote segmentation-3.0 换话模型（ONNX 版取自 sherpa-onnx）：MIT，https://huggingface.co/pyannote/segmentation-3.0 。
 - Silero VAD：MIT，https://github.com/snakers4/silero-vad 。
 - 其余见下。
 `
-for (const [name, p] of [['Cicada', '../LICENSE'], ['TinyASR (GPL-3.0)', 'native/LICENSE.tinyasr']]) out += `\n\n======== ${name} ========\n\n${await text(p)}`
+for (const [name, p] of [['Cicada', '../LICENSE'], ['TinyASR (GPL-3.0)', 'native/LICENSE.tinyasr'], ['pyannote segmentation-3.0 (MIT)', 'native/LICENSE.pyannote']]) out += `\n\n======== ${name} ========\n\n${await text(p)}`
 for (const n of ['react', 'react-dom', 'scheduler', 'onnxruntime-web', 'onnxruntime-common', 'mediabunny']) {
   const dir = join(root, 'node_modules', n)
   const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
