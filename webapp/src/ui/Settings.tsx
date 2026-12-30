@@ -219,7 +219,7 @@ function Ai() {
   const go = async () => {
     setTest({ text: '正在连接…' })
     const t = performance.now()
-    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 60 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
+    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 60 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message + (SITE.ai.baseUrl && s.ai.baseUrl !== SITE.ai.baseUrl ? '也可以点「恢复预设」，换回网站自带的接口。' : '') }) }
   }
   return <>
     <Asr />

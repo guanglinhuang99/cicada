@@ -50,11 +50,13 @@ const BOOST: Record<number, number> = { 0.8: 1.3, 1.3: 2, 2: 2.5 }
 
 const origin = (url: string): string => { try { return new URL(url).origin } catch { return '' } }
 
+const unusable = (url: string): boolean => /^http:\/\/(?!localhost|127\.)/.test(url) || /^https:\/\/(10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.[\d.]+(:|\/|$)/.test(url)
+
 function follow<T extends AsrConfig & { notesModel?: string }>(saved: T | undefined, now: AsrConfig, was?: Preset): T | AsrConfig {
   if (!now.baseUrl) return saved ?? { ...now }
   const preset = { baseUrl: now.baseUrl, model: now.model }
   if (!saved?.baseUrl.trim()) return { ...saved, ...preset, key: saved?.key ?? '' }
-  const blocked = now.baseUrl.startsWith('https:') && /^http:\/\/(?!localhost|127\.)/.test(saved.baseUrl.trim())
+  const blocked = now.baseUrl.startsWith('https:') && unusable(saved.baseUrl.trim())
   if (blocked) return { ...preset, key: '' }
   if (was) return saved.baseUrl === was.baseUrl && saved.model === was.model ? { ...saved, ...preset } : saved
   if (origin(saved.baseUrl) === origin(now.baseUrl)) return { ...saved, ...preset, ...(saved.model !== now.model ? { notesModel: '' } : {}) }
