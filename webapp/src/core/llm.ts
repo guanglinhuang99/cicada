@@ -7,6 +7,7 @@ export class AiError extends Error {
   constructor(kind: AiErrorKind, message: string, status?: number) { super(message); this.kind = kind; this.status = status }
 }
 
+export const away = (e: unknown): boolean => e instanceof AiError && (e.kind === 'unreachable' || e.kind === 'timeout' || (e.status ?? 0) >= 500)
 export const configured = (c: AiConfig): boolean => !!c.baseUrl.trim() && !!c.model.trim()
 
 export function endpoint(base: string): string {
@@ -21,6 +22,10 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, no) =
   const t = setTimeout(ok, ms)
   signal?.addEventListener('abort', () => { clearTimeout(t); no(new AiError('aborted', '已取消')) }, { once: true })
 })
+
+export async function serving(url: string): Promise<boolean> {
+  try { return (await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000) })).status < 500 } catch { return false }
+}
 
 async function reachable(url: string): Promise<boolean> {
   try { await fetch(url, { mode: 'no-cors', method: 'GET', credentials: 'omit', signal: AbortSignal.timeout(8000) }); return true } catch { return false }
@@ -109,6 +114,7 @@ export async function chat(c: AiConfig, system: string, user: string, o: ChatOpt
         return answer
       }
     } catch (e) {
+      if (e instanceof AiError && o.patient && attempt < 2 && (e.status === 500 || e.message === CUT)) { await sleep(5000 * (attempt + 1), o.signal); continue }
       if (e instanceof AiError) throw e
       if (o.signal?.aborted) throw new AiError('aborted', '已取消')
       if (limit.aborted) throw new AiError('timeout', 'AI 接口超时没有回应')

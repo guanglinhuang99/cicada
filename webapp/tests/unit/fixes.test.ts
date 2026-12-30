@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
 import { related, shown, touchesFacts } from '../../src/core/correction.ts'
 import { Fixes } from '../../src/core/fixes.ts'
-import type { Line, Session } from '../../src/core/models.ts'
+import { emptyNotes, type Line, type Session } from '../../src/core/models.ts'
+import { spotsOf, swapsOf, typed, type Spot } from '../../src/core/spread.ts'
 import { parseText, Vocabulary, candidates } from '../../src/core/vocabulary.ts'
 
 const line = (id: string, src: string, t = 0): Line => ({ id, t, src, speaker: 'them', srcLang: 'zh-CN', dstLang: 'en' })
@@ -25,25 +26,76 @@ test('AI 改金额、日期、评级、利率、百分比时只提问，不自�
   expect(shown(f.heard(line('1', '这个场口要压降'), [{ from: '场口', to: '敞口', confidence: 0.9 }]))).toBe('这个敞口要压降')
 })
 
-test('改一处全文都改，记进词库，可以撤销', () => {
+const swap = (before: string, after: string, corpus = '') => swapsOf(before, after, { corpus }).map(w => [w.from, w.to, w.slip])
+const doing = (f: Fixes, s: Session, id: string, text: string, want: (x: Spot) => boolean, others: Session[] = []) => {
+  const swaps = f.swaps(s, id, text)
+  const spots = swaps.flatMap(w => spotsOf(s, w, { others, text: l => (l.id === id ? text : shown(l)) }).filter(want).map(x => ({ sid: x.sid, line: x.line, where: x.kind === 'notes' ? 'notes' as const : undefined, from: x.wrong, to: w.to })))
+  return f.correct([s, ...others], { edit: { sid: s.id, id, text }, picks: spots, learn: swaps.filter(w => w.learn && w.slip).map(w => [w.heard, w.to]) })
+}
+
+test('只改一个字，也按整个词去找别处，不动别的词里的同一个字', () => {
   const v = new Vocabulary([])
   const f = new Fixes(v, () => [])
-  const s = session('朱海华发的评级', '朱海华发的债')
-  const p = f.preview(s, '0', '珠海华发的评级')!
-  expect(p.count).toBe(2)
-  const r = f.edit(s, '0', '珠海华发的评级', true, true)
-  expect(r.lines.map(shown)).toEqual(['珠海华发的评级', '珠海华发的债'])
-  expect(v.terms[0]).toMatchObject({ source: 'user' })
-  const u = f.undo('s')!
-  expect(u.fixes.size).toBe(2)
+  const s = session('场口有多大', '市场的场口', '商场和市场')
+  const r = doing(f, s, '0', '敞口有多大', x => x.on)
+  expect(r.changes.get('s')!.lines.map(shown)).toEqual(['敞口有多大', '市场的敞口', '商场和市场'])
+  expect(v.terms).toMatchObject([{ word: '敞口', heard: ['场口'], source: 'user' }])
+  expect(shown(f.settle(line('9', '市场上的场口又大了')))).toBe('市场上的敞口又大了')
+})
+
+test('改动会扩成完整的词；改写句子不当成听错', () => {
+  expect(swap('朱海华发的评级', '珠海华发的评级')).toEqual([['朱海', '珠海', true]])
+  expect(swap('看一下大恒勤的场口', '看一下大横琴的敞口', '场口')).toEqual([['恒勤', '横琴', true], ['场口', '敞口', true]])
+  expect(swap('IMP 的标准', 'IAMP 的标准')).toEqual([['IMP', 'IAMP', true]])
+  expect(swap('这个月压降', '这个月减少').every(w => !w[2])).toBe(true)
+  expect(swap('我们看一下', '我们再看一下')).toEqual([])
+  expect(swapsOf('利率三点五', '利率三点二').every(w => !w.learn)).toBe(true)
+})
+
+test('读音相近的别的写法列出来，不自动勾', () => {
+  const s = session('场口有多大', '长口要压降', '厂口集中', '窗户打开')
+  const f = new Fixes(new Vocabulary([]), () => [])
+  const [w] = f.swaps(s, '0', '敞口有多大')
+  const near = spotsOf(s, w).filter(x => x.kind === 'near')
+  expect(near.map(x => [x.wrong, x.on])).toEqual([['长口', false], ['厂口', false]])
+})
+
+test('一起改纪要和其他会议，撤销时全部还原', () => {
+  const v = new Vocabulary([])
+  const f = new Fixes(v, () => [])
+  const notes = { ...emptyNotes(), summary: '朱海华发的敞口', todos: [{ text: '联系朱海华发', owner: '朱海', support: 1 }] }
+  const s: Session = { ...session('朱海华发的评级', '朱海的债'), notes, web: { done: ['联系朱海华发'] } }
+  const o: Session = { ...session('朱海项目'), id: 'o', notes }
+  const r = doing(f, s, '0', '珠海华发的评级', () => true, [o])
+  const a = r.changes.get('s')!
+  expect(a.lines.map(shown)).toEqual(['珠海华发的评级', '珠海的债'])
+  expect([a.notes!.summary, a.notes!.todos[0].text, a.notes!.todos[0].owner, a.done]).toEqual(['珠海华发的敞口', '联系珠海华发', '珠海', ['联系珠海华发']])
+  expect(shown(r.changes.get('o')!.lines[0])).toBe('珠海项目')
+  expect(r.changes.get('o')!.notes!.summary).toBe('珠海华发的敞口')
+  expect(f.undo('s').map(u => [u.sid, u.fixes.size, !!u.notes])).toEqual([['s', 2, true], ['o', 1, true]])
   expect(v.terms).toEqual([])
+  expect(f.undoable('o')).toBe(false)
+})
+
+test('同一种误听改了主意，以最近一次为准；改回过的也能重新记住', () => {
+  const v = new Vocabulary(parseText('长沙 = 场口\n敞口'))
+  v.update('敞口', { enabled: false })
+  const f = new Fixes(v, () => [])
+  const s = { ...session('场口'), lines: [f.settle(line('0', '场口'))] }
+  const back = { ...s, lines: f.revert(s, '0', { from: '场口', to: '长沙' }).lines }
+  expect(shown(back.lines[0])).toBe('场口')
+  f.learn([['场口', '敞口']])
+  expect(v.find('长沙')!.heard).toEqual([])
+  expect(shown(f.settle(line('1', '场口')))).toBe('敞口')
 })
 
 test('全文替换', () => {
   const f = new Fixes(new Vocabulary([]), () => [])
-  const r = f.replaceAll(session('甲甲公司甲甲', '乙'), '甲甲', '丙丙')
-  expect(r.count).toBe(2)
-  expect(shown(r.lines[0])).toBe('丙丙公司丙丙')
+  const s = session('甲甲公司甲甲', '乙')
+  const w = typed('甲甲', '丙丙')
+  const r = f.correct([s], { picks: spotsOf(s, w).map(x => ({ sid: x.sid, line: x.line, from: x.wrong, to: w.to })), learn: [] })
+  expect(shown(r.changes.get('s')!.lines[0])).toBe('丙丙公司丙丙')
+  expect(r.say).toBe('已改 2 处')
 })
 
 test('从会议信息里找候选词', () => {

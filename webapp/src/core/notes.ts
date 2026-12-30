@@ -15,6 +15,9 @@ const TITLE_LIMIT = 48
 const SUMMARY_LIMIT = 160
 const SPLIT_MINUTES = 100
 const PART_MINUTES = 60
+const SPLIT_CHARS = 20000
+const PART_CHARS = 16000
+const LINE_HEAD = 20
 const DRAFT_EVERY = 200
 
 export interface Template { id: string; name: string; sections: string[]; rules: string; order?: string[]; custom?: boolean; layout?: Layout }
@@ -270,16 +273,13 @@ export function parse(raw: string, times: number[], startedAt: number, sections:
 
 export function parts(lines: Line[]): [number, number][] {
   if (!lines.length) return []
-  const first = lines[0].t
-  const last = lines.at(-1)!.t
-  const minutes = (last - first) / 60
-  if (minutes <= SPLIT_MINUTES) return [[0, lines.length]]
-  const count = Math.ceil(minutes / PART_MINUTES)
+  const sizes = lines.map(l => shown(l).length + LINE_HEAD)
+  const chars = sizes.reduce((n, x) => n + x, 0)
+  const minutes = (lines.at(-1)!.t - lines[0].t) / 60
+  const count = Math.max(minutes > SPLIT_MINUTES ? Math.ceil(minutes / PART_MINUTES) : 1, chars > SPLIT_CHARS ? Math.ceil(chars / PART_CHARS) : 1)
   const bounds = [0]
-  for (let k = 1; k < count; k++) {
-    const i = lines.findIndex(l => l.t >= first + ((last - first) / count) * k)
-    if (i > bounds.at(-1)!) bounds.push(i)
-  }
+  let seen = 0
+  sizes.forEach((x, i) => { if (i > bounds.at(-1)! && bounds.length < count && seen >= (chars / count) * bounds.length) bounds.push(i); seen += x })
   bounds.push(lines.length)
   return bounds.slice(1).map((b, i) => [bounds[i], b])
 }
@@ -368,9 +368,9 @@ async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: 
   const { layout, sections } = ask.template
   const known = `${ask.context}\n${lines.map(shown).join('\n')}`
   const got: string[] = ranges.map(() => '')
-  const replies = await Promise.all(ranges.map(([a, b], i) =>
-    chat(prompt(emptyNotes(), lines.slice(0, b), a, who, ask, { final: true, part: [i + 1, ranges.length] }), `Write the notes for this part. Write them in ${ask.language}.`,
-      draft ? { ...opts, onText: t => { got[i] = t; draft(() => together(got.map(x => parse(x, times, start, sections, layout, known, true)))) } } : opts)))
+  const replies: string[] = []
+  for (const [i, [a, b]] of ranges.entries()) replies.push(await chat(prompt(emptyNotes(), lines.slice(0, b), a, who, ask, { final: true, part: [i + 1, ranges.length] }), `Write the notes for this part. Write them in ${ask.language}.`,
+      draft ? { ...opts, onText: t => { got[i] = t; draft(() => together(got.map(x => parse(x, times, start, sections, layout, known, true)))) } } : opts))
   const topics: NoteTopic[] = []
   const rest: string[] = []
   for (const [i, raw] of replies.entries()) {

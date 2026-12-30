@@ -20,7 +20,7 @@ interface Cicada { set(x: unknown): void; current: { notes?: unknown; web?: unkn
 const put = (page: Page, x: unknown) => page.evaluate(x => (globalThis as unknown as { cicada: Cicada }).cicada.set(x), x)
 const local = (ai: string) => ({ engine: 'local', ai: { baseUrl: ai, key: 'sk-secret-abcdef', model: 'm' }, asrApi: { baseUrl: '', key: '', model: '' } })
 
-async function model(answer: (send: (text: string) => void, end: () => void, r: ServerResponse) => void) {
+async function model(answer: (send: (text: string) => void, end: () => void, r: ServerResponse) => void, port = 0) {
   const server = createServer(async (q, r) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
     if (q.method === 'OPTIONS') { r.writeHead(204, cors).end(); return }
@@ -30,7 +30,7 @@ async function model(answer: (send: (text: string) => void, end: () => void, r: 
     if (Buffer.concat(parts).includes('Who are the people labelled')) { r.end('data: {"choices":[{"delta":{"content":"{\\"speakers\\":[]}"}}]}\n\ndata: [DONE]\n\n'); return }
     answer(content => r.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`), () => r.end('data: [DONE]\n\n'), r)
   })
-  await new Promise<void>(ok => server.listen(0, '127.0.0.1', () => ok()))
+  await new Promise<void>(ok => server.listen(port, '127.0.0.1', () => ok()))
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, stop: () => { server.closeAllConnections(); server.close() } }
 }
 
@@ -243,9 +243,38 @@ test('纪要边写边显示，中途断开时保留原来的', async () => {
   await side.getByRole('button', { name: '重新生成纪要' }).click()
   await expect(side.locator('.busy')).toBeVisible()
   await page.waitForTimeout(500)
-  more!()
-  await expect(side.locator('.alert')).toContainText('中途断开')
+  const retrying = setInterval(() => more!(), 500)
+  await expect(side.locator('.alert')).toContainText('中途断开', { timeout: 40000 })
+  clearInterval(retrying)
   await expect(side.getByRole('heading', { name: '待办' })).toBeVisible()
   await context.close()
   ai.stop()
+})
+
+test('写纪要的服务断开时提前说明，恢复后自动接着写', async () => {
+  test.setTimeout(180000)
+  const ai = await model((send, end) => { send(JSON.stringify(NOTES)); end() })
+  const port = Number(new URL(ai.url).port)
+  ai.stop()
+  const { context, page } = await browser()
+  await open(page)
+  await put(page, { ...local('/mini2/v1'), engine: 'server', asrApi: { baseUrl: '/mini2/v1', key: '', model: 'm' } })
+  await context.setOffline(true)
+  await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: '新建会议' }).click()
+  const down = page.locator('.start .down')
+  await expect(down).toContainText('识别和写纪要的服务现在连不上')
+  await page.waitForTimeout(700)
+  await shot(page, 'service-down')
+  await context.setOffline(false)
+  await expect(down).toHaveCount(0, { timeout: 30000 })
+  await put(page, local(ai.url))
+  await load(page)
+  const side = page.locator('.notes-side')
+  await page.evaluate(() => { const c = (globalThis as unknown as { cicada: { selected: string; mutate(id: string, f: (s: object) => object): void; makeNotes(id: string, mode: string): void } }).cicada; c.mutate(c.selected, s => ({ ...s, notes: undefined })); c.makeNotes(c.selected, 'final') })
+  await expect(side).toContainText('恢复后会自动接着写', { timeout: 60000 })
+  const again = await model((send, end) => { send(JSON.stringify(NOTES)); end() }, port)
+  await expect(side).toContainText('决定先压降两家', { timeout: 90000 })
+  again.stop()
+  await context.close()
 })

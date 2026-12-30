@@ -4,9 +4,11 @@ import { clock, type Notes, type NoteItem, type NoteTopic, type Session } from '
 import { orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
 import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
 import { isDone, tick } from '../core/todos.ts'
+import type { Swap } from '../core/spread.ts'
 import { Confirm, Icon, IconButton } from './bits.tsx'
 import { EditNotes } from './EditNotes.tsx'
 import { Dial } from './motion.tsx'
+import { SpreadModal } from './Spread.tsx'
 import { LearnTemplate } from './Templates.tsx'
 
 const NUMBER = /((?<![A-Za-z])[0-9０-９][0-9０-９,.，]*(?:\s?(?:%|％|亿元|万元|亿|万|元|个百分点|BP|bp|倍|天|个月|年|月|日))*)/g
@@ -61,6 +63,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
   const [learning, setLearning] = useState(false)
   const [editing, setEditing] = useState<{ focus?: string }>()
   const [again, setAgain] = useState<string>()
+  const [swaps, setSwaps] = useState<Swap[]>()
   const mark = (i: number, on: boolean) => { app.mutate(s.id, x => tick(x, i, on)); void app.saveNow(s.id) }
   const busy = st?.state === 'updating'
   const templates = [...TEMPLATES, ...app.settings.templates]
@@ -68,7 +71,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
   const write = (id: string) => { app.set({ template: id }); void app.makeNotes(s.id, live ? 'fresh' : 'final', id) }
   const go = (id: string) => (s.notes?.edited ? setAgain(id) : write(id))
   const fill = live || busy ? undefined : (focus: string) => setEditing({ focus })
-  if (editing && !live && s.notes) return <EditNotes s={s} focus={editing.focus} onClose={() => setEditing(undefined)} />
+  if (editing && !live && s.notes) return <EditNotes s={s} focus={editing.focus} onClose={w => { setEditing(undefined); if (w?.length) setSwaps(w) }} />
   return (
     <div className="notes">
       <div className="notes-top">
@@ -97,6 +100,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
         })}
       </>}
       {again && <Confirm title="重新生成这份纪要？" text="你改过的内容会被新写的纪要替换，不能恢复。" action="重新生成" onClose={() => setAgain(undefined)} onYes={() => write(again)} />}
+      {swaps && <SpreadModal s={s} swaps={swaps} onClose={() => setSwaps(undefined)} />}
       {learning && <LearnTemplate onClose={() => setLearning(false)} onUse={live || !s.lines.length ? undefined : go} />}
     </div>
   )

@@ -156,7 +156,12 @@ export class Vocabulary {
   confirm(heard: string, word: string, source = 'live'): void {
     const pair = learnable(heard, word)
     if (!pair || (source !== 'user' && isTranslation(...pair))) return
-    this.add([{ word: pair[1], heard: [pair[0]], source, fixes: 0 }])
+    if (source === 'user') {
+      const h = key(pair[0])
+      const wrong = (t: Term) => key(t.word) !== key(pair[1]) && t.heard.some(x => key(x) === h)
+      if (this.terms.some(wrong)) this.set(this.terms.map(t => (wrong(t) ? { ...t, heard: t.heard.filter(x => key(x) !== h) } : t)))
+    }
+    this.add([{ word: pair[1], heard: [pair[0]], source, fixes: 0, enabled: source === 'user' ? true : undefined }])
   }
 
   forget(heard: string, word: string): void {

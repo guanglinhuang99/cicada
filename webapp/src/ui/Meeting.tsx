@@ -1,5 +1,5 @@
 import { Speakers } from './Speakers.tsx'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useApp, type App } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
@@ -7,6 +7,7 @@ import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
 import { CaptureError, meter, microphones } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
+import { typed } from '../core/spread.ts'
 import { heardWords } from '../core/heard.ts'
 import { notesEmpty } from '../core/models.ts'
 import { labels } from '../core/speakers.ts'
@@ -15,6 +16,7 @@ import { Confirm, Icon, Modal, Pop, save, Segmented, Toggle } from './bits.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
 import { NotesPanel } from './Notes.tsx'
 import { player } from './player.ts'
+import { SpreadList, useSpread } from './Spread.tsx'
 import { FullSubtitles, openWindow, WindowSubtitles } from './Subtitles.tsx'
 import { Transcript } from './Transcript.tsx'
 
@@ -75,16 +77,18 @@ function Replace({ s, onClose }: { s: Session; onClose: () => void }) {
   const app = useApp()
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const count = from ? countOf(s, from) : 0
+  const a = useDeferredValue(from.trim())
+  const b = useDeferredValue(to.trim())
+  const swaps = useMemo(() => (a && b && a !== b && !b.includes(a) ? [typed(a, b)] : []), [a, b])
+  const spread = useSpread(s, swaps, { all: true })
   return <Modal title="全文替换" onClose={onClose}>
-    <form onSubmit={e => { e.preventDefault(); const r = app.fixes.replaceAll(s, from, to); app.applyFixes(s.id, { lines: r.lines, say: `已替换 ${r.count} 处` }); onClose() }}>
+    <form onSubmit={e => { e.preventDefault(); app.correct(s.id, spread.chosen()); onClose() }}>
       <div className="info"><label>把<input autoFocus value={from} onChange={e => setFrom(e.target.value)} /></label><label>换成<input value={to} onChange={e => setTo(e.target.value)} /></label></div>
-      <p className="help">{from ? `找到 ${count} 处` : '原始识别结果会保留，可以撤销'}</p>
-      <footer><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!count || !to || to.includes(from)}>替换</button></footer>
+      {swaps.length > 0 && !spread.spots.length ? <p className="help">没有找到「{a}」</p> : <SpreadList {...spread} />}
+      <footer><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={a !== from.trim() || b !== to.trim() || !spread.count}>替换</button></footer>
     </form>
   </Modal>
 }
-const countOf = (s: Session, from: string): number => s.lines.reduce((n, l) => n + (shown(l).split(from).length - 1), 0)
 
 function MicMenu({ live, at, onClose }: { live: Live; at: DOMRect; onClose: () => void }) {
   const app = useApp()
@@ -178,7 +182,7 @@ function CopyNotes({ s }: { s: Session }) {
   return <button type="button" className="primary" aria-label={done ? '已复制' : '复制纪要'} title="复制纪要" onClick={() => void navigator.clipboard.writeText(markdown(s, 'notes')).then(() => setDone(true)).catch(() => app.say('复制不了，请用导出'))}><Icon name={done ? 'check' : 'copy'} /><span>{done ? '已复制' : '复制纪要'}</span></button>
 }
 
-export function Meeting({ s, query, onSettings }: { s: Session; query: string; onSettings: (page?: string) => void }) {
+export function Meeting({ s, query, at, onSettings }: { s: Session; query: string; at?: number; onSettings: (page?: string) => void }) {
   const app = useApp()
   const live = app.live?.id === s.id ? app.live : undefined
   const [menu, setMenu] = useState<{ kind: 'export' | 'more' | 'view'; at: DOMRect }>()
@@ -197,6 +201,7 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
   const [ask, setAsk] = useState(false)
   const asking = !live && !job && s.hasAudio && who.any && (ask || s.web?.confirmed === false)
   const go = (t: number) => { setTab('text'); setTimeout(() => setJump({ t, n: Date.now() }), 0) }
+  useEffect(() => { if (at !== undefined) go(at) }, [at])
   const anyDst = s.lines.some(l => l.dst)
   const open = (kind: 'export' | 'more' | 'view') => (e: React.MouseEvent) => setMenu({ kind, at: e.currentTarget.getBoundingClientRect() })
   const act = (f: () => void) => () => { setMenu(undefined); f() }

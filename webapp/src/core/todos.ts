@@ -1,4 +1,5 @@
 import type { NoteItem, Session } from './models.ts'
+import { shownNotes } from './notes.ts'
 
 const plain = (t: string): string => t.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
 const pairs = (t: string): string[] => { const s = plain(t); return s.length < 2 ? [s] : Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2)) }
@@ -33,3 +34,7 @@ export function carry(done: string[] | undefined, todos: NoteItem[]): string[] |
   take(d => { const best = free.map(t => [alike(d, t), t] as const).sort((a, b) => b[0] - a[0])[0]; return best && best[0] >= SAME ? best[1] : undefined }, rest)
   return out.length ? out : undefined
 }
+
+export interface Todo { sid: string; n: number; text: string; owner?: string; due?: string; t?: number; done: boolean }
+export const todosOf = (s: Session): Todo[] => (shownNotes(s)?.todos ?? []).map((i, n) => ({ sid: s.id, n, text: i.text, owner: i.owner, due: i.due, t: i.t, done: isDone(s, n) }))
+export const owners = (list: Todo[]): string[] => [...new Set(list.flatMap(t => (t.owner ?? '').split(/[、,，/和]/)).map(x => x.trim()).filter(x => x && !/^(说话人|未识别|对方)/.test(x)))].sort((a, b) => a.localeCompare(b, 'zh'))

@@ -45,6 +45,12 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
   }, [])
   useEffect(() => { void has(LIVE).catch(() => true).then(had => setToLoad(had ? 0 : MODELS.find(m => m.file === LIVE)!.download)) }, [app.downloads.size])
 
+  useEffect(() => {
+    void app.checkServices()
+    const t = setInterval(() => { if (app.down.length) void app.checkServices() }, 20000)
+    return () => clearInterval(t)
+  }, [s.engine, s.asrApi.baseUrl, s.ai.baseUrl])
+
   const found = candidates({ title, attendees, agenda, background }).filter(w => !words.some(x => key(x) === key(w)) && !skipped.includes(w) && !app.vocabulary.find(w)).slice(0, 16)
   const add = (list: string[]) => { const next = [...words]; for (const w of list.map(x => x.trim()).filter(x => x && x.length <= 40)) if (!next.some(x => key(x) === key(w))) next.push(w); setWords(next); void app.checkWords(next).catch(() => {}) }
   const commit = () => { add(typed.split(/[、,，;；\n]/)); setTyped('') }
@@ -93,6 +99,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
         {found.length > 0 && <div className="field"><span>从上面找到的词</span><div className="chips">{found.map(w => <span className="chip add" key={w}><button type="button" onClick={() => add([w])}>＋ {w}</button><button type="button" aria-label={`不要 ${w}`} onClick={() => setSkipped([...skipped, w])}><Icon name="close" size={11} /></button></span>)}<button type="button" className="link" onClick={() => add(found)}>全部加入</button></div></div>}
       </section>}
       {problem && <p className="alert" role="alert">{problem}</p>}
+      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字；也可以改用本机识别。' : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}</div>}
       <div className="go">
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>

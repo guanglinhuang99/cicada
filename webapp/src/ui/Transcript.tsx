@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { app, useApp } from '../app/app.ts'
 import { clock, type Line, type LineFix, type Session, type Track } from '../core/models.ts'
 import { apply, applied, core, label as fixLabel, shown } from '../core/correction.ts'
@@ -9,6 +9,7 @@ import { spans, terms } from '../core/search.ts'
 import { Icon, IconButton, Pop } from './bits.tsx'
 import { Face } from './Face.tsx'
 import { player } from './player.ts'
+import { SpreadList, useSpread } from './Spread.tsx'
 import { hue, VoiceEditor } from './VoiceEditor.tsx'
 
 interface Asked { voice?: number; me?: boolean; lineId?: string; at: DOMRect }
@@ -34,19 +35,17 @@ function Text({ line, find, hot, onFix }: { line: Line; find: string[]; hot: str
 function Editor({ sid, line, onDone }: { sid: string; line: Line; onDone: () => void }) {
   const [text, setText] = useState(shown(line))
   const s = app.get(sid)!
-  const p = app.fixes.preview(s, line.id, text)
-  const [everywhere, setEverywhere] = useState(true)
-  const [learn, setLearn] = useState(true)
-  const go = () => { if (p) app.applyFixes(sid, app.fixes.edit(s, line.id, text, everywhere && p.count > 1, learn && p.learn)); onDone() }
+  const late = useDeferredValue(text)
+  const swaps = useMemo(() => app.fixes.swaps(s, line.id, late), [late, line])
+  const spread = useSpread(s, swaps, { edit: { id: line.id, text: late } })
+  const ready = !!text.trim() && text.trim() !== shown(line)
+  const go = () => { if (ready) app.correct(sid, { ...spread.chosen(), edit: { sid, id: line.id, text } }); onDone() }
   return (
     <form className="editor" onSubmit={e => { e.preventDefault(); go() }} onClick={e => e.stopPropagation()}>
       <textarea autoFocus rows={Math.max(2, Math.ceil(text.length / 38))} value={text} onChange={e => setText(e.target.value)} aria-label="修改这段文字" onKeyDown={e => { if (e.key === 'Escape') onDone(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go() }} />
       {shown(line) !== line.src && <p className="help">原始识别：{line.src}</p>}
-      <div className="editor-end">
-        {p?.swap && p.count > 1 && <label className="check"><input type="checkbox" checked={everywhere} onChange={e => setEverywhere(e.target.checked)} />全文 {p.count} 段都改</label>}
-        {p?.learn && <label className="check"><input type="checkbox" checked={learn} onChange={e => setLearn(e.target.checked)} />以后「{p.heard}」都改成「{p.word}」</label>}
-        <span className="grow" /><button type="button" onClick={onDone}>取消</button><button className="primary" disabled={!p}>保存</button>
-      </div>
+      <SpreadList {...spread} />
+      <div className="editor-end"><span className="grow" /><button type="button" onClick={onDone}>取消</button><button className="primary" disabled={!ready || late !== text}>保存</button></div>
     </form>
   )
 }

@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { applyEdit, CONCLUSIONS, newItem, newPoint, newTerm, newTopic, startEdit, TODOS, type EditItem } from '../core/edit.ts'
 import { BLANK, counted } from '../core/layout.ts'
 import type { Session } from '../core/models.ts'
 import { namesIn, orderOf } from '../core/notes.ts'
 import { renamer } from '../core/speakers.ts'
+import { shown } from '../core/correction.ts'
+import { swapsOf, type Swap } from '../core/spread.ts'
 import { Icon, IconButton } from './bits.tsx'
+
+const Typed = createContext<Map<object, [string, string]>>(new Map())
 
 function Field({ raw, name, label, onChange, onEnter, focus, big, hint }: { raw: string; name: (t: string) => string; label: string; onChange: (t: string) => void; onEnter?: () => void; focus?: boolean; big?: boolean; hint?: string }) {
   const [first] = useState(() => ({ raw, shown: name(raw) }))
   const box = useRef<HTMLTextAreaElement>(null)
+  const typed = useContext(Typed)
   useEffect(() => {
     if (!focus) return
     const b = box.current!
@@ -17,11 +22,11 @@ function Field({ raw, name, label, onChange, onEnter, focus, big, hint }: { raw:
     const at = b.value.indexOf(BLANK)
     if (at >= 0) b.setSelectionRange(at, at + BLANK.length)
   }, [])
-  return <textarea ref={box} rows={1} className={big ? 'big' : ''} aria-label={label} placeholder={hint ?? label} defaultValue={first.shown} onChange={e => onChange(e.target.value === first.shown ? first.raw : e.target.value)}
+  return <textarea ref={box} rows={1} className={big ? 'big' : ''} aria-label={label} placeholder={hint ?? label} defaultValue={first.shown} onChange={e => { typed.set(box, [first.shown, e.target.value]); onChange(e.target.value === first.shown ? first.raw : e.target.value) }}
     onKeyDown={e => { if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || (big && !onEnter)) return; e.preventDefault(); onEnter?.() }} />
 }
 
-export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; onClose: () => void }) {
+export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; onClose: (swaps?: Swap[]) => void }) {
   const app = useApp()
   const [base] = useState(s)
   const [d] = useState(() => startEdit(s.notes!))
@@ -33,6 +38,12 @@ export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; o
   const put = () => { if (timer.current === undefined) return; clearTimeout(timer.current); timer.current = undefined; const r = applyEdit(base, d); app.mutate(base.id, x => ({ ...x, notes: r.notes, web: { ...x.web, done: r.done } })) }
   const change = (f: () => void, redraw = false) => { f(); setTouched(true); if (redraw) draw(n => n + 1); clearTimeout(timer.current); timer.current = setTimeout(put, 400) }
   useEffect(() => { addEventListener('pagehide', put, true); return () => { removeEventListener('pagehide', put, true); put() } }, [])
+  const [typed] = useState(() => new Map<object, [string, string]>())
+  const finish = () => {
+    const corpus = s.lines.map(shown).join('\n')
+    const swaps = [...typed.values()].flatMap(([a, b]) => swapsOf(a, b, { words: app.fixes.words(), corpus })).filter(w => w.slip)
+    onClose(swaps.filter((w, i) => swaps.findIndex(x => x.from === w.from) === i))
+  }
   const undo = () => { clearTimeout(timer.current); timer.current = undefined; app.mutate(base.id, x => ({ ...x, notes: base.notes, web: { ...x.web, done: base.web?.done } })); onClose() }
   const add = <T extends { key: number }>(list: T[], x: T, after = list.length - 1) => { setAdded(x.key); change(() => list.splice(after + 1, 0, x), true) }
   const drop = <T,>(list: T[], x: T) => change(() => list.splice(list.indexOf(x), 1), true)
@@ -55,8 +66,8 @@ export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; o
 
   const facts = (labels: string[]) => labels.length > 0 && <div className="fields">{labels.map(k => <label key={k}><span>{k}</span><Field raw={d.info[k] ?? ''} name={name} label={k} hint={BLANK} focus={focus === k} onChange={t => change(() => { d.info[k] = t })} /></label>)}</div>
   const l = base.notes!.layout
-  return <div className="notes editing">
-    <div className="notes-top"><h3>改纪要</h3><span className="grow" />{touched && <button type="button" onClick={undo}>撤销全部改动</button>}<button type="button" className="primary" onClick={onClose}>完成</button></div>
+  return <Typed value={typed}><div className="notes editing">
+    <div className="notes-top"><h3>改纪要</h3><span className="grow" />{touched && <button type="button" onClick={undo}>撤销全部改动</button>}<button type="button" className="primary" onClick={finish}>完成</button></div>
     {l ? <>
       <Field raw={d.heading} name={name} label="纪要标题" big focus={focus === '#heading'} onChange={t => change(() => { d.heading = t })} onEnter={() => {}} />
       {facts(l.head)}
@@ -78,5 +89,5 @@ export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; o
         return d.lists[part] || base.notes!.sections?.some(x => x.title === part) ? list(part, part) : null
       })}
     </>}
-  </div>
+  </div></Typed>
 }

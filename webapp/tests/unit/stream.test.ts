@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { parsePartial } from '../../src/core/json.ts'
 import { AiError, chat } from '../../src/core/llm.ts'
-import { emptyNotes, type Notes, type Session } from '../../src/core/models.ts'
-import { templateOf, writeNotes } from '../../src/core/notes.ts'
+import { emptyNotes, type Line, type Notes, type Session } from '../../src/core/models.ts'
+import { parts, templateOf, writeNotes } from '../../src/core/notes.ts'
 
 const cfg = { baseUrl: 'https://ai.example.com/v1', key: 'k', model: 'm' }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -52,4 +52,26 @@ test('写纪要时陆续给出草稿，长会议按各段拼起来', async () =>
   expect(drafts.length).toBeGreaterThan(5)
   expect(drafts.some(d => d.topics.length === 2 && d.summary === '第1段')).toBe(true)
   expect(drafts.at(-1)!.topics.map(t => t.title)).toEqual(['议题1', '议题2'])
+})
+
+test('长会议按字数分段，一段一段写；中途出错会再试', async () => {
+  const lines = Array.from({ length: 600 }, (_, i): Line => ({ id: String(i), t: i * 9, src: '这件事我们再对一下数据，看看能不能支持这个结论。', speaker: 'them', srcLang: 'zh-CN', dstLang: 'en' }))
+  expect(parts(lines.slice(0, 300))).toEqual([[0, 300]])
+  expect(parts(lines)).toHaveLength(2)
+  let busy = 0
+  let most = 0
+  const reply = JSON.stringify({ title: '数据核对', summary: '会议核对了数据口径。', topics: [{ title: '数据核对', summary: '统一口径。', points: ['核对数据'], evidence: ['L1'] }], conclusions: [], todos: [], terms: [] })
+  const n = await writeNotes(async () => { most = Math.max(most, ++busy); await new Promise(r => setTimeout(r, 5)); busy--; return reply }, { id: 's', title: '会议', startedAt: '2026-12-30T01:00:00Z', lines, hasAudio: false }, { template: templateOf('cicada'), language: 'Simplified Chinese' }, 'final')
+  expect(most).toBe(1)
+  expect(n?.topics).toHaveLength(2)
+})
+
+test('写到一半接口报错，会后写纪要时自动重试', async () => {
+  vi.useFakeTimers()
+  const f = vi.fn().mockResolvedValueOnce(events(['{"a":'], 'data: {"error":{"message":"out of memory"}}\n\n')).mockResolvedValueOnce(events(['{"a":1}']))
+  vi.stubGlobal('fetch', f)
+  const p = chat(cfg, 's', 'u', { onText: () => {}, patient: true })
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(await p).toBe('{"a":1}')
+  expect(f).toHaveBeenCalledTimes(2)
 })

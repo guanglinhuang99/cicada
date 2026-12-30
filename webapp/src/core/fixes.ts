@@ -1,12 +1,13 @@
-import type { Line, LineFix, Session } from './models.ts'
-import { applied, apply, core, decide, findWord, homophones, isFact, isTranslation, label, merge, shown, touchesFacts, userEdit, type Edit } from './correction.ts'
+import type { Line, LineFix, Notes, Session } from './models.ts'
+import { applied, apply, core, decide, findWord, homophones, isTranslation, label, merge, shown, touchesFacts, userEdit, type Edit } from './correction.ts'
+import { mapNotes, places, replaced, swapsOf, type Pick, type Swap } from './spread.ts'
 import { active, learnable, type Vocabulary, type Term } from './vocabulary.ts'
 
 const pair = (a: string, b: string): string => a + '\x1f' + b
 const keyOf = (f: LineFix): string => pair(...core(f.from, f.to))
 const same = (a: LineFix[] | undefined, b: LineFix[]): boolean => JSON.stringify(a ?? []) === JSON.stringify(b)
 
-interface Undo { sid: string; fixes: Map<string, LineFix[] | undefined>; terms: Term[]; refused: Set<string> }
+interface Undo { sid: string; fixes: Map<string, LineFix[] | undefined>; terms: Term[]; refused: Set<string>; group?: object; notes?: [Notes, Notes]; done?: string[] }
 
 export class Fixes {
   private refused = new Set<string>()
@@ -56,10 +57,10 @@ export class Fixes {
     return [...seen.values()]
   }
 
-  private remember(s: Session, ids: Iterable<string>): void {
+  private remember(s: Session, ids: Iterable<string>, more: Partial<Undo> = {}): void {
     const want = new Set(ids)
-    this.undos.push({ sid: s.id, fixes: new Map(s.lines.filter(l => want.has(l.id)).map(l => [l.id, l.fixes])), terms: this.vocabulary.terms, refused: new Set(this.refused) })
-    this.undos.splice(0, this.undos.length - 20)
+    this.undos.push({ sid: s.id, fixes: new Map(s.lines.filter(l => want.has(l.id)).map(l => [l.id, l.fixes])), terms: this.vocabulary.terms, refused: new Set(this.refused), ...more })
+    this.undos.splice(0, this.undos.length - 60)
   }
 
   private with(s: Session, change: Map<string, LineFix[]>): Line[] {
@@ -94,50 +95,74 @@ export class Fixes {
     return { lines: this.with(s, new Map([[id, fixes]])), say: `已改回 ${label(fix)[0]}` }
   }
 
-  preview(s: Session, id: string, edited: string): { heard: string; word: string; count: number; swap: boolean; learn: boolean } | undefined {
+  swaps(s: Session, id: string, edited: string): Swap[] {
     const l = s.lines.find(x => x.id === id)
-    const e = l && userEdit(shown(l), edited, l.src, l.fixes ?? [])
-    if (!e) return undefined
-    const word = core(e.fix.from, e.fix.to)[1].trim()
-    return { heard: e.heard, word, count: e.swap ? s.lines.filter(x => shown(x).includes(e.fix.from)).length : 1, swap: e.swap, learn: e.swap && !isFact(e.fix.from) && !isFact(word) && !!learnable(e.heard, word) }
+    return l && edited.trim() ? swapsOf(shown(l), edited, { src: l.src, fixes: l.fixes, words: this.words(), corpus: s.lines.map(shown).join('\n') }) : []
   }
 
-  edit(s: Session, id: string, edited: string, everywhere: boolean, learn: boolean): { lines: Line[]; say: string } {
-    const l = s.lines.find(x => x.id === id)
-    const e = l && userEdit(shown(l), edited, l.src, l.fixes ?? [])
-    if (!e) return { lines: s.lines, say: '' }
-    const targets = everywhere && e.swap ? s.lines.filter(x => shown(x).includes(e.fix.from)) : [l]
-    this.remember(s, targets.map(t => t.id))
-    const change = new Map(targets.map(t => {
-      const kept = (t.fixes ?? []).filter(f => !(f.from === e.fix.from && f.to === e.fix.to)).map(f => (f.ask && (f.from.includes(e.heard) || e.heard.includes(f.from)) ? { from: f.from, to: f.to, off: true } : f))
-      const times = everywhere && e.swap ? apply(t.fixes, t.src).text.split(e.fix.from).length - 1 : 1
-      return [t.id, [...kept, ...Array.from({ length: times }, () => ({ ...e.fix }))]]
-    }))
-    const word = core(e.fix.from, e.fix.to)[1].trim()
-    const learned = learn && !!learnable(e.heard, word)
-    if (learned) this.vocabulary.confirm(e.heard, word, 'user')
-    return { lines: this.with(s, change), say: `已改 ${targets.length} 处${learned ? '，记进词库' : ''}` }
+  words(): string[] { return [...this.vocabulary.terms.filter(active).map(t => t.word), ...this.meetingWords()] }
+
+  learn(pairs: [string, string][]): string[] {
+    const kept = pairs.filter(([heard, word]) => heard.length > 1 && learnable(heard, word))
+    for (const [heard, word] of kept) { this.refused.delete(pair(...core(heard, word))); this.refused.delete(pair(heard, word)); this.vocabulary.confirm(heard, word, 'user') }
+    return [...new Set(kept.map(k => k[1]))]
   }
 
-  replaceAll(s: Session, from: string, to: string): { lines: Line[]; count: number } {
-    const change = new Map<string, LineFix[]>()
+  correct(all: Session[], o: { edit?: { sid: string; id: string; text: string }; picks: Pick[]; learn: [string, string][] }): { changes: Map<string, { lines: Line[]; notes?: Notes; done?: string[] }>; say: string } {
+    const changes = new Map<string, { lines: Line[]; notes?: Notes; done?: string[] }>()
+    const group = {}
+    const terms = this.vocabulary.terms
+    const refused = new Set(this.refused)
     let count = 0
-    for (const l of s.lines) {
-      const n = shown(l).split(from).length - 1
-      if (!from || !n || to.includes(from)) continue
-      count += n
-      change.set(l.id, [...(l.fixes ?? []), ...Array.from({ length: n }, () => ({ from, to, user: true }))])
+    for (const s of all) {
+      const change = new Map<string, LineFix[]>()
+      const put = (l: Line, from: string, to: string): void => {
+        const old = change.get(l.id) ?? l.fixes ?? []
+        const now = apply(old, l.src).text
+        const n = places(now, from).length
+        if (!n) return
+        count += n
+        const kept = old.map(f => (f.ask && (f.from.includes(from) || from.includes(f.from)) ? { from: f.from, to: f.to, off: true } : f))
+        const next = [...kept, ...Array.from({ length: n }, () => ({ from, to, user: true }))]
+        change.set(l.id, apply(next, l.src).text === replaced(now, from, to) ? next : [...kept, { from: now, to: replaced(now, from, to), user: true }])
+      }
+      const edited = o.edit?.sid === s.id ? s.lines.find(l => l.id === o.edit!.id) : undefined
+      if (edited) {
+        const now = shown(edited)
+        const want = o.edit!.text.trim()
+        const e = want && want !== now ? userEdit(now, want, edited.src, edited.fixes ?? []) : undefined
+        if (e) {
+          const old = (edited.fixes ?? []).map(f => (f.ask && (f.from.includes(e.heard) || e.heard.includes(f.from)) ? { from: f.from, to: f.to, off: true } : f))
+          const words = this.swaps(s, edited.id, want).map(w => ({ from: w.from, to: w.to, user: true }))
+          const ways: LineFix[][] = [[...old, ...words], [...old.filter(f => !(f.from === e.fix.from && f.to === e.fix.to)), e.fix], [...old, { from: now, to: want, user: true }], [{ from: edited.src, to: want, user: true }]]
+          change.set(edited.id, ways.find(w => apply(w, edited.src).text === want) ?? ways[3])
+          count++
+        }
+      }
+      const mine = o.picks.filter(p => p.sid === s.id)
+      const wide = mine.filter(p => !p.line)
+      for (const p of mine) if (p.line) { const l = s.lines.find(x => x.id === p.line); if (l) put(l, p.from, p.to) }
+      const inNotes = wide.filter(p => p.where !== 'lines')
+      for (const p of wide) if (p.where !== 'notes') for (const l of s.lines) put(l, p.from, p.to)
+      const swap = (t: string): string => inNotes.reduce((x, p) => { count += places(x, p.from).length; return replaced(x, p.from, p.to) }, t)
+      const notes = s.notes && inNotes.length ? mapNotes(s.notes, swap) : undefined
+      if (!change.size && !notes) continue
+      const done = notes ? s.web?.done?.map(t => inNotes.reduce((x, p) => replaced(x, p.from, p.to), t)) : s.web?.done
+      this.remember(s, change.keys(), { group, terms, refused, notes: notes && [s.notes!, notes], done: s.web?.done })
+      changes.set(s.id, { lines: this.with(s, change), notes, done })
     }
-    if (count) this.remember(s, change.keys())
-    return { lines: this.with(s, change), count }
+    const learned = this.learn(o.learn)
+    if (!changes.size && learned.length) return { changes, say: `已记住「${learned.join('」「')}」` }
+    return { changes, say: changes.size ? `已改 ${count} 处${changes.size > 1 ? `，涉及 ${changes.size} 场会议` : ''}${learned.length ? `，已记住「${learned.join('」「')}」` : ''}` : '' }
   }
 
-  undo(sid: string): Undo | undefined {
-    const at = this.undos.findLastIndex(u => u.sid === sid)
-    if (at < 0) return undefined
-    const [u] = this.undos.splice(at, 1)
-    this.refused = u.refused
-    this.vocabulary.restore(u.terms)
-    return u
+  undo(sid: string): Undo[] {
+    const last = this.undos.findLast(u => u.sid === sid)
+    if (!last) return []
+    const out = this.undos.filter(u => u === last || (u.group && u.group === last.group))
+    this.undos = this.undos.filter(u => !out.includes(u))
+    this.refused = last.refused
+    this.vocabulary.restore(last.terms)
+    return out
   }
 }

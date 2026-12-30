@@ -10,11 +10,11 @@ import { applyVoices, newId, speech } from '../voice/refine.ts'
 import { AudioReader, Recorder, wav } from '../audio/record.ts'
 import { decode } from '../audio/decode.ts'
 import { LineBuilder, type Piece } from '../core/lines.ts'
-import { chat, configured, AiError } from '../core/llm.ts'
+import { away, chat, configured, serving, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
 import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslation, sameLanguage, type Pair } from '../core/translate.ts'
 import { englishName, lineLang } from '../core/text.ts'
-import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
+import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
 import { related, shown } from '../core/correction.ts'
@@ -167,11 +167,31 @@ export class App {
     }
   }
 
-  private async resume(): Promise<void> {
+  private async resume(quiet = false): Promise<void> {
     const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
     const left = this.list.filter(s => s.web?.pending && (s.hasAudio || s.web.pending.step !== 'text') && !held.has(`cicada-${s.id}`) && !held.has(`cicada-notes-${s.id}`))
-    if (left.length && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
+    if (left.length && !quiet && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
     for (const s of left) await this.finish(s.id)
+  }
+
+  private retries = 0
+  private retry?: ReturnType<typeof setTimeout>
+  private later(): void {
+    if (this.retry !== undefined || this.retries >= 30) return
+    this.retry = setTimeout(() => {
+      this.retry = undefined
+      if (this.live || this.jobs.size || this.noting.size) { this.later(); return }
+      this.retries++
+      void this.resume(true).catch(this.fail)
+    }, Math.min(10, 2 ** this.retries) * 60000)
+  }
+
+  down: ('asr' | 'ai')[] = []
+  async checkServices(): Promise<void> {
+    const list: ['asr' | 'ai', string][] = [...(this.asrServer ? [['asr', this.asrServer.baseUrl] as ['asr', string]] : []), ...(this.ai ? [['ai', this.settings.ai.baseUrl] as ['ai', string]] : [])]
+    const found = await Promise.all(list.filter(([, url]) => new URL(url, location.href).origin === location.origin).map(async ([k, url]) => (await serving(url) ? [] : [k])))
+    this.down = found.flat()
+    this.changed()
   }
 
   private step(id: string): Pending['step'] | undefined { return this.get(id)?.web?.pending?.step }
@@ -367,7 +387,8 @@ export class App {
     if (this.step(id) === 'text') {
       try { await this.transcribe(id, signal) } catch (e) {
         if (signal.aborted) { this.plan(id); throw e }
-        throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，下次打开喵记会接着转写，也可以点「重新转写」。`)
+        if (this.asrServer) this.later()
+        throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '过一会儿会自动接着转写' : '下次打开喵记会接着转写'}，也可以点「重新转写」。`)
       }
     }
     if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
@@ -640,9 +661,12 @@ export class App {
         void this.saveNow(id)
         this.notesState.delete(id)
         this.failures = 0
+        this.retries = 0
       } catch (e) {
         this.failures++
-        this.notesState.set(id, { state: 'failed', message: (e as Error).message, kind: e instanceof AiError ? e.kind : undefined })
+        const wait = mode === 'final' && away(e)
+        this.notesState.set(id, { state: 'failed', message: (e as Error).message.replace(/([^。])$/, wait ? '$1。' : '$1') + (wait ? '恢复后会自动接着写。' : ''), kind: e instanceof AiError ? e.kind : undefined })
+        if (wait) this.later()
         if (mode === 'final' && (!(e instanceof AiError) || (e.kind === 'reply' && !e.status))) this.plan(id)
       }
     }).finally(() => { this.noting.delete(id); this.lastNotes = Date.now(); this.changed() })
@@ -826,19 +850,36 @@ export class App {
     }
   }
 
-  applyFixes(id: string, r: { lines: Line[]; say?: string }): void {
+  private rewrite(id: string, lines: Line[], notes?: Notes, done?: string[]): void {
     const before = new Map(this.get(id)?.lines.map(l => [l.id, shown(l)]))
-    this.setLines(id, r.lines.map(l => (l.dst && before.get(l.id) !== shown(l) ? { ...l, dst: undefined, rough: undefined } : l)))
-    if (this.settings.translate) for (const l of r.lines) if (before.get(l.id) !== shown(l)) this.translate(id, l.id)
+    const again = lines.filter(l => before.get(l.id) !== shown(l))
+    this.setLines(id, lines.map(l => (l.dst && again.includes(l) ? { ...l, dst: undefined, rough: undefined } : l)))
+    if (notes) this.mutate(id, s => ({ ...s, notes, web: { ...s.web, done } }))
+    if (this.settings.translate) for (const l of again) this.translate(id, l.id)
+  }
+
+  applyFixes(id: string, r: { lines: Line[]; say?: string }): void {
+    this.rewrite(id, r.lines)
     this.say(r.say ?? '', { undo: () => this.undoFix(id) })
   }
 
+  correct(id: string, o: Parameters<Fixes['correct']>[1]): void {
+    const s = this.get(id)
+    if (!s) return
+    const r = this.fixes.correct([s, ...this.list.filter(x => x.id !== id && x.id !== this.live?.id)], o)
+    for (const [sid, c] of r.changes) this.rewrite(sid, c.lines, c.notes, c.done)
+    if (r.say) this.say(r.say, r.changes.size ? { undo: () => this.undoFix([...r.changes.keys()][0]) } : {})
+  }
+
   undoFix(id: string): void {
-    const u = this.fixes.undo(id)
-    if (!u) return
-    this.mutate(id, s => ({ ...s, lines: s.lines.map(l => (u.fixes.has(l.id) ? { ...l, fixes: u.fixes.get(l.id) as LineFix[] | undefined, dst: undefined, rough: undefined } : l)) }))
-    if (this.settings.translate) for (const k of u.fixes.keys()) this.translate(id, k)
+    for (const u of this.fixes.undo(id)) {
+      const s = this.get(u.sid)
+      if (!s) continue
+      const back = u.notes && s.notes === u.notes[1] ? u.notes[0] : undefined
+      this.rewrite(u.sid, s.lines.map(l => (u.fixes.has(l.id) ? { ...l, fixes: u.fixes.get(l.id) } : l)), back, u.done)
+    }
     this.toast = undefined
+    this.changed()
   }
 
   async importSessions(files: File[]): Promise<number> {

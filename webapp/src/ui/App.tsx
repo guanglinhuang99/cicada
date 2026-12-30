@@ -7,6 +7,7 @@ import { player } from './player.ts'
 import { Settings } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Start } from './Start.tsx'
+import { Todos } from './Todos.tsx'
 
 const AUDIO = 'audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.webm,.ogg,.opus,.mp4,.flac,.json,.miuji'
 
@@ -25,8 +26,9 @@ export function App() {
   const s = app.current
   const theme = app.settings.theme
   useEffect(() => { if (theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme }, [theme])
-  useEffect(() => { document.title = (app.live ? '● ' : '') + (page ? '设置 · 喵记' : s ? `${displayTitle(s)} · 喵记` : '喵记') })
-  const show = (id: string | null, q = '') => { setPage(null); setSide(false); setQuery(q); if (id !== app.selected) { app.select(id); player.release() } }
+  useEffect(() => { document.title = (app.live ? '● ' : '') + (page === 'todos' ? '待办 · 喵记' : page ? '设置 · 喵记' : s ? `${displayTitle(s)} · 喵记` : '喵记') })
+  const [at, setAt] = useState<number>()
+  const show = (id: string | null, q = '', t?: number) => { setAt(t); setPage(null); setSide(false); setQuery(q); if (id !== app.selected) { app.select(id); player.release() } }
   const take = async (files: File[]) => {
     const json = files.filter(f => /\.json$/i.test(f.name))
     if (json.length) { const n = await app.importSessions(json); app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入') }
@@ -40,11 +42,11 @@ export function App() {
   if (!app.ready) return <div className="fatal">{app.problem ? <><h1>打不开</h1><p>{app.problem}</p></> : <i className="spin" aria-label="正在打开" />}</div>
   return (
     <div className={`shell ${app.settings.hiddenList ? 'no-side' : ''} ${side ? 'side-open' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true) } }} onDragLeave={e => { if (!e.relatedTarget) setDrag(false) }} onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); setDrag(false); void take([...e.dataTransfer.files]).catch(app.fail) } }}>
-      <Sidebar settings={!!page} onNew={() => show(null)} onPick={show} onImport={load} onSettings={() => { setPage(page ?? 'general'); setSide(false) }} />
+      <Sidebar page={page} onTodos={() => { setPage('todos'); setSide(false) }} onNew={() => show(null)} onPick={show} onImport={load} onSettings={() => { setPage(page && page !== 'todos' ? page : 'general'); setSide(false) }} />
       <div className="side-back" onClick={() => setSide(false)} />
       <main>
         <div className="bar-top"><IconButton icon="left" label="会议列表" onClick={() => (innerWidth <= 760 ? setSide(true) : app.set({ hiddenList: false }))} /></div>
-        {page ? <Settings page={page} onPage={setPage} /> : s ? <Meeting key={s.id} s={s} query={query} onSettings={p => setPage(p ?? 'general')} /> : <div className="scroll"><Start onAudioCheck={() => setPage('audio')} onImport={load} /></div>}
+        {page === 'todos' ? <Todos onOpen={(id, t) => show(id, '', t)} /> : page ? <Settings page={page} onPage={setPage} /> : s ? <Meeting key={s.id} s={s} query={query} at={at} onSettings={p => setPage(p ?? 'general')} /> : <div className="scroll"><Start onAudioCheck={() => setPage('audio')} onImport={load} /></div>}
       </main>
       {drag && <div className="drop"><Icon name="import" size={28} /><p>松开后导入</p></div>}
       {app.toast && <div className={`toast ${app.toast.bad ? 'bad' : ''}`} role="status"><span>{app.toast.text}</span>{app.toast.undo && <button type="button" onClick={() => { app.toast?.undo?.(); app.toast = undefined; app.changed() }}>撤销</button>}<IconButton icon="close" label="关闭" onClick={() => { app.toast = undefined; app.changed() }} /></div>}
