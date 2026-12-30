@@ -3,6 +3,7 @@ import { AiError, chat, endpoint } from '../../src/core/llm.ts'
 import { orderOf, parse, templateOf, TEMPLATES, writeNotes, merge } from '../../src/core/notes.ts'
 import type { Session } from '../../src/core/models.ts'
 import { readNaming } from '../../src/core/speakers.ts'
+import { readTranslation } from '../../src/core/translate.ts'
 
 const cfg = { baseUrl: 'https://ai.example.com/v1', key: 'sk-secret-123456', model: 'm' }
 const reply = (content: string, status = 200) => new Response(status === 200 ? JSON.stringify({ choices: [{ message: { content } }] }) : content, { status })
@@ -58,4 +59,9 @@ test('坏的回答不用', () => {
 test('猜名字要有原话依据', () => {
   const s: Session = { ...session, endedAt: 'x', lines: [{ ...session.lines[0], voice: 0, src: '大家好我是张三来汇报' }, { ...session.lines[1], voice: 1, src: '李四你先说说看吧' }] }
   expect(readNaming('{"speakers":[{"speaker":1,"name":"张三","evidence":"L1"},{"speaker":9,"name":"王五","evidence":"L1"},{"speaker":2,"name":"赵六","evidence":"L40"}]}', s)).toMatchObject({ 0: { name: '张三' } })
+})
+
+test('本地模型把字段名写成 .translation 时，译文不会丢', () => {
+  expect(readTranslation('{".translation": "So this matter has.", ".fixes": [{".from": "这个", "to": "那个", "confidence": 0.9}]}', '那这个事情有。', 'en')).toEqual({ translation: 'So this matter has.', edits: [{ from: '这个', to: '那个', confidence: 0.9 }] })
+  expect(readTranslation('{"translation": "see \\".x\\": it", "fixes": []}', '看', 'en').translation).toBe('see ".x": it')
 })

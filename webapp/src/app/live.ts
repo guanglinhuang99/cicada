@@ -1,6 +1,5 @@
 import type { App } from './app.ts'
-import { ASR_THREADS, BASE } from './app.ts'
-import { AsrClient } from '../asr/client.ts'
+import type { AsrClient } from '../asr/client.ts'
 import type { AsrEvent } from '../asr/types.ts'
 import { LIVE } from '../asr/catalog.ts'
 import { AUDIBLE, Capture, describe, level, openMic, share, stopAll, type Source } from '../audio/capture.ts'
@@ -20,6 +19,7 @@ export interface StartOptions { title: string; mic: boolean; remote: Source | 'n
 const RATE = 16000
 const BATCH = 4
 const HISTORY = 90
+const EARLY = 7500
 const TRACKS: Track[] = ['mic', 'remote']
 
 interface Lane { builder: LineBuilder; partial: string; at: number; open: boolean; batch: Float32Array[]; level: number; peak: number; heardAt: number; muted: boolean; recorder: Recorder }
@@ -38,7 +38,7 @@ export class Live {
   remoteLabel = ''
   private app: App
   private capture: Capture
-  private asr: AsrClient
+  private asr!: AsrClient
   private lanes: Record<Track, Lane>
   private words_: Words = {}
   private voices = new LiveVoices()
@@ -46,7 +46,7 @@ export class Live {
   private listening = false
   private nextTurn = 0
   private history: { t: number; mic: Float32Array; remote: Float32Array }[] = []
-  private early: { mic: Float32Array; remote: Float32Array }[] = []
+  private early: { t: number; mic: Float32Array; remote: Float32Array }[] = []
   private release?: () => void
   private ticker?: ReturnType<typeof setInterval>
   private wake?: WakeLockSentinel
@@ -60,9 +60,13 @@ export class Live {
     this.source = o.remote
     const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
-    this.asr = new AsrClient(BASE, ASR_THREADS)
+    this.connect()
+  }
+
+  private connect(): void {
+    this.asr = this.app.asrClient()
     this.asr.onEvents = (name, events) => this.events(name as Track, events)
-    this.asr.onError = m => { this.model = 'failed'; this.modelProblem = m; app.changed() }
+    this.asr.onError = m => { this.model = 'failed'; this.modelProblem = m; this.app.changed() }
   }
 
   private storageFailed = (e: unknown): void => { this.app.say((e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够，录音没有存下来。请尽快结束会议并清理空间。' : `录音没有存下来：${(e as Error).message}`, { bad: true }) }
@@ -109,6 +113,8 @@ export class Live {
   get session(): Session { return this.app.get(this.id)! }
   get time(): number { return this.samples / RATE }
   get behind(): number { return this.model === 'ready' ? this.asr.behind() : this.early.length * 0.04 }
+  get away(): boolean { return this.asr.away }
+  get server(): boolean { return !!this.asr.server }
   lane(t: Track): Lane { return this.lanes[t] }
   has(t: Track): boolean { return !!this.capture.stream(t) }
   partial(t: Track): string { return this.lanes[t].partial }
@@ -118,7 +124,7 @@ export class Live {
 
   private async prepare(): Promise<void> {
     try {
-      await this.app.ensure([LIVE])
+      if (!this.asr.server) await this.app.ensure([LIVE])
       await this.asr.ready
       await this.asr.load('live')
     } catch (e) {
@@ -127,7 +133,7 @@ export class Live {
       this.app.changed()
       return
     }
-    this.begin(0)
+    this.begin(this.early[0]?.t ?? this.time)
     const early = this.early
     this.early = []
     this.model = 'ready'
@@ -136,10 +142,48 @@ export class Live {
     if (this.app.settings.speakers === 'live') void this.app.voiceClient().ready.catch(() => {})
   }
 
+  private swapping = false
+  async swap(): Promise<void> {
+    if (this.swapping || this.stopping) return
+    this.swapping = true
+    try {
+      while (JSON.stringify(this.asr.server) !== JSON.stringify(this.app.asrServer) && !this.stopping) {
+        const open = this.model === 'ready'
+        if (open) await this.lull()
+        if (this.stopping) return
+        const old = this.asr
+        this.model = 'loading'
+        this.modelProblem = undefined
+        this.app.changed()
+        if (open) await this.drain()
+        old.stop()
+        if (this.stopping) return
+        this.connect()
+        await this.prepare()
+      }
+    } finally { this.swapping = false }
+  }
+
+  private async lull(): Promise<void> {
+    const from = this.time
+    while (!this.stopping && !this.paused && this.time - from < 10 && this.time - Math.max(...TRACKS.map(t => this.lanes[t].heardAt)) < 0.4) await new Promise(ok => setTimeout(ok, 100))
+  }
+
+  private async drain(): Promise<boolean> {
+    let whole = true
+    for (const t of TRACKS) if (this.lanes[t].open) {
+      this.send(t)
+      await this.asr.close(t).catch(() => { whole = false })
+      this.pieces(t, this.lanes[t].builder.flush())
+      this.lanes[t].partial = ''
+    }
+    return whole
+  }
+
   retryModel(): void {
     this.model = 'loading'
     this.modelProblem = undefined
-    if (this.asr.dead) { this.asr = new AsrClient(BASE, ASR_THREADS); this.asr.onEvents = (n, e) => this.events(n as Track, e) }
+    if (this.asr.dead) this.connect()
     void this.prepare()
     this.app.changed()
   }
@@ -174,7 +218,7 @@ export class Live {
     this.history.push({ t: now, mic, remote })
     if (this.history.length > HISTORY * 25) this.history.shift()
     if (this.model === 'ready') this.feed(mic, remote)
-    else if (this.model === 'loading') this.early.push({ mic, remote })
+    else { this.early.push({ t: now, mic, remote }); if (this.model === 'failed' && this.early.length > EARLY) this.early.shift() }
   }
 
   private feed(mic: Float32Array, remote: Float32Array): void {
@@ -376,7 +420,7 @@ export class Live {
     void this.wake?.release()
     for (const t of TRACKS) await this.lanes[t].recorder.finish()
     const missed = this.model !== 'ready'
-    if (!missed) for (const t of TRACKS) if (this.lanes[t].open) { this.send(t); await this.asr.close(t).catch(() => {}); this.pieces(t, this.lanes[t].builder.flush()); this.lanes[t].partial = '' }
+    const cut = !missed && !await this.drain()
     this.asr.stop()
     const wall = (Date.now() - this.began) / 1000
     await this.app.db.putWords(this.id, this.words_)
@@ -386,6 +430,7 @@ export class Live {
     this.app.live = undefined
     this.app.changed()
     if (this.samples < RATE && !this.session.lines.length) { await this.app.remove(this.id); return }
+    if (cut) this.app.say('最后一段话没有转成文字。录音已保留，可以稍后点「重新转写」。', { bad: true })
     if (missed) { void this.app.retranscribe(this.id); return }
     void this.app.afterMeeting(this.id)
   }

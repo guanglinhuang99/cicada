@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { FULL, LIVE } from '../asr/catalog.ts'
 import * as models from '../asr/modelstore.ts'
 import { AsrClient } from '../asr/client.ts'
+import type { AsrConfig } from '../asr/remote.ts'
 import { VoiceClient } from '../voice/client.ts'
 import { assign, clean, normalized, windows, type Win } from '../voice/cluster.ts'
 import { SPAN, STEP, Turns } from '../voice/turns.ts'
@@ -23,7 +24,7 @@ import { blend, create, match, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { localTranslation, translateHere, translator } from './localtranslate.ts'
-import { DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
+import { asrConfig, DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
 import { FolderExport } from './folder.ts'
 import type { Live } from './live.ts'
 
@@ -61,7 +62,7 @@ export class App {
   private saves = new Map<string, ReturnType<typeof setTimeout>>()
   private aborts = new Map<string, AbortController>()
   private voice?: VoiceClient
-  private fileAsr?: AsrClient
+  private fileAsr = new Map<string, AsrClient>()
   private work: Promise<unknown> = Promise.resolve()
   private channel = new BroadcastChannel('cicada')
 
@@ -139,6 +140,7 @@ export class App {
     this.settings = { ...this.settings, ...change }
     void this.keep()
     if ('bias' in change || 'boost' in change) this.live?.words()
+    if ('asr' in change) void this.live?.swap()
     this.show()
   }
 
@@ -194,7 +196,7 @@ export class App {
     const out: string[] = []
     const seen = new Set<string>()
     for (const w of [...(context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)]) { const k = termKey(w); if (!seen.has(k)) { seen.add(k); out.push(w) } }
-    return out.slice(0, 1000)
+    return out.slice(0, this.asrServer ? 200 : 1000)
   }
 
   async ensure(files: string[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<void> {
@@ -207,9 +209,13 @@ export class App {
     void navigator.storage?.persist?.()
   }
 
+  get asrServer(): AsrConfig | undefined { return asrConfig(this.settings) }
+  asrClient(): AsrClient { return new AsrClient(BASE, ASR_THREADS, this.asrServer) }
+
   voiceClient(): VoiceClient { return this.voice ??= new VoiceClient(BASE, VOICE_THREADS) }
 
   async checkWords(words: string[]): Promise<Map<string, boolean>> {
+    if (this.asrServer) { this.unencodable.clear(); this.changed(); return new Map(words.map(w => [w, true])) }
     if (!words.length || !(await models.has(LIVE))) return new Map()
     const known = await (await this.asrForFiles()).check(words)
     for (const [i, w] of words.entries()) { if (known[i]) this.unencodable.delete(w); else this.unencodable.add(w) }
@@ -218,9 +224,11 @@ export class App {
   }
 
   private async asrForFiles(): Promise<AsrClient> {
-    if (!this.fileAsr || this.fileAsr.dead) this.fileAsr = new AsrClient(BASE, ASR_THREADS)
-    await this.fileAsr.ready
-    return this.fileAsr
+    const key = JSON.stringify(this.asrServer ?? '')
+    let asr = this.fileAsr.get(key)
+    if (!asr || asr.dead) this.fileAsr.set(key, asr = this.asrClient())
+    await asr.ready
+    return asr
   }
 
   private job(id: string, kind: JobKind, text: string, done = 0): void { this.jobs.set(id, { kind, text, done }); this.changed() }
@@ -282,8 +290,8 @@ export class App {
     const tracks = await this.tracksOf(id)
     if (!tracks.length) throw new Error('这场会议没有录音，不能转写')
     this.job(id, 'model', '准备识别模型')
-    await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const asr = await this.asrForFiles()
+    if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const reader = new AudioReader(this.db, id)
     await asr.load('full')
     const phrases = this.phrases(s.web?.context)
@@ -647,8 +655,9 @@ export class App {
     try {
       const reply = await chat(this.settings.ai, fixingPrompt(text, l.srcLang, target, {
         topic: s.renamed ? s.title : s.notes?.title, words: [...(s.web?.context?.words ?? []), ...this.vocabulary.promptLines()].slice(0, 120), recent: near(i - 4, i), following: near(i + 1, i + 2), summary: s.notes?.summary,
-      }, (s.notes?.terms ?? []).map(t => t.name), this.settings.translateExtra), FIXING_INSTRUCTION, { json: true, maxTokens: 1200, timeout: 30 })
+      }, (s.notes?.terms ?? []).map(t => t.name), this.settings.translateExtra), FIXING_INSTRUCTION, { json: true, maxTokens: 1200, timeout: 60 })
       const r = readTranslation(reply, text, target)
+      if (!r.translation && job.tries < 2) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); return }
       this.translateProblem = undefined
       this.updateLine(job.id, job.line, x => {
         const fixed = r.edits.length ? this.fixes.heard(x, r.edits) : x
@@ -658,7 +667,7 @@ export class App {
       const kind = e instanceof AiError ? e.kind : 'reply'
       this.translateProblem = (e as Error).message
       if (kind === 'key' || kind === 'config' || kind === 'cors' || kind === 'model') { this.waiting = []; return }
-      if (job.tries < 2) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); this.paused = Date.now() + 5000 }
+      if (job.tries < (kind === 'unreachable' ? 60 : 2)) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); this.paused = Date.now() + 5000 }
     }
   }
 

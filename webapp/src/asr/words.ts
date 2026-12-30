@@ -26,8 +26,10 @@ export function toWords(late: Heard[], tokens: Token[], hotwords: Hotwords, end:
     if (last && !t.start && !fresh && !CJK.test(t.text)) { last.text += t.text; last.end = Math.max(last.end, until) } else out.push({ text: t.text, start: at, end: until })
     fresh = CJK.test(t.text)
   })
-  return numbers(letters(canonical(out, hotwords)))
+  return polish(out, hotwords)
 }
+
+export const polish = (ws: Word[], hotwords: Hotwords): Word[] => numbers(letters(canonical(ws, hotwords)))
 
 function merge(ws: Word[], text: string): Word {
   return { text: text + (TAIL.exec(ws.at(-1)!.text)?.[0] ?? ''), start: ws[0].start, end: ws.at(-1)!.end }

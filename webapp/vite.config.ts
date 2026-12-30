@@ -25,5 +25,5 @@ export default defineConfig({
   define: { __VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version) }, base: './', plugins: [react(), offline()], worker: { format: 'es' },
   resolve: { conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions] },
   build: { target: 'chrome120', chunkSizeWarningLimit: 1200, assetsInlineLimit: 0 },
-  server: { headers, fs: { allow: ['..'] } }, preview: { headers },
+  server: { headers, fs: { allow: ['..'] } }, preview: { headers, proxy: process.env.SITE_SERVER ? { '/mini2': { target: process.env.SITE_SERVER, changeOrigin: true, rewrite: p => p.replace(/^\/mini2/, '') } } : undefined },
 })

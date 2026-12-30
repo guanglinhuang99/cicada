@@ -1,3 +1,4 @@
+import type { AsrConfig } from './remote.ts'
 import type { AsrEvent, Word } from './types.ts'
 import type { Kind, Reply, Request } from './asr.worker.ts'
 
@@ -11,11 +12,14 @@ export class AsrClient {
   private seen = new Map<string, number>()
   threads = 1
   dead = false
+  readonly server?: AsrConfig
+  private lost = new Set<string>()
   ready: Promise<void>
   onEvents?: (name: string, events: AsrEvent[], heard: number) => void
   onError?: (message: string) => void
 
-  constructor(base: string, threads: number) {
+  constructor(base: string, threads: number, server?: AsrConfig) {
+    this.server = server
     this.w = new Worker(new URL('./asr.worker.ts', import.meta.url), { type: 'module' })
     let up = () => {}
     let down: (e: Error) => void = () => {}
@@ -24,11 +28,11 @@ export class AsrClient {
     this.w.onerror = e => { e.preventDefault(); this.fail(new Error('识别程序意外停止了，请重试')); down(new Error('识别程序启动失败')) }
     this.w.onmessage = (ev: MessageEvent<Reply>) => {
       const m = ev.data
-      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
+      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'away') { if (m.away) this.lost.add(m.name); else this.lost.delete(m.name) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
         if (m.id !== undefined && this.wait.has(m.id)) { this.wait.get(m.id)!.no(new Error(m.message)); this.wait.delete(m.id) } else { down(new Error(m.message)); this.onError?.(m.message) }
       }
     }
-    this.post({ type: 'init', base, threads })
+    this.post({ type: 'init', base, threads, server })
   }
 
   private fail(e: Error): void { this.dead = true; for (const x of this.wait.values()) x.no(e); this.wait.clear(); this.onError?.(e.message) }
@@ -50,8 +54,9 @@ export class AsrClient {
   }
   phrases(phrases: string[], score: number): void { this.post({ type: 'phrases', phrases, score }) }
   push(name: string, pcm: Float32Array): void { this.sent.set(name, (this.sent.get(name) ?? 0) + pcm.length / 16000); this.post({ type: 'push', name, pcm }) }
+  get away(): boolean { return this.lost.size > 0 }
   behind(): number { return Math.max(0, ...[...this.sent].map(([k, v]) => v - (this.seen.get(k) ?? v))) }
-  async close(name: string): Promise<void> { await this.ask({ type: 'close', name }); this.sent.delete(name); this.seen.delete(name) }
+  async close(name: string): Promise<void> { try { await this.ask({ type: 'close', name }) } finally { this.sent.delete(name); this.seen.delete(name); this.lost.delete(name) } }
 
   fileOpen(phrases: string[], score: number): Promise<void> { return this.ask({ type: 'file-open', phrases, score }) }
   filePush(pcm: Float32Array<ArrayBuffer>): Promise<Word[]> { return this.ask({ type: 'file-push', pcm }, [pcm.buffer]) }

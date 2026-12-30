@@ -41,5 +41,5 @@ export function parseObject(text: string): Obj | undefined {
   const a = text.indexOf('{')
   const b = text.lastIndexOf('}')
   if (a < 0 || b <= a) return undefined
-  try { return obj(JSON.parse(text.slice(a, b + 1))) } catch { return undefined }
+  try { return obj(JSON.parse(text.slice(a, b + 1).replace(/([{,]\s*")\.(?=\w+"\s*:)/g, '$1'))) } catch { return undefined }
 }

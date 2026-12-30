@@ -77,9 +77,11 @@ export class Vad {
     return out
   }
 
+  get current(): Speech | undefined { return this.from < 0 ? undefined : this.slice(this.from - Math.ceil((PAD * RATE) / HOP), this.n) }
+
   finish(): Speech[] {
-    const out = this.from >= 0 ? [this.slice(this.from - Math.ceil((PAD * RATE) / HOP), this.n)] : []
+    const { current } = this
     this.from = -1
-    return out
+    return current ? [current] : []
   }
 }

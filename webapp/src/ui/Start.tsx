@@ -103,8 +103,8 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
         {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), {})).catch(app.fail)}>听一段英文示例</button>}
       </div>
       {!can.mic && <p className="alert">{can.secure ? '这个浏览器不能录音，请用新版 Chrome 或 Edge。' : '当前网址不能录音，请换用 https:// 开头的网址打开。'}</p>}
-      {toLoad > 0 && <p className="hint">第一次使用需要下载识别模型（约 {megabytes(toLoad)}），之后不用联网。下载时也可以先开始，录音不会漏。</p>}
-      <p className="hint">{app.ai ? '录音和声纹只存在这个浏览器里，文字会发给你设置的 AI 接口。' : '录音、文字和声纹只存在这个浏览器里。'}录音前请告诉参会的人。</p>
+      {toLoad > 0 && !app.asrServer && <p className="hint">第一次使用需要下载识别模型（约 {megabytes(toLoad)}），之后不用联网。下载时也可以先开始，录音不会漏。</p>}
+      <p className="hint">{app.asrServer ? `录音会传给你设置的识别服务转成文字。${app.ai ? '文字会发给你设置的 AI 接口。' : ''}` : app.ai ? '录音和声纹只存在这个浏览器里，文字会发给你设置的 AI 接口。' : '录音、文字和声纹只存在这个浏览器里。'}录音前请告诉参会的人。</p>
     </div>
   )
 }

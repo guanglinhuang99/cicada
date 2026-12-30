@@ -309,7 +309,7 @@ export async function writeNotes(chat: Chat, session: Session, ask: Ask, mode: M
   const frozen = mode === 'live' ? Math.max(0, base.topics.length - EDITABLE_TOPICS) : 0
   const times = lines.map(l => l.t)
   const maxTokens = ask.template.id === 'brief' ? 4000 : 8000
-  const opts: ChatOptions = { json: true, maxTokens, timeout: 180, patient: mode !== 'live', signal }
+  const opts: ChatOptions = { json: true, maxTokens, timeout: mode === 'live' ? 180 : 1200, patient: mode !== 'live', signal }
   const sections = ask.template.sections
   let next = final ? await inParts(chat, lines, who, ask, times, start, opts) : undefined
   for (let attempt = 0; !next && attempt < (mode === 'live' ? 1 : 2); attempt++) {

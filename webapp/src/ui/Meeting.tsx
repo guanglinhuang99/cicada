@@ -110,7 +110,8 @@ function LiveBar({ live }: { live: Live }) {
       {live.silent('mic') && <div className="notice"><p>麦克风一直没有声音，请检查是不是选错了设备或被系统静音。</p></div>}
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
       {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button></div>}
-      {live.model === 'ready' && live.behind > 8 && <div className="notice"><p>电脑有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
+      {live.model === 'ready' && live.away && <div className="notice"><p>识别服务连不上，录音照常，连上后会补上文字。</p></div>}
+      {live.model === 'ready' && !live.away && live.behind > 8 && <div className="notice"><p>{live.server ? '识别服务' : '电脑'}有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
       <div className="controls">
         <span className={`state ${live.paused ? '' : 'on'}`}><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : '正在听'}<b>{clock(live.time)}</b></span>
         <span className="grow" />

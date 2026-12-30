@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { MODELS } from '../asr/catalog.ts'
 import * as models from '../asr/modelstore.ts'
+import { server } from '../asr/remote.ts'
 import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
 import { chat, endpoint } from '../core/llm.ts'
@@ -9,6 +10,7 @@ import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, parseText, SAMPLE_CATEGORY, SAMPLE_WORDS, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
 import { FolderExport } from '../app/folder.ts'
+import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
 
@@ -72,8 +74,8 @@ function Words() {
   const undo = (f: () => void, say: string) => { const old = v.terms; f(); app.say(say, { undo: () => v.restore(old) }) }
   return <>
     <section className="card">
-      <Row title="识别时优先听成这些词" help="听的时候就优先听成这些词，不是写完再替换。"><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
-      {app.settings.bias && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row>}
+      <Row title="识别时优先听成这些词" help={app.asrServer ? '识别服务不一定支持，本机识别一定有效。' : '听的时候就优先听成这些词，不是写完再替换。'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
+      {app.settings.bias && !app.asrServer && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row>}
     </section>
     <div className="tools">
       <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
@@ -175,6 +177,32 @@ function EditTemplate({ t, onClose }: { t: Template; onClose: () => void }) {
   return <Modal title="纪要模板" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>名称<input autoFocus value={name} onChange={e => setName(e.target.value)} /></label><label>额外栏目<textarea rows={5} value={sections} onChange={e => setSections(e.target.value)} placeholder={'一行一个，例如：\n主要风险\n待确认事项'} /></label><label>写法要求<textarea rows={4} value={rules} onChange={e => setRules(e.target.value)} placeholder="例如：每条风险写明涉及的主体和金额" /></label></div><p className="help">摘要、议题、结论、待办和术语每个模板都有。</p><footer>{t.custom && <button type="button" className="danger" onClick={() => { app.set({ templates: others, template: app.settings.template === t.id ? 'cicada' : app.settings.template }); onClose() }}>删除</button>}<span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!name.trim()}>保存</button></footer></form></Modal>
 }
 
+function Asr() {
+  const app = useApp()
+  const s = app.settings
+  const [test, setTest] = useState<{ ok?: boolean; text: string }>()
+  const swap = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const change = (c: Partial<typeof s.asrApi>) => { setTest(undefined); app.set({ asrApi: { ...app.settings.asrApi, ...c } }); clearTimeout(swap.current); swap.current = setTimeout(() => void app.live?.swap(), 1500) }
+  const go = async () => {
+    setTest({ text: '正在连接…' })
+    const t = performance.now()
+    try { await server(app.asrServer!).check(); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
+  }
+  return <>
+    <h3>语音转文字</h3>
+    <section className="card">
+      <Row title="识别模型" help={s.asr === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时连不上，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.asr} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ asr: v })} /></Row>
+    </section>
+    {s.asr === 'server' && <section className="card info">
+      <label>识别地址<input type="url" value={s.asrApi.baseUrl} onChange={e => change({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
+      <label>识别 Key<input type="password" value={s.asrApi.key} onChange={e => change({ key: e.target.value })} placeholder={s.asrApi.baseUrl && s.asrApi.baseUrl === s.ai.baseUrl ? '不填就用下面的 API Key' : ''} autoComplete="off" spellCheck={false} /></label>
+      <label>识别用的模型<input value={s.asrApi.model} onChange={e => change({ model: e.target.value })} autoComplete="off" spellCheck={false} /></label>
+      <div className="buttons"><button type="button" className="primary" disabled={!app.asrServer} onClick={() => void go()}>测试识别</button>{test && <span className={`tag ${test.ok === undefined ? '' : test.ok ? 'good' : 'bad'}`} role="status">{test.text}</span>}</div>
+    </section>}
+    <h3>翻译和纪要</h3>
+  </>
+}
+
 function Ai() {
   const app = useApp()
   const s = app.settings
@@ -185,16 +213,17 @@ function Ai() {
   const go = async () => {
     setTest({ text: '正在连接…' })
     const t = performance.now()
-    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 30 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
+    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 60 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
   }
   return <>
+    <Asr />
     <section className="card info">
       <label>接口地址<input type="url" value={s.ai.baseUrl} onChange={e => ai({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
       <label>API Key<span className="name"><input type={show ? 'text' : 'password'} value={s.ai.key} onChange={e => ai({ key: e.target.value })} autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShow(!show)}>{show ? '隐藏' : '显示'}</button></span></label>
       <label>模型<input value={s.ai.model} onChange={e => ai({ model: e.target.value })} autoComplete="off" spellCheck={false} /></label>
       <label>写纪要用的模型<input value={s.ai.notesModel ?? ''} onChange={e => ai({ notesModel: e.target.value })} placeholder="不填就用上面的" autoComplete="off" spellCheck={false} /></label>
-      <div className="buttons"><button type="button" className="primary" disabled={!app.ai} onClick={() => void go()}>测试连接</button>{test && <span className={`tag ${test.ok === undefined ? '' : test.ok ? 'good' : 'bad'}`} role="status">{test.text}</span>}</div>
-      <p className="help">{s.ai.baseUrl ? `会请求 ${endpoint(s.ai.baseUrl)}。` : '支持 OpenAI 兼容接口。'}用 AI 时，会议文字会发给这个接口；录音和声纹不会发。Key 只存在这个浏览器里。</p>
+      <div className="buttons"><button type="button" className="primary" disabled={!app.ai} onClick={() => void go()}>测试连接</button>{SITE.ai.baseUrl && (s.ai.baseUrl !== SITE.ai.baseUrl || s.ai.model !== SITE.ai.model) && <button type="button" onClick={() => ai({ ...SITE.ai, notesModel: '' })}>恢复预设</button>}{test && <span className={`tag ${test.ok === undefined ? '' : test.ok ? 'good' : 'bad'}`} role="status">{test.text}</span>}</div>
+      <p className="help">{s.ai.baseUrl ? `会请求 ${endpoint(s.ai.baseUrl)}。` : '支持 OpenAI 兼容接口。'}用 AI 时，会议文字会发给这个接口；{app.asrServer ? '声纹' : '录音和声纹'}不会发。Key 只存在这个浏览器里。</p>
     </section>
     <h3>纪要</h3>
     <section className="card">
@@ -232,7 +261,7 @@ function Data() {
   useEffect(() => { void look() }, [app.downloads.size, app.sessions.size])
   const get = (f: string) => void app.ensure([f]).then(look).catch(app.fail)
   return <>
-    <h3>识别模型</h3>
+    <h3>本机识别模型</h3>
     <section className="card words">
       {MODELS.map(m => { const p = app.downloads.get(m.file); return <div className="word" key={m.file}><span className="grow"><b>{m.name}</b><small>{have.has(m.file) ? `已下载 · 占用 ${megabytes(m.bytes)}` : `下载约 ${megabytes(m.download)}`}</small></span>
         {p !== undefined ? <progress value={p} max={1} aria-label={`正在下载${m.name}`} /> : have.has(m.file) ? <><button type="button" onClick={() => void models.remove(m.file).then(() => get(m.file))}>重新下载</button><IconButton icon="trash" label={`删除${m.name}`} disabled={!!app.live} onClick={() => void models.remove(m.file).then(look)} /></> : <button type="button" onClick={() => get(m.file)}>下载</button>}</div> })}
@@ -250,13 +279,13 @@ function Data() {
   </>
 }
 
-const About = () => <section className="card about">
+const About = () => { const app = useApp(); return <section className="card about">
   <p><b>知了网页版</b> {__VERSION__}</p>
-  <p>改自开源的知了（Cicada），感谢原作者。录音、转写和声纹都在这个浏览器里完成，没有统计和跟踪。</p>
+  <p>改自开源的知了（Cicada），感谢原作者。{app.asrServer ? `录音和声纹存在这个浏览器里，转成文字由你设置的识别服务完成` : '录音、转写和声纹都在这个浏览器里完成'}，没有统计和跟踪。</p>
   <p>用到的开源组件：</p>
   <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>X-ASR 识别模型：Apache-2.0</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>pyannote segmentation-3.0、Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>
   <p><a href="./licenses.txt" target="_blank" rel="noreferrer">许可证全文和源码说明</a></p>
-</section>
+</section> }
 
 export function Settings({ page, onPage }: { page: string; onPage: (p: string) => void }) {
   const View = { general: General, words: Words, voices: Voices, ai: Ai, audio: AudioCheck, data: Data, about: About }[page] ?? General
