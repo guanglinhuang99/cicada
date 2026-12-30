@@ -95,9 +95,9 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 
 在“设置 › AI 服务”里填 OpenAI 兼容接口的地址、Key 和模型（网站预先填好的不用再填）。接口必须允许网页跨域访问。Key 只存在这个浏览器里，不会写进会议记录和导出文件。
 
-不填 AI 接口也能翻译：用 Chrome 或 Edge 自带的翻译，第一次使用时下载组件，之后在本机翻译。写纪要仍然需要 AI 接口。
+开会时的翻译用 Chrome 或 Edge 自带的翻译，在本机完成，不请求 AI 接口。第一次打开“边听边翻译”时下载组件；还没下载好，或浏览器不支持时，改由 AI 接口翻译。自带的翻译不支持词库：英文热词由喵记保住原样，中文术语可能译得不准。它也比较粗，会后点“字幕和显示 › 翻译全文”，由 AI 接口重新翻译整场，同时纠正听错的词，可以随时取消。不填 AI 接口时，翻译全文也用自带的翻译。写纪要仍然需要 AI 接口。
 
-“自动写纪要”有三个选项：边开会边写（约每 45 秒更新一次）、只在会后写（默认）、不自动写。选“不自动写”时，会后也不会自动猜说话人的名字。“边听边翻译”默认关闭，打开后每句话都会请求一次接口。所以按默认设置，开会时不会请求 AI 接口。
+“自动写纪要”有三个选项：边开会边写（约每 45 秒更新一次）、只在会后写（默认）、不自动写。选“不自动写”时，会后也不会自动猜说话人的名字。“边听边翻译”默认关闭。所以按默认设置，开会时不会请求 AI 接口。
 
 也可以让喵记学你们自己的格式：在纪要的模板下拉框里选“用以前的纪要新建”，或到“设置 > AI 服务 > 自定义模板”，上传一份以前的会议纪要（Word 的 .docx、PDF、TXT 或 Markdown）。喵记会归纳出标题写法、开头和结尾的信息、栏目、编号、表格和措辞，确认后存成模板。文件里的文字会发给设置的 AI 接口，原文件不保存；模板只存在这个浏览器里。样本是 .docx 时，导出 Word 会沿用它的字体、字号、行距、缩进和页边距。会上没提到的信息（例如地点、第几次会议）写成“（待填）”。旧版 .doc 和扫描的 PDF 读不了。
 
@@ -122,6 +122,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 识别服务定稿、本机出临时文字 | 60 秒中文录音：发给识别服务的声音从约 270 秒降到约 69 秒，请求从 38 次降到 9 次，定稿文字相同，临时文字更新得更勤。麦克风和共享两路同时识别没有串行或重复（共享声音用录音模拟）。Mac mini 上第一次使用时网页内存最高约 2 GB，约一分钟内降到 1.4 GB；没有在 Windows 上测过 |
 | 刷新和异常关闭 | 通过。强行结束浏览器后，录音和文字都能找回；在 Windows 的 Edge 上连续 5 次都恢复成功 |
 | 离线 | 通过。断网后能打开、回放、重新转写 |
+| 开会用自带翻译，会后由 AI 重译 | 通过。在 Mac 上的 Chrome 里测过：开会时不请求 AI 接口，会后翻译全文逐句换成 AI 的译文。英文热词 59 处全部保住原样 |
 | 不填 AI 接口的翻译 | 通过。在 Mac 上的 Chrome 159 和 Windows 上的 Edge 159 里跑通边听边译和翻译全文，中译英。Linux 上的 Chrome 158 用不了 |
 | 导出和历史 | 通过。Word 文件用 macOS 自带程序打开核对过，没有用 Word 本身打开。能读原版 Mac 和 Linux 导出的 `session.json`，Markdown 与原版样例一致 |
 | 不同窗口大小 | 通过。1720、1280、900、390 四种宽度，浅色和深色；2026-12-30 换新界面后重跑过 |
@@ -129,7 +130,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 
 识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts`。
 
-重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
+重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。自带翻译的用例要设 `REAL=1`，把下载过翻译组件的浏览器资料夹填进 `TRANSLATOR_PROFILE` 就不用每次重新下载。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
 
 ### 已知限制
 
@@ -163,7 +164,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 会中和会后 AI 纪要、五种模板、自定义模板 | 已实现并验证 |
 | 上传以前的纪要，归纳成模板，照着写和导出 | 已实现并验证 |
 | 纪要里的待办打勾，导出时带上 | 已实现并验证 |
-| 边听边译、整场翻译、双语对照 | 已实现并验证；不填 AI 接口时用 Chrome 或 Edge 自带的翻译 |
+| 边听边译、整场翻译、双语对照 | 已实现并验证；开会时用 Chrome 或 Edge 自带的翻译，会后翻译全文用 AI 接口 |
 | 全屏字幕、字幕小窗 | 已实现并验证 |
 | 不抢焦点、共享屏幕时隐藏的悬浮字幕 | 浏览器限制，用字幕小窗代替；共享整个屏幕时对方看得到 |
 | 历史会议、搜索、回放、重新转写 | 已实现并验证 |

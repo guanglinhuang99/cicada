@@ -14,7 +14,7 @@ export const fixedLine = (l: Line, words: TimedWord[] | undefined, locks: Record
 export function divide(l: Line, words: TimedWord[], at: Diarized['at']): Part[] {
   const pieces = splitByVoice({ text: l.src, start: l.t, end: words.at(-1)!.end, words }, at)
   if (pieces.length === 1) return [{ line: l, words, voice: pieces[0].voice }]
-  return pieces.map((p, i) => ({ line: { ...l, id: i ? newId() : l.id, t: p.start, src: wordsText(p.words), dst: undefined, fixes: undefined }, words: p.words, voice: p.voice }))
+  return pieces.map((p, i) => ({ line: { ...l, id: i ? newId() : l.id, t: p.start, src: wordsText(p.words), dst: undefined, rough: undefined, fixes: undefined }, words: p.words, voice: p.voice }))
 }
 
 export function applyVoices(s: Session, words: Words, d: Diarized): Refined {

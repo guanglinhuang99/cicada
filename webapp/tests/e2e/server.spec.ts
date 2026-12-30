@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { audio, browser, importAudio, lines, needs, open, said, shot } from './kit.ts'
+import { audio, browser, importAudio, lines, needs, open, profile, said, shot } from './kit.ts'
 
 test.skip(!process.env.SITE_SERVER, '需要带服务器地址构建，并设置 SITE_SERVER')
 
@@ -167,5 +167,65 @@ test('开会中途随时换识别模型，前后的话都在', async () => {
   console.log(got.join('\n'))
   const text = got.join('')
   for (const w of ['张敏', '珠海华发', '李强', '覆盖率', '投资监督', '限额更新', '关联交易']) expect(text).toContain(w)
+  await context.close()
+})
+
+test('开会时用浏览器自带的翻译，会后翻译全文由 AI 重译（REAL=1）', async () => {
+  test.skip(!process.env.REAL, '需要 Windows 或 Mac 上的 Chrome，设 REAL=1')
+  needs('meeting-full.wav')
+  const { context, page } = await browser({ mic: 'meeting-full.wav', components: true })
+  let asked = 0
+  page.on('request', r => { if (r.url().endsWith('/chat/completions')) asked++ })
+  type Row = { src: string; dst?: string; rough?: boolean }
+  const rows = () => page.evaluate(() => ([...(globalThis as unknown as { cicada: { sessions: Map<string, { lines: Row[] }> } }).cicada.sessions.values()][0]?.lines ?? []).map(l => ({ src: l.src, dst: l.dst, rough: l.rough })))
+  await open(page)
+  await settings(page, 'AI 服务')
+  await page.getByLabel('自动写纪要').getByText('不自动写').click()
+  await page.getByRole('switch', { name: '边听边翻译' }).click()
+  await expect(page.getByRole('switch', { name: '边听边翻译' })).toBeChecked()
+  await page.getByRole('switch', { name: '边听边翻译' }).scrollIntoViewIfNeeded()
+  await shot(page, 'translate-setting')
+  await page.waitForFunction(() => (globalThis as unknown as { Translator: { availability(o: object): Promise<string> } }).Translator.availability({ sourceLanguage: 'zh', targetLanguage: 'en' }).then(x => x === 'available'), undefined, { timeout: 600000, polling: 2000 })
+  await remote(page)
+  await page.locator('.side').getByRole('button', { name: /新建|新会议/ }).first().click()
+  await page.getByText('现场会议').click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect.poll(async () => (await rows()).filter(l => l.dst).length, { timeout: 60000 }).toBeGreaterThan(3)
+  await shot(page, 'translate-live')
+  expect(asked).toBe(0)
+  await page.getByRole('button', { name: '结束' }).click()
+  await page.waitForFunction(() => { const a = (globalThis as unknown as { cicada: { live?: object; jobs: Map<string, object> } }).cicada; return !a.live && !a.jobs.size }, undefined, { timeout: 120000 })
+  await page.waitForTimeout(3000)
+  await expect.poll(async () => (await rows()).every(l => l.dst && l.rough)).toBe(true)
+  expect(asked).toBe(0)
+  const before = await rows()
+  await page.getByRole('button', { name: '字幕和显示' }).click()
+  await page.getByRole('button', { name: '翻译全文' }).click()
+  await expect(page.getByText(/正在翻译全文，还剩 \d+ 句/)).toBeVisible()
+  await shot(page, 'translate-again')
+  await expect.poll(async () => (await rows()).every(l => l.dst && !l.rough), { timeout: 200000 }).toBe(true)
+  await expect(page.getByText(/正在翻译全文/)).toHaveCount(0)
+  const after = await rows()
+  console.log(after.map((l, i) => `${l.src}\n  开会时：${before[i].dst}\n  重译后：${l.dst}`).join('\n'))
+  await context.close()
+})
+
+test('翻译组件还没下载时开线上会议，共享窗口照样弹得出来（REAL=1）', async () => {
+  test.skip(!process.env.REAL, '需要 Windows 或 Mac 上的 Chrome，设 REAL=1')
+  const { context, page } = await browser({ components: true, dir: profile() })
+  await open(page)
+  await settings(page, 'AI 服务')
+  await page.getByRole('switch', { name: '边听边翻译' }).click()
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => { (globalThis as unknown as { allowed: boolean }).allowed = navigator.userActivation.isActive; throw new DOMException('', 'NotAllowedError') }
+  })
+  await page.waitForTimeout(1000)
+  await page.goto('/')
+  await expect(page.locator('.shell')).toBeVisible()
+  await page.getByText('线上会议').click()
+  await page.waitForTimeout(1500)
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.getByText(/没有选择要采集的声音/)).toBeVisible()
+  expect(await page.evaluate(() => (globalThis as unknown as { allowed: boolean }).allowed)).toBe(true)
   await context.close()
 })

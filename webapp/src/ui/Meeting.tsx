@@ -188,6 +188,7 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
   const [full, setFull] = useState(false)
   const [win, setWin] = useState<Window | null>(null)
   const job = app.jobs.get(s.id)
+  const whole = app.translatingAll(s.id)
   const d = new Date(s.startedAt)
   const who = labels(s)
   const terms = app.vocabulary.terms
@@ -218,6 +219,7 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
           {!live && s.hasAudio && <PlayBar s={s} />}
           <div className="card sheet"><div className="scroll"><div className="body-pane">
             {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
+            {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
             <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} /></div>

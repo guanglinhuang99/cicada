@@ -1,5 +1,6 @@
 import { englishName, inScript } from './text.ts'
 import { parseFixing, type Edit } from './correction.ts'
+import { hits } from './heard.ts'
 
 export interface FixContext { topic?: string; words: string[]; recent: string[]; following: string[]; summary?: string }
 
@@ -31,4 +32,24 @@ export function readTranslation(reply: string, text: string, target: string): { 
 export const sameLanguage = (a: string, b: string): boolean => {
   const base = (x: string) => x.split('-')[0]
   return base(a) === base(b)
+}
+
+const latinWord = (w: string): boolean => /[A-Za-z]/.test(w) && !/\p{Script=Han}/u.test(w)
+
+export async function keepingWords(text: string, words: string[], translate: (text: string) => Promise<string>): Promise<string> {
+  const kept = hits(text, words.filter(latinWord)).filter(h => text.slice(h.start, h.end) === h.word)
+  let plain = await translate(text)
+  if (!kept.length || text.includes('Q7')) return plain
+  const lost = kept.filter(({ word }) => {
+    if (plain.includes(word)) return false
+    const same = hits(plain, [word])
+    for (const h of same.reverse()) plain = plain.slice(0, h.start) + word + plain.slice(h.end)
+    return !same.length
+  })
+  if (!lost.length) return plain
+  let from = 0
+  const marked = kept.map((h, i) => { const s = text.slice(from, h.start) + `Q7${i}`; from = h.end; return s }).join('') + text.slice(from)
+  const reply = await translate(marked)
+  const found = [...reply.matchAll(/Q7(\d+)/gi)].map(m => Number(m[1])).sort((a, b) => a - b)
+  return found.length === kept.length && found.every((n, i) => n === i) ? reply.replace(/Q7(\d+)/gi, (_, n: string) => kept[Number(n)].word) : plain
 }

@@ -2,7 +2,7 @@ import { arr, bool, num, obj, objs, str, strs, writeJson, type Obj } from './jso
 
 export interface LineFix { from: string; to: string; ask?: boolean; off?: boolean; user?: boolean }
 export interface Line {
-  id: string; t: number; speaker: 'them' | 'me'; src: string; dst?: string
+  id: string; t: number; speaker: 'them' | 'me'; src: string; dst?: string; rough?: boolean
   srcLang: string; dstLang: string; voice?: number; via?: string; fixes?: LineFix[]
 }
 export interface VoiceGuess { name: string; evidence: string }
@@ -43,7 +43,7 @@ const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?
 function readLine(o: Obj): Line {
   const fixes = objs(o.fixes).map(readFix)
   return {
-    id: str(o.id) ?? '', t: num(o.t) ?? 0, speaker: o.speaker === 'me' ? 'me' : 'them', src: str(o.src) ?? '', dst: str(o.dst),
+    id: str(o.id) ?? '', t: num(o.t) ?? 0, speaker: o.speaker === 'me' ? 'me' : 'them', src: str(o.src) ?? '', dst: str(o.dst), rough: bool(o.rough),
     srcLang: str(o.srcLang) ?? '', dstLang: str(o.dstLang) ?? '', voice: num(o.voice), via: str(o.via), fixes: fixes.length ? fixes : undefined,
   }
 }

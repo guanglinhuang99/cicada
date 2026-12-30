@@ -12,7 +12,7 @@ import { decode } from '../audio/decode.ts'
 import { LineBuilder, type Piece } from '../core/lines.ts'
 import { chat, configured, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
-import { FIXING_INSTRUCTION, fixingPrompt, readTranslation, sameLanguage } from '../core/translate.ts'
+import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, readTranslation, sameLanguage } from '../core/translate.ts'
 import { englishName, lineLang } from '../core/text.ts'
 import { defaultTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
@@ -24,7 +24,7 @@ import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, 
 import { blend, create, match, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
-import { localTranslation, translateHere, translator } from './localtranslate.ts'
+import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
 import { FolderExport } from './folder.ts'
@@ -39,6 +39,7 @@ const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
 
 export type JobKind = 'decode' | 'transcribe' | 'voices' | 'model'
 export interface Job { kind: JobKind; done: number; text: string }
+interface Translating { id: string; line: string; ai: boolean; whole: boolean; tries: number; blank: number }
 export type NotesState = { state: 'updating' } | { state: 'failed'; message: string; kind?: string }
 export interface Toast { text: string; undo?: () => void; at: number; bad?: boolean }
 
@@ -91,6 +92,7 @@ export class App {
       this.folder = await FolderExport.open(this)
       await this.recover()
       this.ready = true
+      this.warmOnClick()
       void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
       this.problem = `打不开本地数据：${e instanceof Error ? e.message : e}。无痕窗口或禁止网站存数据时会这样。`
@@ -624,8 +626,9 @@ export class App {
     this.folder.note(id)
   }
 
-  private translating = 0
-  private waiting: { id: string; line: string; tries: number; blank: number }[] = []
+  private asking = 0
+  private browsing = 0
+  private waiting: Translating[] = []
   translateProblem?: string
   private paused = 0
 
@@ -638,19 +641,38 @@ export class App {
   }
 
   private async prepareTranslation(): Promise<boolean> {
-    if (this.ai) return true
-    const { target } = this.settings
-    const pairs = [['zh', 'en'], ['en', 'zh']].filter(p => target === 'auto' || p[1] === target.split('-')[0])
-    try {
-      let told = false
-      for (const [from, to] of pairs) await translator(from, to, done => { if (!told && done < 1) { told = true; this.say('正在下载翻译组件，只需要下载一次') } })
-      return true
-    } catch (e) { this.fail(e); return false }
+    if (this.ai) { void this.warmTranslation().catch(() => {}); return true }
+    try { await this.warmTranslation(); return true } catch (e) { this.fail(e); return false }
   }
 
-  translate(id: string, line: string): void {
+  // 浏览器每次点击只放行一个方向的组件，另一个方向等下一次点击再准备
+  private async warmTranslation(): Promise<boolean> {
+    if (!localTranslation) return true
+    let told = false
+    const get = (from: string, to: string) => translator(from, to, done => { if (!told && done < 1) { told = true; this.say('正在下载翻译组件，只需要下载一次') } })
+    const [first, second] = this.settings.target.startsWith('zh') ? [['en', 'zh'], ['zh', 'en']] : [['zh', 'en'], ['en', 'zh']]
+    await get(first[0], first[1])
+    return get(second[0], second[1]).then(() => true, () => false)
+  }
+
+  private warmOnClick(): void {
+    if (!localTranslation) return
+    const warm = () => {
+      if (!this.settings.translate) return
+      this.warmTranslation().then(all => { if (all) removeEventListener('click', later, true) }, () => {})
+    }
+    // 准备组件会用掉这次点击的许可，共享屏幕、选文件也要用它，所以晚一秒，让它们先用
+    const later = () => { setTimeout(warm, 1000) }
+    addEventListener('click', later, true)
+    warm()
+  }
+
+  translate(id: string, line: string, whole = false): void {
     if (!this.canTranslate) return
-    this.waiting.push({ id, line, tries: 0, blank: 0 })
+    const s = this.get(id)
+    const ai = this.ai && (whole || (this.live?.id !== id && !!s?.lines.some(l => l.dst && !l.rough)))
+    const same = this.waiting.find(j => j.id === id && j.line === line)
+    if (same) { same.ai ||= ai; same.whole ||= whole } else this.waiting.push({ id, line, ai, whole, tries: 0, blank: 0 })
     this.pump()
   }
 
@@ -658,24 +680,61 @@ export class App {
     if (!(await this.prepareTranslation())) return
     const s = this.get(id)
     if (!s) return
-    const todo = s.lines.filter(l => !l.dst && !sameLanguage(l.srcLang, targetFor(this.settings, l.srcLang)))
-    if (!todo.length) this.say('没有需要翻译的句子')
+    const todo = s.lines.filter(l => (!l.dst || (this.ai && l.rough)) && !sameLanguage(l.srcLang, targetFor(this.settings, l.srcLang)))
+    if (!todo.length) { this.say('没有需要翻译的句子'); return }
     this.paused = 0
-    for (const l of todo) this.translate(id, l.id)
+    for (const l of todo) this.translate(id, l.id, true)
+    this.changed()
   }
 
-  get translatingCount(): number { return this.waiting.length + this.translating }
+  stopTranslating(id: string): void { this.waiting = this.waiting.filter(j => j.id !== id); this.changed() }
+
+  translatingAll(id: string): number { return this.waiting.filter(j => j.id === id && j.whole).length }
+
+  get translatingCount(): number { return this.waiting.length + this.asking + this.browsing }
+
+  private inBrowser(j: Translating): boolean {
+    if (!this.ai) return true
+    const l = this.get(j.id)?.lines.find(x => x.id === j.line)
+    return !j.ai && !!l && translatorReady(l.srcLang, targetFor(this.settings, l.srcLang))
+  }
 
   private pump(): void {
+    const here = this.waiting.filter(j => this.inBrowser(j))
+    if (here.length) this.waiting = this.waiting.filter(j => !here.includes(j))
+    for (const j of here) { this.browsing++; void this.translateInBrowser(j).finally(() => { this.browsing--; this.translated() }) }
     if (Date.now() < this.paused) { setTimeout(() => this.pump(), 5000); return }
-    while (this.translating < 3 && this.waiting.length) {
+    while (this.asking < 3 && this.waiting.length) {
       const job = this.waiting.shift()!
-      this.translating++
-      void this.translateLine(job).finally(() => { this.translating--; this.changed(); this.pump() })
+      this.asking++
+      void this.translateByAi(job).finally(() => { this.asking--; this.translated() })
     }
   }
 
-  private async translateLine(job: { id: string; line: string; tries: number; blank: number }): Promise<void> {
+  private translated(): void {
+    this.changed()
+    this.pump()
+  }
+
+  private async translateInBrowser(job: Translating): Promise<void> {
+    const s = this.get(job.id)
+    const l = s?.lines.find(x => x.id === job.line)
+    if (!s || !l) return
+    const target = targetFor(this.settings, l.srcLang)
+    const text = shown(l)
+    if (sameLanguage(l.srcLang, target)) return
+    try {
+      const dst = (await keepingWords(text, [...(s.web?.context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)], x => translateHere(x, l.srcLang, target))).trim()
+      this.translateProblem = undefined
+      this.updateLine(job.id, job.line, x => (shown(x) === text && dst ? { ...x, dst, dstLang: target, rough: true } : x))
+    } catch (e) {
+      if (this.ai) { this.waiting.push({ ...job, ai: true }); return }
+      this.waiting = []
+      this.translateProblem = (e as Error).message
+    }
+  }
+
+  private async translateByAi(job: Translating): Promise<void> {
     const s = this.get(job.id)
     const i = s ? s.lines.findIndex(l => l.id === job.line) : -1
     if (!s || i < 0) return
@@ -683,14 +742,6 @@ export class App {
     const target = targetFor(this.settings, l.srcLang)
     const text = shown(l)
     if (sameLanguage(l.srcLang, target)) return
-    if (!this.ai) {
-      try {
-        const dst = (await translateHere(text, l.srcLang, target)).trim()
-        this.translateProblem = undefined
-        this.updateLine(job.id, job.line, x => (shown(x) === text && dst ? { ...x, dst, dstLang: target } : x))
-      } catch (e) { this.waiting = []; this.translateProblem = (e as Error).message }
-      return
-    }
     const who = labels(s)
     const near = (a: number, b: number) => s.lines.slice(Math.max(0, a), b).map(x => `${who.name(x)}: ${shown(x)}`)
     try {
@@ -702,7 +753,7 @@ export class App {
       this.translateProblem = undefined
       this.updateLine(job.id, job.line, x => {
         const fixed = r.edits.length ? this.fixes.heard(x, r.edits) : x
-        return shown(x) === text && r.translation ? { ...fixed, dst: r.translation, dstLang: target } : fixed
+        return shown(x) === text && r.translation ? { ...fixed, dst: r.translation, dstLang: target, rough: undefined } : fixed
       })
     } catch (e) {
       const kind = e instanceof AiError ? e.kind : 'reply'
@@ -714,7 +765,7 @@ export class App {
 
   applyFixes(id: string, r: { lines: Line[]; say?: string }): void {
     const before = new Map(this.get(id)?.lines.map(l => [l.id, shown(l)]))
-    this.setLines(id, r.lines.map(l => (l.dst && before.get(l.id) !== shown(l) ? { ...l, dst: undefined } : l)))
+    this.setLines(id, r.lines.map(l => (l.dst && before.get(l.id) !== shown(l) ? { ...l, dst: undefined, rough: undefined } : l)))
     if (this.settings.translate) for (const l of r.lines) if (before.get(l.id) !== shown(l)) this.translate(id, l.id)
     this.say(r.say ?? '', { undo: () => this.undoFix(id) })
   }
@@ -722,7 +773,7 @@ export class App {
   undoFix(id: string): void {
     const u = this.fixes.undo(id)
     if (!u) return
-    this.mutate(id, s => ({ ...s, lines: s.lines.map(l => (u.fixes.has(l.id) ? { ...l, fixes: u.fixes.get(l.id) as LineFix[] | undefined, dst: undefined } : l)) }))
+    this.mutate(id, s => ({ ...s, lines: s.lines.map(l => (u.fixes.has(l.id) ? { ...l, fixes: u.fixes.get(l.id) as LineFix[] | undefined, dst: undefined, rough: undefined } : l)) }))
     if (this.settings.translate) for (const k of u.fixes.keys()) this.translate(id, k)
     this.toast = undefined
   }

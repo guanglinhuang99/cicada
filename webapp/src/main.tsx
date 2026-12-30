@@ -19,7 +19,7 @@ async function updated(): Promise<boolean> {
   return true
 }
 
-const idle = (): boolean => !app.live && !app.jobs.size && !app.selected && !document.querySelector('input:focus,textarea:focus,dialog[open]')
+const idle = (): boolean => !app.live && !app.jobs.size && !app.translatingCount && !app.selected && !document.querySelector('input:focus,textarea:focus,dialog[open]')
 
 async function install(started: Promise<void>): Promise<void> {
   const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })

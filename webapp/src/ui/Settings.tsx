@@ -10,6 +10,7 @@ import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, COMPANY, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
 import { FolderExport } from '../app/folder.ts'
+import { localTranslation } from '../app/localtranslate.ts'
 import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
@@ -240,9 +241,9 @@ function Ai() {
     </section>
     <h3>翻译</h3>
     <section className="card">
-      <Row title="边听边翻译" help={app.ai ? undefined : app.canTranslate ? '没填 AI 接口时用浏览器自带的翻译，文字不离开这台电脑。' : '需要先填 AI 接口，或改用新版电脑版 Chrome。'}><Toggle label="边听边翻译" on={s.translate && app.canTranslate} disabled={!app.canTranslate} onChange={v => void app.setTranslate(v)} /></Row>
+      <Row title="边听边翻译" help={!app.canTranslate ? '需要先填 AI 接口，或改用新版电脑版 Chrome。' : !localTranslation ? undefined : app.ai ? '开会时用浏览器自带的翻译，速度快，译文比较粗。会后在“字幕和显示”里点“翻译全文”，由 AI 重新翻译。' : '用浏览器自带的翻译，文字不离开这台电脑。'}><Toggle label="边听边翻译" on={s.translate && app.canTranslate} disabled={!app.canTranslate} onChange={v => void app.setTranslate(v)} /></Row>
       <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文译英文，英文译中文</option><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
-      {app.ai && <label className="stack">翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>}
+      {app.ai && <label className="stack">AI 翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>}
     </section>
     {learning && <LearnTemplate onClose={() => setLearning(false)} />}
     {edit && <EditTemplate t={edit} onClose={() => setEdit(undefined)} />}

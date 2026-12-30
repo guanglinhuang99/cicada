@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test'
@@ -13,6 +13,7 @@ export const profile = (): string => { const d = mkdtempSync(join(tmpdir(), 'cic
 
 export async function browser(o: { mic?: string; share?: boolean; dir?: string; width?: number; height?: number; dark?: boolean; args?: string[]; components?: boolean } = {}): Promise<{ context: BrowserContext; page: Page; dir: string }> {
   const dir = o.dir ?? profile()
+  if (o.components && !o.dir && process.env.TRANSLATOR_PROFILE) cpSync(process.env.TRANSLATOR_PROFILE, dir, { recursive: true, filter: p => !/Singleton|RunningChromeVersion/.test(p) })
   const context = await chromium.launchPersistentContext(dir, {
     channel: process.env.PW_CHANNEL ?? 'chrome', baseURL: 'http://localhost:4173', locale: 'zh-CN', timezoneId: 'Asia/Shanghai', acceptDownloads: true, colorScheme: o.dark ? 'dark' : 'light',
     ignoreDefaultArgs: ['--mute-audio', ...(o.components ? ['--disable-component-update', '--disable-features', '--disable-background-networking'] : [])], viewport: { width: o.width ?? 1360, height: o.height ?? 860 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
