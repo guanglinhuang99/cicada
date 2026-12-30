@@ -7,7 +7,7 @@ import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
 import { chat, endpoint } from '../core/llm.ts'
 import { TEMPLATES, type Template } from '../core/notes.ts'
-import { active, parseText, SAMPLE_CATEGORY, SAMPLE_WORDS, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
+import { active, COMPANY, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
 import { FolderExport } from '../app/folder.ts'
 import { SITE } from '../app/site.ts'
@@ -72,9 +72,17 @@ function Words() {
   const add = () => { const list = parseText(text).map(t => ({ ...t, category: cat || t.category })); if (!list.length) return; const r = v.add(list); setText(''); setPaste(false); app.say(r.updated ? `新增 ${r.added} 个，已有 ${r.updated} 个` : `新增 ${r.added} 个词`) }
   const on = shown.some(active)
   const undo = (f: () => void, say: string) => { const old = v.terms; f(); app.say(say, { undo: () => v.restore(old) }) }
+  const industry = async (name: string) => {
+    const old = v.terms
+    await app.useIndustry(name)
+    setCat('')
+    app.say(name ? `已换成${name}的热词` : '已去掉行业热词', { undo: () => v.restore(old) })
+  }
   return <>
     <section className="card">
-      <Row title="识别时优先听成这些词" help={app.asrServer ? '识别服务不一定支持，本机识别一定有效。' : '听的时候就优先听成这些词，不是写完再替换。'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
+      {app.packs.length > 0 && <Row title="行业热词" help="换行业只换这一组，公司的词和自己加的词不变。"><select aria-label="行业热词" value={app.industry} onChange={e => void industry(e.target.value).catch(app.fail)}><option value="">不用</option>{app.packs.map(p => <option key={p}>{p}</option>)}</select></Row>}
+      {app.companyWords.length > 0 && <Row title="公司热词" help="公司的系统、产品和常打交道的单位。"><Toggle label="公司热词" on={v.terms.some(t => !own(t) && t.category === COMPANY)} onChange={x => { undo(() => v.pack(COMPANY, x ? app.companyWords : []), x ? '已加入公司热词' : '已去掉公司热词'); setCat('') }} /></Row>}
+      <Row title="识别时优先听成这些词" help={app.asrServer && app.asrServer.baseUrl !== SITE.asr.baseUrl ? '识别服务不一定支持，本机识别一定有效。' : '听的时候就优先听成这些词，不是写完再替换。'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
       {app.settings.bias && !app.asrServer && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row>}
     </section>
     <div className="tools">
@@ -91,7 +99,6 @@ function Words() {
       {shown.map(t => <div className={`word ${active(t) ? '' : 'off'}`} key={t.word}><Toggle label={`启用 ${t.word}`} on={active(t)} onChange={x => v.update(t.word, { enabled: x })} /><button type="button" className="grow" onClick={() => setEdit(t)}><b className={app.unencodable.has(t.word) ? 'red' : ''}>{t.word}</b>{t.heard.length > 0 && <small>听成 {t.heard.join('、')}</small>}{t.category && <small className="cat">{t.category}</small>}</button><IconButton icon="trash" label={`删除 ${t.word}`} onClick={() => undo(() => v.remove([t.word]), `已删除「${t.word}」`)} /></div>)}
       {!shown.length && <p className="empty">{q || cat ? '没有找到' : '还没有词'}</p>}
     </section>
-    {!v.terms.some(t => t.category === SAMPLE_CATEGORY) && <button type="button" className="link" onClick={() => v.add(SAMPLE_WORDS.map(word => ({ word, heard: [], source: 'user', fixes: 0, category: SAMPLE_CATEGORY })))}>加回金融示例词</button>}
     {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} />}
     {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
     {wipe && <Confirm title={`删除 ${shown.length} 个词？`} text="只删除现在列出来的词。" action="删除" onClose={() => setWipe(false)} onYes={() => undo(() => v.remove(shown.map(t => t.word)), '已删除')} />}
@@ -181,8 +188,7 @@ function Asr() {
   const app = useApp()
   const s = app.settings
   const [test, setTest] = useState<{ ok?: boolean; text: string }>()
-  const swap = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const change = (c: Partial<typeof s.asrApi>) => { setTest(undefined); app.set({ asrApi: { ...app.settings.asrApi, ...c } }); clearTimeout(swap.current); swap.current = setTimeout(() => void app.live?.swap(), 1500) }
+  const change = (c: Partial<typeof s.asrApi>) => { setTest(undefined); app.set({ asrApi: { ...app.settings.asrApi, ...c } }) }
   const go = async () => {
     setTest({ text: '正在连接…' })
     const t = performance.now()
@@ -191,9 +197,9 @@ function Asr() {
   return <>
     <h3>语音转文字</h3>
     <section className="card">
-      <Row title="识别模型" help={s.asr === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时连不上，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.asr} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ asr: v })} /></Row>
+      <Row title="识别模型" help={s.engine === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时连不上，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.engine} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ engine: v })} /></Row>
     </section>
-    {s.asr === 'server' && <section className="card info">
+    {s.engine === 'server' && <section className="card info">
       <label>识别地址<input type="url" value={s.asrApi.baseUrl} onChange={e => change({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
       <label>识别 Key<input type="password" value={s.asrApi.key} onChange={e => change({ key: e.target.value })} placeholder={s.asrApi.baseUrl && s.asrApi.baseUrl === s.ai.baseUrl ? '不填就用下面的 API Key' : ''} autoComplete="off" spellCheck={false} /></label>
       <label>识别用的模型<input value={s.asrApi.model} onChange={e => change({ model: e.target.value })} autoComplete="off" spellCheck={false} /></label>
@@ -219,7 +225,7 @@ function Ai() {
     <Asr />
     <section className="card info">
       <label>接口地址<input type="url" value={s.ai.baseUrl} onChange={e => ai({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
-      <label>API Key<span className="name"><input type={show ? 'text' : 'password'} value={s.ai.key} onChange={e => ai({ key: e.target.value })} autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShow(!show)}>{show ? '隐藏' : '显示'}</button></span></label>
+      <label>API Key<span className="name"><input type={show ? 'text' : 'password'} value={s.ai.key} onChange={e => ai({ key: e.target.value })} placeholder="接口不要求就不填" autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShow(!show)}>{show ? '隐藏' : '显示'}</button></span></label>
       <label>模型<input value={s.ai.model} onChange={e => ai({ model: e.target.value })} autoComplete="off" spellCheck={false} /></label>
       <label>写纪要用的模型<input value={s.ai.notesModel ?? ''} onChange={e => ai({ notesModel: e.target.value })} placeholder="不填就用上面的" autoComplete="off" spellCheck={false} /></label>
       <div className="buttons"><button type="button" className="primary" disabled={!app.ai} onClick={() => void go()}>测试连接</button>{SITE.ai.baseUrl && (s.ai.baseUrl !== SITE.ai.baseUrl || s.ai.model !== SITE.ai.model) && <button type="button" onClick={() => ai({ ...SITE.ai, notesModel: '' })}>恢复预设</button>}{test && <span className={`tag ${test.ok === undefined ? '' : test.ok ? 'good' : 'bad'}`} role="status">{test.text}</span>}</div>

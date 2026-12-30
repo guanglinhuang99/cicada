@@ -7,8 +7,9 @@ export interface Term { word: string; heard: string[]; source: string; fixes: nu
 export const key = (s: string): string => s.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
 export const active = (t: Term): boolean => t.enabled !== false
 
-export const SAMPLE_CATEGORY = '金融示例'
-export const SAMPLE_WORDS = ['保险资产管理', '债权投资计划', '资产支持计划', '组合类保险资产管理产品', '偿付能力', '关联交易', '穿透管理', '投资监督', '公平交易', '异常交易', '信用风险', '拨备覆盖率', 'IAMC', 'IAMP', 'IDP', 'ABP', 'NFRM', 'SCR', 'Solvency II', 'REITs', 'ABS', 'CMBS', '恒生O32', 'iRisk', '珠海华发', '大横琴']
+export const COMPANY = '本公司'
+export const own = (t: Term): boolean => t.source !== 'pack'
+export const oldSample = (t: Term): boolean => t.category === '金融示例' && !t.heard.length && !t.fixes
 
 export function learnable(heard: string, word: string): [string, string] | undefined {
   const edge = /^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu
@@ -112,11 +113,26 @@ export class Vocabulary {
       const i = terms.findIndex(x => key(x.word) === key(t.word))
       if (i < 0) { terms.push(t); added++; continue }
       const heard = [...terms[i].heard, ...t.heard.filter(h => !terms[i].heard.some(x => key(x) === key(h)))]
-      terms[i] = { ...terms[i], heard, category: t.category ?? terms[i].category, enabled: t.enabled ?? terms[i].enabled }
+      const taken = !own(terms[i]) && (heard.length > terms[i].heard.length || t.category !== terms[i].category)
+      terms[i] = { ...terms[i], heard, ...(taken ? { source: t.source, category: t.category } : { category: t.category ?? terms[i].category }), enabled: t.enabled ?? terms[i].enabled }
       updated++
     }
     this.set(terms)
     return { added, updated }
+  }
+
+  pack(category: string, words: Term[], drop: (t: Term) => boolean = t => !own(t) && t.category === category): void {
+    const old = new Map(this.terms.filter(drop).map(t => [key(t.word), t]))
+    const terms = this.terms.filter(t => !drop(t))
+    const seen = new Set(terms.map(t => key(t.word)))
+    for (const { word, heard } of words) {
+      const k = key(word)
+      if (seen.has(k)) continue
+      seen.add(k)
+      const was = old.get(k)
+      terms.push({ word, heard, source: 'pack', fixes: was?.fixes ?? 0, used: was?.used, category, enabled: was?.enabled })
+    }
+    this.set(terms)
   }
 
   knows(heard: string, word: string): boolean { return !!this.find(word)?.heard.some(h => key(h) === key(heard)) }

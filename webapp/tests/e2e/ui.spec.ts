@@ -75,7 +75,7 @@ test('设置里连续打字不丢字，离开再回来还在', async () => {
   await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
   await page.locator('.settings nav').getByRole('button', { name: 'AI 服务' }).click()
   const want = { 接口地址: 'https://ai.example.com/v1', 写纪要用的模型: 'big-model-2', 写纪要的额外要求: 'keep it short, please' }
-  for (const [label, text] of Object.entries(want)) await page.getByLabel(label).pressSequentially(text, { delay: 0 })
+  for (const [label, text] of Object.entries(want)) { await page.getByLabel(label).fill(''); await page.getByLabel(label).pressSequentially(text, { delay: 0 }) }
   const extra = page.getByLabel('写纪要的额外要求')
   await extra.evaluate((e: HTMLTextAreaElement) => e.setSelectionRange(0, 0))
   await extra.pressSequentially('abc ')

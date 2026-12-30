@@ -52,15 +52,15 @@ describe('在服务器上识别', () => {
 })
 
 describe('网站预先填好的服务', () => {
-  const site = { asr: { baseUrl: 'https://a/v1', key: '', model: 'r' }, ai: { baseUrl: 'https://a/v1', key: '', model: 'm' } }
+  const site = { asr: { baseUrl: 'https://a/v1', key: '', model: 'r' }, ai: { baseUrl: 'https://a/v1', key: '', model: 'm' }, industry: '' }
   it('没填过的人直接用上，填过一半也不动', () => {
-    expect(restore({ ai: { baseUrl: '', key: '', model: '' } }, site)).toMatchObject({ ai: site.ai, asrApi: site.asr, asr: 'local' })
+    expect(restore({ ai: { baseUrl: '', key: '', model: '' } }, site)).toMatchObject({ ai: site.ai, asrApi: site.asr, engine: 'server' })
     expect(restore({ ai: { baseUrl: 'https://b/v1', key: '', model: '' } }, site).ai).toEqual({ baseUrl: 'https://b/v1', key: '', model: '' })
   })
   it('地址相同才共用 Key，不会把 Key 发给别的服务', () => {
-    const s = { ...restore(undefined, site), asr: 'server' as const, ai: { ...site.ai, key: 'k' } }
+    const s = { ...restore(undefined, site), engine: 'server' as const, ai: { ...site.ai, key: 'k' } }
     expect(asrConfig(s)?.key).toBe('k')
     expect(asrConfig({ ...s, asrApi: { ...site.asr, baseUrl: 'https://b/v1' } })?.key).toBe('')
-    expect(asrConfig({ ...s, asr: 'local' })).toBeUndefined()
+    expect(asrConfig({ ...s, engine: 'local' })).toBeUndefined()
   })
 })

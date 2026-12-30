@@ -10,3 +10,5 @@ playwright-report/
 tmp/
 public/licenses.txt
 *.local
+
+public/words/company.txt

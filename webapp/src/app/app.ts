@@ -17,14 +17,15 @@ import { englishName, lineLang } from '../core/text.ts'
 import { defaultTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
-import { shown } from '../core/correction.ts'
+import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
-import { active, key as termKey, parseFile, readTerms, SAMPLE_CATEGORY, SAMPLE_WORDS, Vocabulary, type Term } from '../core/vocabulary.ts'
+import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { localTranslation, translateHere, translator } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
+import { SITE } from './site.ts'
 import { FolderExport } from './folder.ts'
 import type { Live } from './live.ts'
 
@@ -32,6 +33,8 @@ export const BASE = new URL(import.meta.env.BASE_URL, location.href).href
 const cores = navigator.hardwareConcurrency || 2
 export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
+
+const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
 
 export type JobKind = 'decode' | 'transcribe' | 'voices' | 'model'
 export interface Job { kind: JobKind; done: number; text: string }
@@ -53,6 +56,8 @@ export class App {
   downloads = new Map<string, number>()
   toast?: Toast
   unencodable = new Set<string>()
+  packs: string[] = []
+  companyWords: Term[] = []
   ready = false
   problem?: string
 
@@ -78,13 +83,14 @@ export class App {
       this.db = await Db.open()
       this.settings = restore(await this.db.get<Partial<Settings>>('settings'))
       const terms = await this.db.get<Term[]>('vocabulary')
-      this.vocabulary.terms = terms ?? SAMPLE_WORDS.map(word => ({ word, heard: [], source: 'user', fixes: 0, category: SAMPLE_CATEGORY }))
+      this.vocabulary.terms = terms ?? []
       this.vocabulary.onChange = () => { void this.db.set('vocabulary', this.vocabulary.terms); this.live?.words(); this.changed() }
       this.profiles = await this.db.profiles()
       for (const s of await this.db.sessions()) this.sessions.set(s.id, s)
       this.folder = await FolderExport.open(this)
       await this.recover()
       this.ready = true
+      void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
       this.problem = `打不开本地数据：${e instanceof Error ? e.message : e}。无痕窗口或禁止网站存数据时会这样。`
     }
@@ -92,6 +98,36 @@ export class App {
     addEventListener('pagehide', () => { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) })
     addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else void this.folder?.flush() })
     this.changed()
+  }
+
+  private async packText(file: string): Promise<Response | undefined> {
+    const r = await fetch(new URL(`words/${encodeURIComponent(file)}`, BASE))
+    return r.ok && !r.headers.get('content-type')?.includes('html') ? r : undefined
+  }
+
+  private async loadPacks(first: boolean): Promise<void> {
+    const list = await this.packText('packs.json')
+    if (!list) return
+    this.packs = await list.json() as string[]
+    this.companyWords = parseText(await (await this.packText('company.txt'))?.text() ?? '')
+    this.changed()
+    if (!first && !this.vocabulary.terms.some(oldSample)) return
+    const words = this.packs.includes(SITE.industry) ? await this.packWords(SITE.industry) : []
+    this.vocabulary.pack(COMPANY, this.companyWords, () => false)
+    this.vocabulary.pack(SITE.industry, words, oldSample)
+  }
+
+  private async packWords(name: string): Promise<Term[]> {
+    const r = await this.packText(`${name}.txt`)
+    if (!r) throw new Error(`没有读到「${name}」的热词，请刷新后再试`)
+    return parseText(await r.text())
+  }
+
+  get industry(): string { return this.vocabulary.terms.find(t => !own(t) && this.packs.includes(t.category ?? ''))?.category ?? '' }
+
+  async useIndustry(name: string): Promise<void> {
+    const words = name ? await this.packWords(name) : []
+    this.vocabulary.pack(name, words, t => !own(t) && this.packs.includes(t.category ?? ''))
   }
 
   private async recover(): Promise<void> {
@@ -130,6 +166,7 @@ export class App {
   fail = (e: unknown): void => { if (!(e instanceof DOMException && e.name === 'AbortError')) this.say(e instanceof Error ? e.message : String(e), { bad: true }) }
 
   private keeping = false
+  private swapping?: ReturnType<typeof setTimeout>
   private async keep(): Promise<void> {
     if (this.keeping) return
     this.keeping = true
@@ -140,7 +177,8 @@ export class App {
     this.settings = { ...this.settings, ...change }
     void this.keep()
     if ('bias' in change || 'boost' in change) this.live?.words()
-    if ('asr' in change) void this.live?.swap()
+    if ('engine' in change) void this.live?.swap()
+    if ('asrApi' in change || 'ai' in change) { clearTimeout(this.swapping); this.swapping = setTimeout(() => void this.live?.swap(), 1500) }
     this.show()
   }
 
@@ -195,7 +233,7 @@ export class App {
     if (!this.settings.bias) return []
     const out: string[] = []
     const seen = new Set<string>()
-    for (const w of [...(context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)]) { const k = termKey(w); if (!seen.has(k)) { seen.add(k); out.push(w) } }
+    for (const w of [...(context?.words ?? []), ...this.vocabulary.terms.filter(active).sort((a, b) => rank(a) - rank(b)).map(t => t.word)]) { const k = termKey(w); if (!seen.has(k)) { seen.add(k); out.push(w) } }
     return out.slice(0, this.asrServer ? 200 : 1000)
   }
 
@@ -584,7 +622,7 @@ export class App {
   }
 
   private translating = 0
-  private waiting: { id: string; line: string; tries: number }[] = []
+  private waiting: { id: string; line: string; tries: number; blank: number }[] = []
   translateProblem?: string
   private paused = 0
 
@@ -609,7 +647,7 @@ export class App {
 
   translate(id: string, line: string): void {
     if (!this.canTranslate) return
-    this.waiting.push({ id, line, tries: 0 })
+    this.waiting.push({ id, line, tries: 0, blank: 0 })
     this.pump()
   }
 
@@ -634,7 +672,7 @@ export class App {
     }
   }
 
-  private async translateLine(job: { id: string; line: string; tries: number }): Promise<void> {
+  private async translateLine(job: { id: string; line: string; tries: number; blank: number }): Promise<void> {
     const s = this.get(job.id)
     const i = s ? s.lines.findIndex(l => l.id === job.line) : -1
     if (!s || i < 0) return
@@ -654,10 +692,10 @@ export class App {
     const near = (a: number, b: number) => s.lines.slice(Math.max(0, a), b).map(x => `${who.name(x)}: ${shown(x)}`)
     try {
       const reply = await chat(this.settings.ai, fixingPrompt(text, l.srcLang, target, {
-        topic: s.renamed ? s.title : s.notes?.title, words: [...(s.web?.context?.words ?? []), ...this.vocabulary.promptLines()].slice(0, 120), recent: near(i - 4, i), following: near(i + 1, i + 2), summary: s.notes?.summary,
+        topic: s.renamed ? s.title : s.notes?.title, words: job.blank ? [] : [...(s.web?.context?.words ?? []).slice(0, 30), ...related(text, this.vocabulary.promptLines())], recent: near(i - 4, i), following: near(i + 1, i + 2), summary: s.notes?.summary,
       }, (s.notes?.terms ?? []).map(t => t.name), this.settings.translateExtra), FIXING_INSTRUCTION, { json: true, maxTokens: 1200, timeout: 60 })
       const r = readTranslation(reply, text, target)
-      if (!r.translation && job.tries < 2) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); return }
+      if (!r.translation && job.blank < 2) { this.waiting.unshift({ ...job, blank: job.blank + 1 }); return }
       this.translateProblem = undefined
       this.updateLine(job.id, job.line, x => {
         const fixed = r.edits.length ? this.fixes.heard(x, r.edits) : x

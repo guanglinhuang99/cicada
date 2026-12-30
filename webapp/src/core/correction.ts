@@ -115,6 +115,16 @@ export function soundsAlike(a: string, b: string): boolean {
   return score / x.length >= 0.75
 }
 
+export function related(text: string, words: string[], most = 15): string[] {
+  const sounds = new Set(pinyin(text))
+  const score = (w: string): number => {
+    const own = pinyin(w)
+    const near = own.length ? own.filter(p => sounds.has(p)).length / own.length : 0
+    return latin(w) && latin(text) ? Math.max(near, 0.5) : near
+  }
+  return words.map(w => ({ w, n: score(w) })).filter(x => x.n >= 0.5).sort((a, b) => b.n - a.n).slice(0, most).map(x => x.w)
+}
+
 export function distance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, i) => i)
   for (let i = 0; i < a.length; i++) {

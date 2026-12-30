@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { shown, touchesFacts } from '../../src/core/correction.ts'
+import { related, shown, touchesFacts } from '../../src/core/correction.ts'
 import { Fixes } from '../../src/core/fixes.ts'
 import type { Line, Session } from '../../src/core/models.ts'
 import { parseText, Vocabulary, candidates } from '../../src/core/vocabulary.ts'
@@ -49,4 +49,12 @@ test('全文替换', () => {
 test('从会议信息里找候选词', () => {
   const c = candidates({ title: '三季度风险评审会', attendees: '张三、李四（风控）', agenda: '1. 审议珠海华发集团授信\n2. Solvency II 进展', background: '涉及「大横琴」项目和 REITs' })
   for (const w of ['张三', '李四', 'Solvency II', '大横琴', 'REITs']) expect(c).toContain(w)
+})
+
+test('翻译只带读音沾边的词，不把整张词表发出去', () => {
+  const words = ['敞口', '大横琴', '偿付能力', '拨备覆盖率', 'IAMP', 'iRisk']
+  expect(related('看一下大恒勤的场口', words).sort()).toEqual(['大横琴', '敞口'].sort())
+  expect(related('IMP 的标准', words)).toEqual(['IAMP', 'iRisk'])
+  expect(related('那就先这样', words)).toEqual([])
+  expect(related('敞口', Array.from({ length: 50 }, (_, i) => `敞口${i}`)).length).toBe(15)
 })
