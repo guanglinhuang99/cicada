@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { assign, clean, group, normalized, windows, type Win } from '../../src/voice/cluster.ts'
+import { fbank } from '../../src/voice/fbank.ts'
 import { LiveVoices } from '../../src/voice/live.ts'
 import { STEP, Turns, decode } from '../../src/voice/turns.ts'
 import { applyVoices } from '../../src/voice/refine.ts'
@@ -124,4 +125,12 @@ test('断句和重复声音', () => {
   expect(isEcho({ text: '我们先看一下信用风险', start: 1, end: 3 }, [{ text: '好，我们先看一下信用风险的情况', start: 0.5, end: 3 }])).toBe(true)
   expect(isEcho({ text: '我不同意这个看法', start: 1, end: 3 }, [{ text: '我们先看一下信用风险的情况', start: 0.5, end: 3 }])).toBe(false)
   expect(windows([{ start: 0, end: 10 }]).at(-1)![1]).toBeCloseTo(10)
+})
+
+test('算声纹时跳过完全没有声音的片段，静音不会被当成另一个人', () => {
+  const tone = Float32Array.from({ length: 16000 }, (_, i) => Math.sin(i / 9) * 0.2 + Math.sin(i / 3.1) * 0.05)
+  const gap = new Float32Array(24000)
+  gap.set(tone.subarray(0, 8000)); gap.set(tone.subarray(8000), 16000)
+  expect(fbank(gap)).toEqual(fbank(tone))
+  expect(fbank(new Float32Array(32000))).toBeNull()
 })
