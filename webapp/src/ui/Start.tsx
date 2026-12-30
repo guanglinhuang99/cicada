@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { Live } from '../app/live.ts'
-import { LANGUAGES, needed } from '../asr/catalog.ts'
 import { has } from '../asr/modelstore.ts'
-import { MODELS } from '../asr/catalog.ts'
+import { LIVE, MODELS } from '../asr/catalog.ts'
 import { CaptureError, microphones, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
 import { candidates, key } from '../core/vocabulary.ts'
 import { Icon, megabytes, Segmented, Toggle } from './bits.tsx'
@@ -43,7 +42,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
     navigator.mediaDevices?.addEventListener('devicechange', read)
     return () => navigator.mediaDevices?.removeEventListener('devicechange', read)
   }, [])
-  useEffect(() => { void (async () => { let n = 0; for (const f of needed(s.language)) if (!(await has(f).catch(() => true))) n += MODELS.find(m => m.file === f)!.download; setToLoad(n) })() }, [s.language, app.downloads.size])
+  useEffect(() => { void has(LIVE).catch(() => true).then(had => setToLoad(had ? 0 : MODELS.find(m => m.file === LIVE)!.download)) }, [app.downloads.size])
 
   const found = candidates({ title, attendees, agenda, background }).filter(w => !words.some(x => key(x) === key(w)) && !skipped.includes(w) && !app.vocabulary.find(w)).slice(0, 16)
   const add = (list: string[]) => { const next = [...words]; for (const w of list.map(x => x.trim()).filter(x => x && x.length <= 40)) if (!next.some(x => key(x) === key(w))) next.push(w); setWords(next); void app.checkWords(next).catch(() => {}) }
@@ -55,7 +54,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
     try {
       const all = typed.trim() ? [...words, ...typed.split(/[、,，;；\n]/).map(x => x.trim()).filter(Boolean)] : words
       const n = Number(count)
-      await Live.start(app, { title, mic, remote, room: mode === 'room', language: s.language, context: { attendees, agenda, background, words: all, speakers: n >= 1 && n <= 20 ? Math.floor(n) : undefined } })
+      await Live.start(app, { title, mic, remote, room: mode === 'room', context: { attendees, agenda, background, words: all, speakers: n >= 1 && n <= 20 ? Math.floor(n) : undefined } })
     } catch (e) { if (e instanceof CaptureError || e instanceof Error) setProblem(e.message) } finally { setBusy(false) }
   }
 
@@ -82,7 +81,6 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
           {mode === 'online' && remote !== 'none' && <Toggle label="录我的麦克风" on={s.mic} onChange={v => app.set({ mic: v })} />}
         </div>
         {mode === 'online' && mic && remote !== 'none' && <p className="hint">在 Teams 里静音，不会关掉这里的麦克风。</p>}
-        <div className="line"><span>会议语言</span><span className="grow" /><select aria-label="会议语言" value={s.language} onChange={e => app.set({ language: e.target.value })}>{LANGUAGES.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></div>
       </section>
       <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="down" size={14} />会议信息<small>填了之后，人名和术语会听得更准</small></button>
       {open && <section className="card info">
@@ -102,7 +100,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={17} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>
         <button type="button" className="link" onClick={onImport}>导入录音</button>
-        {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), { language: 'en' })).catch(app.fail)}>听一段英文示例</button>}
+        {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), {})).catch(app.fail)}>听一段英文示例</button>}
       </div>
       {!can.mic && <p className="alert">{can.secure ? '这个浏览器不能录音，请用新版 Chrome 或 Edge。' : '当前网址不能录音，请换用 https:// 开头的网址打开。'}</p>}
       {toLoad > 0 && <p className="hint">第一次使用需要下载识别模型（约 {megabytes(toLoad)}），之后不用联网。下载时也可以先开始，录音不会漏。</p>}

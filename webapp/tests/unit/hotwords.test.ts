@@ -36,6 +36,7 @@ describe('热词', () => {
   it('数字按念法认，按词库里的写法写', () => {
     expect(spoken('恒生O32')).toEqual(['恒生O32', '恒生O三十二', '恒生O三二'])
     expect(say(hot(['恒生O32']), '▁恒', '▁生', '▁O', '▁三', '▁十', '▁二', '▁，', '▁大')).toBe('恒生O32，大')
+    expect(say(hot(['恒生O32']), '▁恒', '▁生', '▁，', '▁O', '▁三', '▁十', '▁二', '▁大')).toMatch(/^恒生O32 ?大$/)
     expect(say(hot(['iRisk']), '▁大', '▁I', '▁Ri', 'sk', '▁生')).toMatch(/大 ?iRisk ?生/)
   })
   it('只写对整个词', () => { expect(say(hot(['ABS']), '▁abs', 'olute')).toBe('absolute') })

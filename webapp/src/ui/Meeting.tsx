@@ -1,3 +1,4 @@
+import { Speakers } from './Speakers.tsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useApp } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
@@ -5,7 +6,6 @@ import { clock, displayTitle, lengthText, pad, writeSession, type Session, type 
 import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
 import { CaptureError, meter, microphones } from '../audio/capture.ts'
-import { LANGUAGES } from '../asr/catalog.ts'
 import { shown } from '../core/correction.ts'
 import { labels } from '../core/speakers.ts'
 import { Confirm, Icon, IconButton, Modal, Pop, save, Segmented } from './bits.tsx'
@@ -50,11 +50,9 @@ function ExportMenu({ s, at, onClose }: { s: Session; at: DOMRect; onClose: () =
 
 function Again({ s, onClose }: { s: Session; onClose: () => void }) {
   const app = useApp()
-  const [lang, setLang] = useState(s.web?.language ?? app.settings.language)
   return <Modal title="重新转写" onClose={onClose}>
     <p className="body">用录音重新识别整场会议，并按现在的词库加强热词。{s.lines.length > 0 && '现在的文字、改动和纪要会被替换。'}</p>
-    <label className="line"><span>会议语言</span><span className="grow" /><select value={lang} onChange={e => setLang(e.target.value)}>{LANGUAGES.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
-    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { player.release(); void app.retranscribe(s.id, lang); onClose() }}>开始</button></footer>
+    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { player.release(); void app.retranscribe(s.id); onClose() }}>开始</button></footer>
   </Modal>
 }
 
@@ -148,6 +146,8 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
   const job = app.jobs.get(s.id)
   const d = new Date(s.startedAt)
   const who = labels(s)
+  const [ask, setAsk] = useState(false)
+  const asking = !live && !job && s.hasAudio && who.any && (ask || s.web?.confirmed === false)
   const go = (t: number) => { setTab('text'); setTimeout(() => setJump({ t, n: Date.now() }), 0) }
   const anyDst = s.lines.some(l => l.dst)
   const open = (kind: 'export' | 'more' | 'view') => (e: React.MouseEvent) => setMenu({ kind, at: e.currentTarget.getBoundingClientRect() })
@@ -170,6 +170,7 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
         <div className="scroll"><div className="body-pane">
           {job && <div className="job" role="status"><p>{job.text}{job.done > 0 && ` ${Math.round(job.done * 100)}%`}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button><progress value={job.done} max={1} /></div>}
           {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
+          {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
           <div className="text-pane"><Transcript key={s.id} s={s} query={query} jump={jump} /></div>
           <div className="notes-inline"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></div>
         </div></div>
@@ -194,6 +195,7 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
         <button type="button" disabled={!s.lines.length} onClick={act(() => setDialog('replace'))}>全文替换</button>
         {!live && s.hasAudio && <button type="button" disabled={!!job} onClick={act(() => setDialog('again'))}>重新转写</button>}
         {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!job} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
+        {!live && s.hasAudio && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
         {!live && who.any && app.ai && <button type="button" onClick={act(() => void app.guessNames(s.id).then(() => app.say('已按谈话内容猜过名字')))}>按内容猜名字</button>}
         {!live && s.hasAudio && <button type="button" disabled={!!job} onClick={act(() => setDialog('audio'))}>只删录音</button>}
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}

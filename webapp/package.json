@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "license": "GPL-3.0-or-later",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "node scripts/assets.mjs && node scripts/licenses.mjs && vite",
     "build": "node scripts/assets.mjs && node scripts/licenses.mjs && tsc --noEmit && vite build",

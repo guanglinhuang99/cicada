@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { CANDIDATES, LID, needed } from '../asr/catalog.ts'
+import { FULL, LIVE } from '../asr/catalog.ts'
 import * as models from '../asr/modelstore.ts'
 import { AsrClient } from '../asr/client.ts'
 import { VoiceClient } from '../voice/client.ts'
@@ -138,7 +138,7 @@ export class App {
   set(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change }
     void this.keep()
-    if ('bias' in change || 'score' in change) this.live?.words()
+    if ('bias' in change || 'boost' in change) this.live?.words()
     this.show()
   }
 
@@ -210,12 +210,11 @@ export class App {
   voiceClient(): VoiceClient { return this.voice ??= new VoiceClient(BASE, VOICE_THREADS) }
 
   async checkWords(words: string[]): Promise<Map<string, boolean>> {
-    const lang = this.settings.language === 'auto' ? 'zh-Hans' : this.settings.language
-    if (!words.length || !(await models.has(needed(lang)[0])) || !(await models.has(needed(lang)[1]))) return new Map()
-    const n = await (await this.asrForFiles()).check(lang, words)
-    for (const [i, w] of words.entries()) { if (n[i] > 0) this.unencodable.delete(w); else this.unencodable.add(w) }
+    if (!words.length || !(await models.has(LIVE))) return new Map()
+    const known = await (await this.asrForFiles()).check(words)
+    for (const [i, w] of words.entries()) { if (known[i]) this.unencodable.delete(w); else this.unencodable.add(w) }
     this.changed()
-    return new Map(words.map((w, i) => [w, n[i] > 0]))
+    return new Map(words.map((w, i) => [w, known[i]]))
   }
 
   private async asrForFiles(): Promise<AsrClient> {
@@ -240,12 +239,11 @@ export class App {
     return p
   }
 
-  async importAudio(file: File, o: { language?: string; context?: MeetingContext; title?: string } = {}): Promise<string> {
+  async importAudio(file: File, o: { context?: MeetingContext; title?: string } = {}): Promise<string> {
     let at = new Date(Math.min(Date.now(), file.lastModified || Date.now()))
     while (this.sessions.has(sessionId(at))) at = new Date(at.getTime() + 1000)
     const id = sessionId(at)
-    const language = o.language ?? this.settings.language
-    const s: Session = { id, title: o.title?.trim() || defaultTitle(at), startedAt: iso(at), lines: [], hasAudio: false, sourceFile: file.name, importing: true, renamed: !!o.title?.trim() || undefined, web: { language, context: o.context, tracks: ['remote'] } }
+    const s: Session = { id, title: o.title?.trim() || defaultTitle(at), startedAt: iso(at), lines: [], hasAudio: false, sourceFile: file.name, importing: true, renamed: !!o.title?.trim() || undefined, web: { context: o.context, tracks: ['remote'] } }
     this.sessions.set(id, s)
     this.selected = id
     await this.db.putSession(s)
@@ -272,9 +270,8 @@ export class App {
     return id
   }
 
-  retranscribe(id: string, language: string): Promise<void> {
+  retranscribe(id: string): Promise<void> {
     return this.run(id, async signal => {
-      this.mutate(id, s => ({ ...s, web: { ...s.web, language } }))
       await this.transcribe(id, signal)
     }).then(() => this.settle(id))
   }
@@ -284,13 +281,11 @@ export class App {
     if (!s) return
     const tracks = await this.tracksOf(id)
     if (!tracks.length) throw new Error('这场会议没有录音，不能转写')
-    let lang = s.web?.language ?? this.settings.language
     this.job(id, 'model', '准备识别模型')
-    await this.ensure(needed(lang), d => this.job(id, 'model', '下载识别模型', d), signal)
+    await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const asr = await this.asrForFiles()
     const reader = new AudioReader(this.db, id)
-    if (lang === 'auto') lang = await this.guess(asr, reader, tracks[0], signal)
-    await asr.load(lang)
+    await asr.load('full')
     const phrases = this.phrases(s.web?.context)
     const words: Words = {}
     const made: { line: Line; track: Track }[] = []
@@ -299,17 +294,17 @@ export class App {
     for (const [k, track] of tracks.entries()) {
       const builder = new LineBuilder()
       const take = (pieces: Piece[]) => {
-        for (const p of pieces) { const line = this.lineOf(p, track, lang, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
+        for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
         if (first || pieces.length) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
-      await asr.fileOpen(lang, phrases, this.settings.score)
+      await asr.fileOpen(phrases, this.settings.boost)
       for (let i = 0; i < n; i++) {
         if (signal.aborted) throw new DOMException('已取消', 'AbortError')
         const r = await asr.filePush(await reader.slice(track, i * 5, i * 5 + 5))
-        take(builder.push(r.words))
+        take(builder.push(r))
         this.job(id, 'transcribe', '正在转写', (k + (i + 1) / n) / tracks.length)
       }
-      take([...builder.push((await asr.fileFinish()).words), ...builder.flush()])
+      take([...builder.push(await asr.fileFinish()), ...builder.flush()])
     }
     let lines = made
     if (this.settings.dedupe && tracks.length > 1) {
@@ -318,24 +313,15 @@ export class App {
       lines = made.filter(m => m.track !== 'mic' || !isEcho(heard(m), remote))
     }
     await this.db.putWords(id, words)
-    this.mutate(id, x => ({ ...x, lines: lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t), notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, web: { ...x.web, language: lang, locks: undefined, merged: undefined, suggested: undefined, refined: undefined } }))
+    this.mutate(id, x => ({ ...x, lines: lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t), notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined } }))
     if (!lines.length) this.say('这段录音里没有听到说话声')
     await this.saveNow(id)
-    if (this.settings.voices) await this.voicesPass(id, signal)
+    if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
   }
 
-  private async guess(asr: AsrClient, reader: AudioReader, track: Track, signal: AbortSignal): Promise<string> {
-    await this.ensure([LID], undefined, signal)
-    await asr.load('zh-Hans')
-    const r = await asr.detect(await reader.slice(track, 0, 60), CANDIDATES)
-    const lang = r && r.p >= 0.4 ? r.lang === 'zh' ? 'zh-Hans' : r.lang : 'zh-Hans'
-    await this.ensure(needed(lang), undefined, signal)
-    return lang
-  }
-
-  lineOf(p: Piece, track: Track, lang: string, room: boolean): Line {
+  lineOf(p: Piece, track: Track, room: boolean): Line {
     const me = track === 'mic' && !room
-    return { id: newId(), t: Math.round(p.start * 100) / 100, speaker: me ? 'me' : 'them', src: p.text, srcLang: lineLang(p.text, lang), dstLang: 'zh-CN', via: room ? 'room' : undefined }
+    return { id: newId(), t: Math.round(p.start * 100) / 100, speaker: me ? 'me' : 'them', src: p.text, srcLang: lineLang(p.text), dstLang: 'zh-CN', via: room ? 'room' : undefined }
   }
 
   async tracksOf(id: string): Promise<Track[]> {
@@ -382,7 +368,7 @@ export class App {
     const r = applyVoices(s, words, d)
     await this.db.putWords(id, r.words)
     await this.db.putVoices(id, r.heard)
-    this.mutate(id, x => ({ ...x, lines: r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l)), web: { ...x.web, refined: true } }))
+    this.mutate(id, x => ({ ...x, lines: r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l)), web: { ...x.web, refined: true, confirmed: false } }))
     this.matchVoices(id, r.heard)
     if (this.settings.translate) for (const l of r.lines) if (r.split.has(l.id)) this.translate(id, l.id)
   }
@@ -468,6 +454,22 @@ export class App {
     if (!p || p.seconds < 3) throw new Error('这个人说得太少，声音不够清楚，至少需要 3 秒')
     await this.saveProfile(name, p.v)
     this.nameVoice(id, voice, name)
+  }
+
+  async confirmVoices(id: string, answers: { voice: number; name: string; keep: boolean }[]): Promise<void> {
+    const named = answers.map(a => ({ ...a, name: a.name.trim() })).filter(a => a.name)
+    const failed: string[] = []
+    for (const a of named.filter(a => a.keep)) {
+      this.set({ memory: true })
+      try { await this.remember(id, a.voice, a.name) } catch { failed.push(a.name) }
+    }
+    const first = new Map<string, number>()
+    for (const a of named) {
+      const into = first.get(a.name)
+      if (into === undefined) { first.set(a.name, a.voice); this.nameVoice(id, a.voice, a.name) } else this.mergeVoice(id, a.voice, into)
+    }
+    this.mutate(id, s => ({ ...s, web: { ...s.web, confirmed: true } }))
+    this.say(failed.length ? `名字已保存。${failed.join('、')}说得太少，声音没有存下来` : '说话人已确认')
   }
 
   async saveProfile(name: string, v: ArrayLike<number>, into?: string): Promise<void> {
@@ -560,7 +562,7 @@ export class App {
   }
 
   async afterMeeting(id: string): Promise<void> {
-    if (this.settings.voices) await this.run(id, signal => this.voicesPass(id, signal))
+    if (this.settings.speakers !== 'off') await this.run(id, signal => this.voicesPass(id, signal))
     await this.settle(id)
   }
 

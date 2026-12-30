@@ -1,4 +1,4 @@
-import type { Word } from '../asr/tinyasr.ts'
+import type { Word } from '../asr/types.ts'
 import { isCjk, joinWords } from './text.ts'
 
 export interface TimedWord { text: string; start: number; end: number; join?: boolean }

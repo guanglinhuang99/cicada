@@ -24,8 +24,7 @@ export function writtenIn(text: string, language: string): boolean {
   return /Chinese/.test(language) ? cjk * 5 >= letters : cjk * 2 < letters
 }
 
-export function lineLang(text: string, model: string): string {
-  if (!/^zh/.test(model)) return model
+export function lineLang(text: string): string {
   const [letters, cjk] = count(text)
   if (letters && cjk * 5 < letters) return 'en'
   return 'zh-CN'

@@ -1,25 +1,38 @@
-export interface ModelFile { file: string; name: string; bytes: number; download: number; sha256: string; langs?: string[] }
+export interface ModelFile { file: string; name: string; bytes: number; download: number; sha256: string }
 
-export const UPSTREAM = '39021c5372df3d311c9968583c60331e03ab097b'
-export const VAD = 'silero_vad.onnx'
-export const LID = 'tinylid.bin'
+export const LIVE = 'xasr-live.bin'
+export const FULL = 'xasr-full.bin'
 
 export const MODELS: ModelFile[] = [
-  { file: 'zh.tzf', name: '中文（普通话，可夹英文）', bytes: 49852403, download: 37.2e6, sha256: '77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd', langs: ['zh-Hans'] },
-  { file: 'en-ru-uk.tzf', name: '英文', bytes: 38257705, download: 33.4e6, sha256: '78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69', langs: ['en'] },
-  { file: VAD, name: '语音检测', bytes: 2204103, download: 1.9e6, sha256: 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31' },
-  { file: LID, name: '自动判断语言', bytes: 4443098, download: 3.9e6, sha256: 'fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc' },
+  { file: LIVE, name: '开会时识别', bytes: 169228037, download: 127.7e6, sha256: '8e30e439e999cb1f2681d59ecebf5b9e9d61c4789d959bcc9f6c2c03d34ba96d' },
+  { file: FULL, name: '导入录音和重新转写', bytes: 177169228, download: 133.1e6, sha256: '8452dbfb4c2af340a370246c6f220c2819cdc08ba50dda193e3e768c8020250a' },
 ]
 
-export const LANGUAGES: [string, string][] = [['zh-Hans', '中文（可夹英文）'], ['auto', '自动判断'], ['en', '英文']]
-export const languageName = (code: string): string => LANGUAGES.find(l => l[0] === code)?.[1] ?? code
+export const PARTS = ['encoder', 'decoder', 'joiner', 'tokens', 'vad'] as const
+export type Part = (typeof PARTS)[number]
 
-export const modelOf = (lang: string): ModelFile => MODELS.find(m => m.langs?.includes(lang)) ?? MODELS[0]
-export const needed = (lang: string): string[] => [modelOf(lang === 'auto' ? 'zh-Hans' : lang).file, VAD, ...(lang === 'auto' ? [LID] : [])]
-export const CANDIDATES = 'zh-Hans,en'
+const RELEASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/'
+export const ORIGINS: Record<string, { archive: string; files: Partial<Record<Part, string>> }> = {
+  [LIVE]: { archive: `${RELEASE}sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2`, files: { encoder: 'encoder.int8.onnx', decoder: 'decoder.onnx', joiner: 'joiner.int8.onnx', tokens: 'tokens.txt' } },
+  [FULL]: { archive: `${RELEASE}sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03.tar.bz2`, files: { encoder: 'encoder-epoch-99-avg-1.int8.onnx', decoder: 'decoder-epoch-99-avg-1.onnx', joiner: 'joiner-epoch-99-avg-1.int8.onnx', tokens: 'tokens.txt' } },
+}
+export const VAD_URL = 'https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01/src/silero_vad/data/silero_vad.onnx'
 
-export const sources = (file: string, base: string): string[] => [
-  `${base}models/${file}.gz`,
-  `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/${file}.gz`,
-  `https://raw.githubusercontent.com/dkaraush/tinyasr/${UPSTREAM}/models/${file}.gz`,
-]
+export function pack(parts: Partial<Record<Part, Uint8Array>>): Uint8Array {
+  const list = PARTS.flatMap(k => (parts[k] ? [[k, parts[k].length] as const] : []))
+  const head = new TextEncoder().encode(JSON.stringify(list))
+  const out = new Uint8Array(4 + head.length + list.reduce((n, [, size]) => n + size, 0))
+  new DataView(out.buffer).setUint32(0, head.length, true)
+  out.set(head, 4)
+  let at = 4 + head.length
+  for (const [k, size] of list) { out.set(parts[k]!, at); at += size }
+  return out
+}
+
+export function unpack(b: Uint8Array): Partial<Record<Part, Uint8Array>> {
+  const n = new DataView(b.buffer, b.byteOffset).getUint32(0, true)
+  let at = 4 + n
+  const out: Partial<Record<Part, Uint8Array>> = {}
+  for (const [k, size] of JSON.parse(new TextDecoder().decode(b.subarray(4, at))) as [Part, number][]) { out[k] = b.subarray(at, at + size); at += size }
+  return out
+}

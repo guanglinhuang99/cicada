@@ -1,8 +1,8 @@
 import type { App } from './app.ts'
 import { ASR_THREADS, BASE } from './app.ts'
 import { AsrClient } from '../asr/client.ts'
-import type { AsrEvent } from '../asr/tinyasr.ts'
-import { CANDIDATES, LID, languageName, needed } from '../asr/catalog.ts'
+import type { AsrEvent } from '../asr/types.ts'
+import { LIVE } from '../asr/catalog.ts'
 import { AUDIBLE, Capture, describe, level, openMic, share, stopAll, type Source } from '../audio/capture.ts'
 import { Recorder } from '../audio/record.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
@@ -15,7 +15,7 @@ import { applyVoices, divide, fixedLine } from '../voice/refine.ts'
 import { SPAN, STEP } from '../voice/turns.ts'
 import { applied } from '../core/correction.ts'
 
-export interface StartOptions { title: string; mic: boolean; remote: Source | 'none'; room: boolean; language: string; context: MeetingContext }
+export interface StartOptions { title: string; mic: boolean; remote: Source | 'none'; room: boolean; context: MeetingContext }
 
 const RATE = 16000
 const BATCH = 4
@@ -47,9 +47,6 @@ export class Live {
   private nextTurn = 0
   private history: { t: number; mic: Float32Array; remote: Float32Array }[] = []
   private early: { mic: Float32Array; remote: Float32Array }[] = []
-  private language: string
-  private detecting: boolean
-  private checks = [4, 8, 15, 30]
   private release?: () => void
   private ticker?: ReturnType<typeof setInterval>
   private wake?: WakeLockSentinel
@@ -61,8 +58,6 @@ export class Live {
     this.capture = capture
     this.id = s.id
     this.source = o.remote
-    this.language = o.language === 'auto' ? 'zh-Hans' : o.language
-    this.detecting = o.language === 'auto'
     const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
     this.asr = new AsrClient(BASE, ASR_THREADS)
@@ -88,7 +83,7 @@ export class Live {
     at.setMilliseconds(0)
     while (app.get(sessionId(at))) at = new Date(at.getTime() + 1000)
     const title = o.title.trim()
-    const s: Session = { id: sessionId(at), title: title || defaultTitle(at), renamed: !!title || undefined, startedAt: iso(at), lines: [], hasAudio: true, room: o.room || undefined, web: { context: o.context, language: o.language, tracks: TRACKS.filter(t => (t === 'mic' ? o.mic : o.remote !== 'none')) } }
+    const s: Session = { id: sessionId(at), title: title || defaultTitle(at), renamed: !!title || undefined, startedAt: iso(at), lines: [], hasAudio: true, room: o.room || undefined, web: { context: o.context, tracks: TRACKS.filter(t => (t === 'mic' ? o.mic : o.remote !== 'none')) } }
     const live = new Live(app, capture, s, o)
     app.sessions.set(s.id, s)
     app.live = live
@@ -123,10 +118,9 @@ export class Live {
 
   private async prepare(): Promise<void> {
     try {
-      await this.app.ensure(needed(this.language))
+      await this.app.ensure([LIVE])
       await this.asr.ready
-      await this.asr.load(this.language)
-      if (this.detecting) void this.app.ensure([LID]).catch(() => { this.detecting = false })
+      await this.asr.load('live')
     } catch (e) {
       this.model = 'failed'
       this.modelProblem = (e as Error).message
@@ -139,7 +133,7 @@ export class Live {
     this.model = 'ready'
     for (const b of early) this.feed(b.mic, b.remote)
     this.app.changed()
-    if (this.app.settings.voices) void this.app.voiceClient().ready.catch(() => {})
+    if (this.app.settings.speakers === 'live') void this.app.voiceClient().ready.catch(() => {})
   }
 
   retryModel(): void {
@@ -151,7 +145,7 @@ export class Live {
   }
 
   private phrases(): string[] { return this.app.phrases(this.session.web?.context) }
-  words(): void { if (this.model === 'ready') this.asr.phrases(this.phrases(), this.app.settings.score) }
+  words(): void { if (this.model === 'ready') this.asr.phrases(this.phrases(), this.app.settings.boost) }
 
   private begin(offset: number): void {
     for (const t of TRACKS) { this.lanes[t].open = false; if (this.session.web?.tracks?.includes(t)) this.open(t, offset) }
@@ -162,7 +156,7 @@ export class Live {
     l.batch = []
     l.builder = new LineBuilder()
     l.partial = ''
-    this.asr.open(t, this.language, this.phrases(), this.app.settings.score, offset)
+    this.asr.open(t, this.phrases(), this.app.settings.boost, offset)
   }
 
   private block(mic: Float32Array, remote: Float32Array): void {
@@ -208,10 +202,10 @@ export class Live {
     for (const e of events) {
       if (e.type === 'commit') this.pieces(t, l.builder.push(e.words))
       else if (e.type === 'partial') {
-        const words = [...l.builder.pending, ...e.open, ...e.tail]
+        const words = [...l.builder.pending, ...e.words]
         l.partial = wordsText(words)
         l.at = words[0]?.start ?? l.at
-      } else if (e.type === 'eou' && e.p > 0.5) { this.pieces(t, l.builder.flush()); l.partial = '' }
+      } else if (e.type === 'eou') { this.pieces(t, l.builder.flush()); l.partial = '' }
       touched = true
     }
     if (touched) this.app.changed()
@@ -225,7 +219,7 @@ export class Live {
       const dual = this.session.web?.tracks?.length === 2 && this.app.settings.dedupe
       const near = dual ? this.session.lines.slice(-30) : []
       if (dual && t === 'mic' && isEcho(p, near.filter(l => l.speaker === 'them').map(l => this.heardIn(l)))) continue
-      const line = this.app.fixes.settle(this.app.lineOf(p, t, this.language, room && t === 'mic'))
+      const line = this.app.fixes.settle(this.app.lineOf(p, t, room && t === 'mic'))
       for (const f of line.fixes ?? []) if (applied(f)) this.app.vocabulary.used(f.to)
       this.words_[line.id] = p.words
       this.dirty = true
@@ -237,7 +231,7 @@ export class Live {
         lines.splice(i, 0, line)
         return { ...s, lines }
       })
-      if (line.speaker === 'them' && this.app.settings.voices && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
+      if (line.speaker === 'them' && this.app.settings.speakers === 'live' && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
       if (this.app.settings.translate) this.app.translate(this.id, line.id)
     }
   }
@@ -314,38 +308,7 @@ export class Live {
     this.app.changed()
     if (this.dirty && Math.floor(this.time) % 5 === 0) this.saveWords()
     this.app.tickNotes(this.id)
-    if (this.app.settings.voices) void this.listen()
-    void this.identify()
-  }
-
-  private async identify(): Promise<void> {
-    if (!this.detecting || this.model !== 'ready' || !this.checks.length || this.time < this.checks[0]) return
-    const last = this.checks.length === 1
-    this.checks.shift()
-    const track: Track = this.lanes.remote.heardAt >= 0 ? 'remote' : 'mic'
-    try {
-      await this.app.ensure([LID])
-      const r = await this.asr.detect(this.pcm(track, 0, HISTORY), CANDIDATES)
-      if (!r) { if (last) this.checks = [this.time + 20]; return }
-      const lang = r.lang === 'zh' ? 'zh-Hans' : r.lang
-      if (r.p < (last ? 0.5 : 0.75)) return
-      this.detecting = false
-      if (lang === this.language) return
-      await this.app.ensure(needed(lang))
-      if (this.stopping) return
-      this.language = lang
-      this.app.mutate(this.id, s => ({ ...s, lines: [], notes: undefined, web: { ...s.web, language: lang } }))
-      this.words_ = {}
-      this.voices = new LiveVoices(this.voices.turns)
-      this.unnamed = []
-      const from = this.history[0]?.t ?? 0
-      this.model = 'loading'
-      await this.asr.load(lang)
-      this.begin(from)
-      this.model = 'ready'
-      for (const h of this.history) this.feed(h.mic, h.remote)
-      this.app.say(`听起来是${languageName(lang)}，已切换识别语言`)
-    } catch { this.detecting = false }
+    if (this.app.settings.speakers === 'live') void this.listen()
   }
 
   private saveWords(): void { this.dirty = false; void this.app.db.putWords(this.id, this.words_) }
@@ -417,13 +380,13 @@ export class Live {
     this.asr.stop()
     const wall = (Date.now() - this.began) / 1000
     await this.app.db.putWords(this.id, this.words_)
-    this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, language: this.language, seconds: this.time } }))
+    this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, seconds: this.time } }))
     await this.app.saveNow(this.id)
     this.release?.()
     this.app.live = undefined
     this.app.changed()
     if (this.samples < RATE && !this.session.lines.length) { await this.app.remove(this.id); return }
-    if (missed) { void this.app.retranscribe(this.id, this.language); return }
+    if (missed) { void this.app.retranscribe(this.id); return }
     void this.app.afterMeeting(this.id)
   }
 }

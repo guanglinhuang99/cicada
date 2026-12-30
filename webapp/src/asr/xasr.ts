@@ -2,18 +2,19 @@ import type { InferenceSession, Tensor, TypedTensor } from 'onnxruntime-web'
 import { BINS, FRAME, SHIFT, banks, logMel } from '../audio/mel.ts'
 import { Hotwords, type State, type Token } from './hotwords.ts'
 
-type Ort = { Tensor: typeof Tensor }
+export type Ort = { Tensor: typeof Tensor }
 export interface Parts { encoder: InferenceSession; decoder: InferenceSession; joiner: InferenceSession; tokens: Token[] }
 export interface Heard { id: number; at: number }
 
 const BEAM = 4
-const STEP = 0.04
+export const STEP = 0.04
 const DIM = 512
 const LEFT = 120
+const TAIL = 8000
 const BANKS = banks(7600)
 
 interface Hyp { a: number; b: number; key: string; p: number; state: State; tail?: Link }
-interface Link { id: number; at: number; prev?: Link; n: number }
+interface Link { id: number; at: number; prev?: Link }
 
 export class Features {
   private pcm = new Float32Array(0)
@@ -51,22 +52,25 @@ export class Search {
   private parts: Parts
   private cache = new Map<number, Float32Array>()
   private words: Hotwords
+  private wide: boolean
 
   constructor(ort: Ort, parts: Parts, words: Hotwords) {
     this.ort = ort; this.parts = parts; this.words = words
+    const [y] = parts.decoder.inputMetadata
+    this.wide = y.isTensor && y.type === 'int64'
     this.hyps = [this.fresh()]
   }
 
   private fresh(): Hyp { return { a: 0, b: 0, key: '', p: 0, state: this.words.root } }
   reset(): void { this.hyps = [this.fresh()] }
 
-  setWords(w: Hotwords): void { this.words = w; for (const h of this.hyps) { h.p += 0; h.state = w.root } }
+  setWords(w: Hotwords): void { this.words = w; for (const h of this.hyps) h.state = w.root }
 
   private async context(h: Hyp): Promise<Float32Array> {
     const k = h.a * 8192 + h.b
     const had = this.cache.get(k)
     if (had) return had
-    const o = await this.parts.decoder.run({ y: new this.ort.Tensor('int64', BigInt64Array.from([BigInt(h.a), BigInt(h.b)]), [1, 2]) })
+    const o = await this.parts.decoder.run({ y: this.wide ? new this.ort.Tensor('int64', BigInt64Array.from([BigInt(h.a), BigInt(h.b)]), [1, 2]) : new this.ort.Tensor('int32', Int32Array.from([h.a, h.b]), [1, 2]) })
     const v = (o.decoder_out as TypedTensor<'float32'>).data.slice()
     if (this.cache.size > 4000) this.cache.clear()
     this.cache.set(k, v)
@@ -111,7 +115,7 @@ export class Search {
       if (t.id === 0) made = { ...h, p: t.p }
       else {
         const plain = this.parts.tokens[t.id]?.plain
-        made = { a: h.b, b: t.id, key: `${h.key},${t.id}`, p: t.p, state: plain ? this.words.steps(h.state).get(t.id)?.to ?? this.words.root : h.state, tail: { id: t.id, at, prev: h.tail, n: (h.tail?.n ?? 0) + 1 } }
+        made = { a: h.b, b: t.id, key: `${h.key},${t.id}`, p: t.p, state: plain ? this.words.steps(h.state).get(t.id)?.to ?? this.words.root : h.state, tail: { id: t.id, at, prev: h.tail } }
       }
       const same = next.get(made.key)
       if (same) same.p = Math.max(same.p, made.p) + Math.log1p(Math.exp(-Math.abs(same.p - made.p)))
@@ -120,18 +124,37 @@ export class Search {
     this.hyps = [...next.values()]
   }
 
-  best(): { heard: Heard[]; busy: boolean } {
-    const h = this.hyps.reduce((a, b) => (b.p > a.p ? b : a))
-    const heard: Heard[] = []
-    for (let l = h.tail; l; l = l.prev) heard.push({ id: l.id, at: l.at })
-    return { heard: heard.reverse(), busy: h.state !== this.words.root && !h.state.end }
+  best(): Heard[] { return list(this.leader()) }
+  get busy(): boolean { const h = this.leader(); return h.state !== this.words.root && !h.state.end }
+  private leader(): Hyp { return this.hyps.reduce((a, b) => (b.p > a.p ? b : a)) }
+
+  take(n: number): Heard[] {
+    const best = this.best()
+    const head = best.slice(0, n)
+    const same = (h: Heard[]) => h.length >= n && head.every((x, i) => h[i].id === x.id)
+    this.hyps = this.hyps.flatMap(h => {
+      const heard = list(h)
+      if (!same(heard)) return []
+      let tail: Link | undefined
+      for (const x of heard.slice(n)) tail = { ...x, prev: tail }
+      return [{ ...h, tail, key: heard.slice(n).map(x => `,${x.id}`).join('') }]
+    })
+    const top = Math.max(...this.hyps.map(h => h.p))
+    for (const h of this.hyps) h.p -= top
+    return head
   }
+}
+
+function list(h: Hyp): Heard[] {
+  const out: Heard[] = []
+  for (let l = h.tail; l; l = l.prev) out.push({ id: l.id, at: l.at })
+  return out.reverse()
 }
 
 export class Stream {
   private features = new Features()
   private states: Record<string, Tensor>
-  private frames = 0
+  frames = 0
   private ort: Ort
   private parts: Parts
   readonly search: Search
@@ -154,9 +177,10 @@ export class Stream {
     this.hop = size - 13
   }
 
-  async push(pcm: Float32Array): Promise<void> {
+  async push(pcm: Float32Array): Promise<boolean> {
     this.features.push(pcm)
     const f = this.features.frames
+    const ready = f.length >= this.size
     while (f.length >= this.size) {
       const x = new Float32Array(this.size * BINS)
       for (let i = 0; i < this.size; i++) x.set(f[i], i * BINS)
@@ -166,5 +190,20 @@ export class Stream {
       const enc = (o.encoder_out as TypedTensor<'float32'>).data
       for (let i = 0; i < enc.length / DIM; i++) await this.search.frame(enc.subarray(i * DIM, (i + 1) * DIM), this.frames++ * STEP)
     }
+    return ready
   }
+}
+
+export async function encode(ort: Ort, parts: Parts, pcm: Float32Array, each: (enc: Float32Array, at: number) => Promise<void>): Promise<number> {
+  const features = new Features()
+  features.push(pcm)
+  features.push(new Float32Array(TAIL))
+  const f = features.frames
+  const x = new Float32Array(f.length * BINS)
+  f.forEach((v, i) => x.set(v, i * BINS))
+  const o = await parts.encoder.run({ x: new ort.Tensor('float32', x, [1, f.length, BINS]), x_lens: new ort.Tensor('int32', Int32Array.from([f.length]), [1]) })
+  const enc = (o.encoder_out as TypedTensor<'float32'>).data
+  const n = enc.length / DIM
+  for (let i = 0; i < n; i++) await each(enc.subarray(i * DIM, (i + 1) * DIM), i * STEP)
+  return n
 }

@@ -101,3 +101,20 @@ export function readNaming(reply: string, s: Session): Record<string, VoiceGuess
   }
   return Object.fromEntries(found)
 }
+
+export interface Person { voice: number; number: number; seconds: number; clip?: [number, number]; name: string; from?: 'mine' | 'print' | 'like' | 'talk' }
+
+const CLIP = 8
+
+export function roster(s: Session, words: Record<string, { start: number; end: number }[]>): Person[] {
+  const span = (l: Line): [number, number] => { const w = words[l.id]; return w?.length ? [w[0].start, w.at(-1)!.end] : [l.t, l.t + Math.max(1, l.src.length / 5)] }
+  return [...numbersOf(s)].map(([voice, number]) => {
+    const spans = s.lines.filter(l => l.speaker === 'them' && l.voice === voice).map(span)
+    const longest = spans.reduce<[number, number] | undefined>((a, b) => (!a || b[1] - b[0] > a[1] - a[0] ? b : a), undefined)
+    const [name, from] = s.voiceNames?.[voice] ? [s.voiceNames[voice], 'mine' as const]
+      : s.voiceProfiles?.[voice] ? [s.voiceProfiles[voice].name, 'print' as const]
+      : s.web?.suggested?.[voice] ? [s.web.suggested[voice].name, 'like' as const]
+      : s.voiceGuesses?.[voice] ? [s.voiceGuesses[voice].name, 'talk' as const] : ['', undefined]
+    return { voice, number, name, from, seconds: spans.reduce((n, [a, b]) => n + b - a, 0), clip: longest && [longest[0], Math.min(longest[1], longest[0] + CLIP)] }
+  })
+}

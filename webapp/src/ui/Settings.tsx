@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
-import { LANGUAGES, MODELS } from '../asr/catalog.ts'
+import { MODELS } from '../asr/catalog.ts'
 import * as models from '../asr/modelstore.ts'
 import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
@@ -20,14 +20,13 @@ function General() {
   return <>
     <section className="card">
       <Row title="外观"><Segmented label="外观" value={s.theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={v => app.set({ theme: v })} /></Row>
-      <Row title="会议语言"><select aria-label="会议语言" value={s.language} onChange={e => app.set({ language: e.target.value })}>{LANGUAGES.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Row>
     </section>
     <h3>录音</h3>
     <section className="card">
       <Row title="消除回声" help="外放时，减少麦克风里对方的声音。现场会议不使用。"><Toggle label="消除回声" on={s.echo} onChange={v => app.set({ echo: v })} /></Row>
       <Row title="降噪"><Toggle label="降噪" on={s.noise} onChange={v => app.set({ noise: v })} /></Row>
       <Row title="去掉重复的话" help="对方的话被麦克风再录到一次时，只保留一份文字。"><Toggle label="去掉重复的话" on={s.dedupe} onChange={v => app.set({ dedupe: v })} /></Row>
-      <Row title="区分说话人"><Toggle label="区分说话人" on={s.voices} onChange={v => app.set({ voices: v })} /></Row>
+      <Row title="区分说话人" help={{ after: '会议结束后分好，再请你确认是谁。', live: '开会时就显示是谁在说，更占用电脑。会后还会再分一遍。', off: '只区分你和对方。' }[s.speakers]}><Segmented label="区分说话人" value={s.speakers} options={[['after', '会后'], ['live', '边开会边分'], ['off', '不分']]} onChange={v => app.set({ speakers: v })} /></Row>
     </section>
     <h3>存到文件夹</h3>
     <section className="card">
@@ -74,7 +73,7 @@ function Words() {
   return <>
     <section className="card">
       <Row title="识别时优先听成这些词" help="听的时候就优先听成这些词，不是写完再替换。"><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
-      {app.settings.bias && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.score)} options={[['0.8', '低'], ['1.3', '适中'], ['2', '高']]} onChange={x => app.set({ score: Number(x) })} /></Row>}
+      {app.settings.bias && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row>}
     </section>
     <div className="tools">
       <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
@@ -238,7 +237,7 @@ function Data() {
       {MODELS.map(m => { const p = app.downloads.get(m.file); return <div className="word" key={m.file}><span className="grow"><b>{m.name}</b><small>{have.has(m.file) ? `已下载 · 占用 ${megabytes(m.bytes)}` : `下载约 ${megabytes(m.download)}`}</small></span>
         {p !== undefined ? <progress value={p} max={1} aria-label={`正在下载${m.name}`} /> : have.has(m.file) ? <><button type="button" onClick={() => void models.remove(m.file).then(() => get(m.file))}>重新下载</button><IconButton icon="trash" label={`删除${m.name}`} disabled={!!app.live} onClick={() => void models.remove(m.file).then(look)} /></> : <button type="button" onClick={() => get(m.file)}>下载</button>}</div> })}
     </section>
-    <div className="buttons"><button type="button" onClick={() => pick('.gz,.tzf,.onnx,.bin', f => void (async () => { for (const x of f) app.say(`已导入「${await models.importFile(x)}」`); await look() })().catch(app.fail), { multiple: true })}>手动导入模型</button><button type="button" onClick={() => void app.ensure(MODELS.map(m => m.file)).then(look).catch(app.fail)}>全部下载</button></div>
+    <div className="buttons"><button type="button" onClick={() => pick('.gz,.bin', f => void (async () => { for (const x of f) app.say(`已导入「${await models.importFile(x)}」`); await look() })().catch(app.fail), { multiple: true })}>手动导入模型</button><button type="button" onClick={() => void app.ensure(MODELS.map(m => m.file)).then(look).catch(app.fail)}>全部下载</button></div>
     <h3>存储空间</h3>
     <section className="card words">
       <Row title={use ? `已用 ${megabytes(use.usage)}` : '已用空间'} help={use?.quota ? `浏览器最多允许约 ${megabytes(use.quota)}` : undefined}><button type="button" disabled={!!app.live} onClick={() => setWipe(true)}>删除已下载的模型</button></Row>
@@ -254,8 +253,8 @@ function Data() {
 const About = () => <section className="card about">
   <p><b>知了网页版</b> {__VERSION__}</p>
   <p>改自开源的知了（Cicada），感谢原作者。录音、转写和声纹都在这个浏览器里完成，没有统计和跟踪。</p>
-  <p>本网页整体按 GPL-3.0 发布，用到的开源组件：</p>
-  <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>TinyASR、tinylid：GPL-3.0，做过热词修改</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>
+  <p>用到的开源组件：</p>
+  <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>X-ASR 识别模型：Apache-2.0</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>pyannote segmentation-3.0、Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>
   <p><a href="./licenses.txt" target="_blank" rel="noreferrer">许可证全文和源码说明</a></p>
 </section>
 

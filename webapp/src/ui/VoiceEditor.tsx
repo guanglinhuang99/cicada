@@ -36,7 +36,7 @@ export function VoiceEditor({ s, voice, lineId, at, onClose }: { s: Session; voi
       {voice !== undefined && n && s.hasAudio && app.live?.id !== s.id && <div className="block">
         <h4>记住这个声音</h4>
         {app.settings.memory ? <>
-          <label className="check"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />本人同意保存声纹</label>
+          <label className="check"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />说话人已同意保存声纹</label>
           <button type="button" disabled={!consent || !name.trim() || saving} onClick={() => void remember()}>{saving ? '正在保存…' : app.profiles.some(p => p.name === name.trim()) ? '补充到声纹库' : '存进声纹库'}</button>
         </> : <><p className="help">以后的会议可以自动认出这个人。声纹只存在这个浏览器里。</p><button type="button" onClick={() => app.set({ memory: true })}>打开跨会议认人</button></>}
       </div>}

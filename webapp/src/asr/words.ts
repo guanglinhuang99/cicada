@@ -1,15 +1,18 @@
-import type { Word } from './tinyasr.ts'
+import type { Word } from './types.ts'
+import { numbers } from './numbers.ts'
 import { plain, type Hotwords, type Token } from './hotwords.ts'
 import type { Heard } from './xasr.ts'
 
 const LONGEST = 0.32
+const LAG = 0.35
 const CJK = /\p{Script=Han}/u
 const MARK = /^[\p{P}\p{S}]+$/u
 const LETTERS = /^[A-Z]+$/
 const TAIL = /[\p{P}\p{S}]+$/u
 const JOIN_GAP = 0.6
 
-export function toWords(heard: Heard[], tokens: Token[], hotwords: Hotwords, end: number): Word[] {
+export function toWords(late: Heard[], tokens: Token[], hotwords: Hotwords, end: number): Word[] {
+  const heard = late.map(h => ({ id: h.id, at: Math.max(0, h.at - LAG) }))
   const out: Word[] = []
   let fresh = true
   heard.forEach(({ id, at }, i) => {
@@ -18,11 +21,12 @@ export function toWords(heard: Heard[], tokens: Token[], hotwords: Hotwords, end
     if (!t.text) { fresh = true; return }
     const last = out.at(-1)
     const until = Math.min(heard[i + 1]?.at ?? end, at + LONGEST)
+    if (!last && MARK.test(t.text)) return
     if (last && MARK.test(t.text) && !(t.text === "'" && !t.start)) { last.text += t.text; fresh = true; return }
     if (last && !t.start && !fresh && !CJK.test(t.text)) { last.text += t.text; last.end = Math.max(last.end, until) } else out.push({ text: t.text, start: at, end: until })
     fresh = CJK.test(t.text)
   })
-  return letters(canonical(out, hotwords))
+  return numbers(letters(canonical(out, hotwords)))
 }
 
 function merge(ws: Word[], text: string): Word {
@@ -39,7 +43,7 @@ function canonical(ws: Word[], hotwords: Hotwords): Word[] {
       text += plain(ws[k].text)
       const word = hotwords.forms.get(text)
       if (word && /[\p{Script=Latin}\d]/u.test(word)) found = [k + 1, word]
-      if (TAIL.test(ws[k].text)) break
+      if (TAIL.test(ws[k].text) && !/[，,、]$/.test(ws[k].text)) break
     }
     if (found) { out.push(merge(ws.slice(i, found[0]), found[1])); i = found[0] } else out.push(ws[i++])
   }
