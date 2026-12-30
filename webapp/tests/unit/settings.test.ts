@@ -18,3 +18,17 @@ test('网站填好识别服务时默认用它，自己选过的不变', () => {
   expect(restore({ engine: 'local' }, site).engine).toBe('local')
   expect(restore({ asr: 'local' }, { ...site, asr: { baseUrl: '', key: '', model: '' } }).engine).toBe('local')
 })
+
+test('存着旧预设的浏览器换成现在的，自己填的别家接口不动', () => {
+  const site = { asr: { baseUrl: 'https://a/v1', key: '', model: 'r2' }, ai: { baseUrl: 'https://a/v1', key: '', model: 'm2' }, industry: '' }
+  const at = (baseUrl: string, model: string, key = '') => ({ baseUrl, model, key })
+  const now = { baseUrl: 'https://a/v1', model: 'm2' }
+  expect(restore({ ai: { ...at('https://a/v1', '/old/path'), notesModel: '/old/path' }, asrApi: at('https://a/asr', '/old/asr') }, site)).toMatchObject({ ai: { ...now, notesModel: '' }, asrApi: site.asr })
+  expect(restore({ ai: at('http://10.0.0.1:8080/v1', 'x', 'secret') }, site).ai).toMatchObject({ ...now, key: '' })
+  expect(restore({ ai: at('', '', 'k') }, site).ai).toMatchObject({ ...now, key: 'k' })
+  for (const mine of [at('https://b/v1', 'x', 'k'), at('http://localhost:1234/v1', 'x')]) expect(restore({ ai: mine }, site).ai).toEqual(mine)
+  const kept = restore({}, site)
+  const next = { ...site, ai: { ...site.ai, model: 'm3' } }
+  expect(restore(kept, next).ai.model).toBe('m3')
+  expect(restore({ ...kept, ai: { ...kept.ai, model: '自己选的' } }, next).ai.model).toBe('自己选的')
+})
