@@ -251,6 +251,8 @@ export class App {
   get asrServer(): AsrConfig | undefined { return asrConfig(this.settings) }
   asrClient(): AsrClient { return new AsrClient(BASE, ASR_THREADS, this.asrServer) }
 
+  draftClient(): AsrClient { return new AsrClient(BASE, ASR_THREADS) }
+
   voiceClient(): VoiceClient { return this.voice ??= new VoiceClient(BASE, VOICE_THREADS) }
 
   async checkWords(words: string[]): Promise<Map<string, boolean>> {

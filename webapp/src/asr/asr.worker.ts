@@ -15,6 +15,7 @@ export type Request =
   | { type: 'check'; id: number; phrases: string[] }
   | { type: 'open'; name: string; phrases: string[]; score: number; offset: number }
   | { type: 'phrases'; phrases: string[]; score: number }
+  | { type: 'peek'; on: boolean }
   | { type: 'push'; name: string; pcm: Float32Array }
   | { type: 'close'; id: number; name: string }
   | { type: 'file-open'; id: number; phrases: string[]; score: number }
@@ -33,6 +34,7 @@ const live = new Map<string, { s: LiveSession; heard: number }>()
 const far = new Map<string, RemoteLive>()
 let file: FileSession | RemoteFile | undefined
 let remote: ReturnType<typeof server> | undefined
+let peek = true
 let base = ''
 let ears: ort.InferenceSession | undefined
 
@@ -61,10 +63,12 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
     case 'open': {
       const { name } = m
       const s: RemoteLive = new RemoteLive(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.offset, events => post({ type: 'events', name, events, heard: s.heard }), away => post({ type: 'away', name, away }))
+      s.peek = peek
       far.set(name, s)
       return
     }
     case 'phrases': { const hot = new Hotwords(m.phrases, 0, []); for (const s of far.values()) s.setWords(hot, m.phrases); return }
+    case 'peek': peek = m.on; for (const s of far.values()) s.peek = peek; return
     case 'push': { const s = far.get(m.name); if (!s) return; await s.push(m.pcm); return post({ type: 'events', name: m.name, events: [], heard: s.heard }) }
     case 'close': { const s = far.get(m.name); far.delete(m.name); return s?.finish() }
     case 'file-open': file = new RemoteFile(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases)

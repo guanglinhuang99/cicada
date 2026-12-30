@@ -71,6 +71,7 @@ export class RemoteLive {
   private asked = 0
   private away = false
   private closing = false
+  peek = true
   private running?: Promise<void>
   private hear: Hear
   private vad: Vad
@@ -100,17 +101,17 @@ export class RemoteLive {
     for (let failed = 0; ;) {
       const s = this.todo[0]
       const open = s ? undefined : this.vad.current
-      if (!s && (!open || this.closing || end(open) - this.asked < FRESH)) return
+      if (!s && (!open || !this.peek || this.closing || end(open) - this.asked < FRESH)) return
       try {
         if (s) {
           const ws = await words(this.hear, s, this.hot, this.list, this.offset)
           this.todo.shift()
           this.asked = end(s)
-          this.out([{ type: 'commit', words: ws }, ...(this.todo.length || this.vad.current ? [] : [{ type: 'eou' } as const]), { type: 'partial', words: [] }])
+          this.out([{ type: 'commit', words: ws, until: end(s) + this.offset }, ...(this.todo.length || this.vad.current ? [] : [{ type: 'eou' } as const]), { type: 'partial', words: [] }])
         } else {
           this.asked = end(open!)
           const ws = await words(this.hear, open!, this.hot, this.list, this.offset)
-          if (!this.todo.length) this.out([{ type: 'partial', words: ws }])
+          if (!this.todo.length && this.peek) this.out([{ type: 'partial', words: ws }])
         }
         failed = 0
         if (this.away) this.trouble(this.away = false)

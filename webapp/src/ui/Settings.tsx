@@ -204,7 +204,7 @@ function Asr() {
   return <>
     <h3>语音转文字</h3>
     <section className="card">
-      <Row title="识别模型" help={s.engine === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时连不上，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.engine} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ engine: v })} /></Row>
+      <Row title="识别模型" help={s.engine === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时，正在说的话先由这台电脑识别出临时文字，说完一句再换成识别服务的结果；第一次要下载约 128 MB。连不上时，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.engine} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ engine: v })} /></Row>
     </section>
     {s.engine === 'server' && <section className="card info">
       <label>识别地址<input type="url" value={s.asrApi.baseUrl} onChange={e => change({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>

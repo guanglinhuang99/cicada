@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import { audio, browser, importAudio, lines, needs, open, said, shot } from './kit.ts'
 
@@ -69,6 +70,82 @@ test('开会时在服务器上识别和翻译，断线后补上', async () => {
   expect(got.length).toBeGreaterThan(3)
   expect(got.filter(x => !x[2]).length).toBe(0)
   await shot(page, 'server-live')
+  await context.close()
+})
+
+for (const drafts of [true, false]) test(drafts ? '本机出临时文字，每句只发给识别服务一次' : '本机模型下载不了时，临时文字由识别服务出', async () => {
+  needs('meeting-full.wav')
+  const { context, page } = await browser({ mic: 'meeting-full.wav' })
+  let sent = 0
+  let count = 0
+  await context.route('**/audio/transcriptions', async r => { count++; sent += (Number((await r.request().allHeaders())['content-length'] ?? r.request().postDataBuffer()?.length ?? 0)) / 32000; await r.continue() })
+  if (!drafts) await context.route('**/models/**', r => r.abort())
+  await open(page)
+  await page.getByText('现场会议').click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  const seen = new Set<string>()
+  const t = Date.now()
+  let first = 0
+  while (Date.now() - t < 60000) {
+    const p = await page.locator('.line-view.partial .text').allTextContents()
+    for (const x of p) { if (x && !first) first = Date.now() - t; seen.add(x) }
+    await page.waitForTimeout(100)
+  }
+  const spoken = await page.evaluate(() => (globalThis as unknown as { cicada: { live: { time: number } } }).cicada.live.time)
+  await shot(page, `server-draft-${drafts}`)
+  await page.getByRole('button', { name: '结束' }).click()
+  await expect(page.locator('.job')).toHaveCount(0, { timeout: 120000 })
+  const text = await said(page)
+  console.log(JSON.stringify({ drafts, 录了秒: spoken, 发了几次: count, 发了秒: sent, 临时文字变化: seen.size, 第一次出字毫秒: first }), '\n' + text)
+  console.log([...seen].slice(0, 40).join('\n'))
+  for (const w of ['珠海华发', '覆盖率']) expect(text).toContain(w)
+  expect(new Set(text.split('\n')).size).toBe(text.split('\n').length)
+  expect(count).toBeGreaterThan(0)
+  expect(seen.size).toBeGreaterThan(5)
+  if (drafts) expect(sent).toBeLessThan(spoken * 1.8)
+  const early = [...seen].slice(0, 12)
+  for (const x of early.filter(x => x.includes('信用'))) expect(x).toContain('今天我们讨论')
+  await context.close()
+})
+
+test('两路同时识别，临时文字和定稿不串、不重复', async () => {
+  needs('meeting-full.wav', '0-four-speakers-zh.wav')
+  const { context, page } = await browser({ mic: 'meeting-full.wav' })
+  await page.addInitScript(b64 => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const a = new AudioContext()
+      const out = a.createMediaStreamDestination()
+      const from = a.createBufferSource()
+      from.buffer = await a.decodeAudioData(Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer)
+      from.connect(out)
+      from.start()
+      const c = document.createElement('canvas')
+      c.getContext('2d')
+      return new MediaStream([...c.captureStream(1).getTracks(), ...out.stream.getTracks()])
+    }
+  }, readFileSync(audio('0-four-speakers-zh.wav')).toString('base64'))
+  await open(page)
+  await page.getByRole('radio', { name: /浏览器标签页/ }).click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.locator('.live-bar')).toBeVisible()
+  const both = await page.evaluate(async () => {
+    type Live = { partial(t: string): string; behind: number; session: { lines: { src: string; speaker: string }[] } }
+    const live = () => (globalThis as unknown as { cicada: { live: Live } }).cicada.live
+    let mic = 0
+    let remote = 0
+    let behind = 0
+    for (let i = 0; i < 500; i++) { const l = live(); if (l.partial('mic')) mic++; if (l.partial('remote')) remote++; if (i > 100) behind = Math.max(behind, l.behind); await new Promise(ok => setTimeout(ok, 100)) }
+    return { mic, remote, behind, lines: live().session.lines.map(l => `${l.speaker} ${l.src}`) }
+  })
+  console.log(JSON.stringify(both, null, 1))
+  await shot(page, 'server-both')
+  expect(both.mic).toBeGreaterThan(50)
+  expect(both.remote).toBeGreaterThan(50)
+  expect(new Set(both.lines).size).toBe(both.lines.length)
+  expect(both.lines.some(l => l.startsWith('me') && l.includes('珠海华发'))).toBe(true)
+  expect(both.lines.some(l => l.startsWith('them'))).toBe(true)
+  await page.getByRole('button', { name: '结束' }).click()
+  await expect(page.locator('.job')).toHaveCount(0, { timeout: 200000 })
   await context.close()
 })
 

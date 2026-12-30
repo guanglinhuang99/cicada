@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asrConfig, restore } from '../../src/app/settings.ts'
+import { Draft } from '../../src/asr/draft.ts'
 import { Hotwords } from '../../src/asr/hotwords.ts'
 import { place, RemoteFile, RemoteLive, ServerError, type Hear } from '../../src/asr/remote.ts'
 import type { AsrEvent } from '../../src/asr/types.ts'
@@ -48,6 +49,50 @@ describe('在服务器上识别', () => {
     const down: Hear = async () => { throw new ServerError('连不上') }
     await expect(new RemoteLive(down, vad([], [speech(0)]), none, [], 0, () => {}, () => {}, 1).finish()).rejects.toThrow('连不上')
     await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], 1).push(new Float32Array(1))).rejects.toThrow('连不上')
+  })
+})
+
+describe('本机出临时文字，识别服务定稿', () => {
+  const w = (text: string, start: number) => ({ text, start, end: start + 0.4 })
+  const shown = (d: Draft) => d.words.map(x => x.text).join('')
+  it('定稿前一直显示，定稿后只去掉已经定稿的部分', () => {
+    const d = new Draft(0)
+    d.add([{ type: 'commit', words: [w('甲', 1), w('乙', 2)] }, { type: 'partial', words: [w('丙', 4)] }])
+    expect(shown(d)).toBe('甲乙丙')
+    d.settle(3)
+    expect(shown(d)).toBe('丙')
+    d.add([{ type: 'commit', words: [w('丙', 4)] }, { type: 'partial', words: [w('丁', 5)] }])
+    expect(shown(d)).toBe('丙丁')
+  })
+  it('本机慢了，迟到的旧话不会再冒出来', () => {
+    const d = new Draft(0)
+    d.settle(3)
+    d.add([{ type: 'commit', words: [w('甲', 1)] }, { type: 'partial', words: [w('乙', 2), w('丙', 4)] }])
+    expect(shown(d)).toBe('丙')
+  })
+  it('断线很久也只留最近的话', () => {
+    const d = new Draft(0)
+    for (let i = 0; i < 500; i++) d.add([{ type: 'commit', words: [w('字', i)] }])
+    expect(d.words.length).toBeLessThan(200)
+  })
+  it('有本机临时文字时，没说完的话不发给识别服务，说完只发一次', async () => {
+    const sent: number[] = []
+    const got: AsrEvent[] = []
+    let open: Speech | undefined = speech(0, 2)
+    const v = { push: async () => (open ? [] : [speech(0, 3)]), finish: () => [], get current() { return open } } as unknown as Vad
+    const s = new RemoteLive(async pcm => { sent.push(pcm.length / 16000); return '好。' }, v, none, [], 10, e => got.push(...e), () => {}, 1)
+    const tick = () => new Promise(ok => setTimeout(ok, 5))
+    s.peek = false
+    await s.push(new Float32Array(1)); await tick()
+    expect(sent).toEqual([])
+    s.peek = true
+    await s.push(new Float32Array(1)); await tick()
+    expect(sent).toEqual([2])
+    s.peek = false
+    open = undefined
+    await s.push(new Float32Array(1)); await tick()
+    expect(sent).toEqual([2, 3])
+    expect(got.flatMap(e => (e.type === 'commit' ? [e.until] : []))).toEqual([13])
   })
 })
 

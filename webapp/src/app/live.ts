@@ -1,8 +1,9 @@
 import type { App } from './app.ts'
 import type { AsrClient } from '../asr/client.ts'
-import type { AsrEvent } from '../asr/types.ts'
+import { Draft } from '../asr/draft.ts'
+import type { AsrEvent, Word } from '../asr/types.ts'
 import { LIVE } from '../asr/catalog.ts'
-import { AUDIBLE, Capture, describe, level, openMic, share, stopAll, type Source } from '../audio/capture.ts'
+import { AUDIBLE, Capture, describe, level, openMic, platform, share, stopAll, type Source } from '../audio/capture.ts'
 import { Recorder } from '../audio/record.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
@@ -20,9 +21,10 @@ const RATE = 16000
 const BATCH = 4
 const HISTORY = 90
 const EARLY = 7500
+const REPLAY = 30
 const TRACKS: Track[] = ['mic', 'remote']
 
-interface Lane { builder: LineBuilder; partial: string; at: number; open: boolean; batch: Float32Array[]; level: number; peak: number; heardAt: number; muted: boolean; recorder: Recorder }
+interface Lane { builder: LineBuilder; partial: string; tail: Word[]; draft: Draft; at: number; open: boolean; batch: Float32Array[]; level: number; peak: number; heardAt: number; muted: boolean; recorder: Recorder }
 
 export class Live {
   id: string
@@ -39,6 +41,7 @@ export class Live {
   private app: App
   private capture: Capture
   private asr!: AsrClient
+  private drafter?: AsrClient
   private lanes: Record<Track, Lane>
   private words_: Words = {}
   private voices = new LiveVoices()
@@ -58,15 +61,61 @@ export class Live {
     this.capture = capture
     this.id = s.id
     this.source = o.remote
-    const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
+    const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
     this.connect()
   }
 
   private connect(): void {
+    this.dropDrafts()
     this.asr = this.app.asrClient()
     this.asr.onEvents = (name, events) => this.events(name as Track, events)
     this.asr.onError = m => { this.model = 'failed'; this.modelProblem = m; this.app.changed() }
+  }
+
+  private dropDrafts(): void {
+    if (!this.drafter) return
+    this.drafter.stop()
+    this.drafter = undefined
+    this.asr.peek(true)
+  }
+
+  private async draft(): Promise<void> {
+    if (platform() === 'mobile') return
+    const { asr } = this
+    const d = this.app.draftClient()
+    try {
+      await this.app.ensure([LIVE])
+      await d.ready
+      await d.load('live')
+    } catch { d.stop(); return }
+    if (this.asr !== asr || this.stopping || this.model !== 'ready') { d.stop(); return }
+    d.onEvents = (name, events) => { const l = this.lanes[name as Track]; l.draft.add(events); this.show(l); this.app.changed() }
+    d.onError = () => { if (this.drafter === d) this.dropDrafts() }
+    this.dropDrafts()
+    this.drafter = d
+    asr.peek(false)
+    for (const t of TRACKS) if (this.lanes[t].open) this.catchUp(t, d)
+  }
+
+  private catchUp(t: Track, d: AsrClient): void {
+    const l = this.lanes[t]
+    const now = this.time - l.batch.reduce((n, b) => n + b.length, 0) / RATE
+    const from = Math.min(now, Math.max(l.draft.until, now - REPLAY, this.history[0]?.t ?? now))
+    d.open(t, this.phrases(), this.app.settings.boost, from)
+    const pcm = this.pcm(t, from, now)
+    if (pcm.length) d.push(t, pcm)
+  }
+
+  private openDraft(t: Track, offset: number): void {
+    this.lanes[t].draft = new Draft(offset)
+    this.drafter?.open(t, this.phrases(), this.app.settings.boost, offset)
+  }
+
+  private show(l: Lane): void {
+    const words = [...l.builder.pending, ...(this.drafter ? l.draft.words : l.tail)]
+    l.partial = wordsText(words)
+    l.at = words[0]?.start ?? l.at
   }
 
   private storageFailed = (e: unknown): void => { this.app.say((e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够，录音没有存下来。请尽快结束会议并清理空间。' : `录音没有存下来：${(e as Error).message}`, { bad: true }) }
@@ -139,6 +188,7 @@ export class Live {
     this.model = 'ready'
     for (const b of early) this.feed(b.mic, b.remote)
     this.app.changed()
+    if (this.asr.server) void this.draft()
     if (this.app.settings.speakers === 'live') void this.app.voiceClient().ready.catch(() => {})
   }
 
@@ -189,7 +239,7 @@ export class Live {
   }
 
   private phrases(): string[] { return this.app.phrases(this.session.web?.context) }
-  words(): void { if (this.model === 'ready') this.asr.phrases(this.phrases(), this.app.settings.boost) }
+  words(): void { if (this.model === 'ready') for (const c of [this.asr, this.drafter]) c?.phrases(this.phrases(), this.app.settings.boost) }
 
   private begin(offset: number): void {
     for (const t of TRACKS) { this.lanes[t].open = false; if (this.session.web?.tracks?.includes(t)) this.open(t, offset) }
@@ -200,7 +250,9 @@ export class Live {
     l.batch = []
     l.builder = new LineBuilder()
     l.partial = ''
+    l.tail = []
     this.asr.open(t, this.phrases(), this.app.settings.boost, offset)
+    this.openDraft(t, offset)
   }
 
   private block(mic: Float32Array, remote: Float32Array): void {
@@ -238,21 +290,19 @@ export class Live {
     for (const b of l.batch) { out.set(b, at); at += b.length }
     l.batch = []
     this.asr.push(t, out)
+    this.drafter?.push(t, out)
   }
 
   private events(t: Track, events: AsrEvent[]): void {
     const l = this.lanes[t]
     let touched = false
     for (const e of events) {
-      if (e.type === 'commit') this.pieces(t, l.builder.push(e.words))
-      else if (e.type === 'partial') {
-        const words = [...l.builder.pending, ...e.words]
-        l.partial = wordsText(words)
-        l.at = words[0]?.start ?? l.at
-      } else if (e.type === 'eou') { this.pieces(t, l.builder.flush()); l.partial = '' }
+      if (e.type === 'commit') { l.tail = []; l.draft.settle(e.until ?? 0); this.pieces(t, l.builder.push(e.words)) }
+      else if (e.type === 'partial') l.tail = e.words
+      else if (e.type === 'eou') this.pieces(t, l.builder.flush())
       touched = true
     }
-    if (touched) this.app.changed()
+    if (touched) { this.show(l); this.app.changed() }
   }
 
   private heardIn(l: Line): Heard { return { text: l.src, start: l.t, end: this.words_[l.id]?.at(-1)?.end ?? l.t + 2 } }
@@ -421,6 +471,7 @@ export class Live {
     for (const t of TRACKS) await this.lanes[t].recorder.finish()
     const missed = this.model !== 'ready'
     const cut = !missed && !await this.drain()
+    this.dropDrafts()
     this.asr.stop()
     const wall = (Date.now() - this.began) / 1000
     await this.app.db.putWords(this.id, this.words_)

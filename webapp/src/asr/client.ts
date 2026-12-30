@@ -53,6 +53,7 @@ export class AsrClient {
     this.post({ type: 'open', name, phrases, score, offset })
   }
   phrases(phrases: string[], score: number): void { this.post({ type: 'phrases', phrases, score }) }
+  peek(on: boolean): void { this.post({ type: 'peek', on }) }
   push(name: string, pcm: Float32Array): void { this.sent.set(name, (this.sent.get(name) ?? 0) + pcm.length / 16000); this.post({ type: 'push', name, pcm }) }
   get away(): boolean { return this.lost.size > 0 }
   behind(): number { return Math.max(0, ...[...this.sent].map(([k, v]) => v - (this.seen.get(k) ?? v))) }
