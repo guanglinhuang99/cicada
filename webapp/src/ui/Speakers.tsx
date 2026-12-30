@@ -3,6 +3,7 @@ import { useApp } from '../app/app.ts'
 import type { Session } from '../core/models.ts'
 import { roster, suggestions, type Person } from '../core/speakers.ts'
 import { IconButton } from './bits.tsx'
+import { Face } from './Face.tsx'
 import { player } from './player.ts'
 import { hue } from './VoiceEditor.tsx'
 
@@ -29,7 +30,7 @@ export function Speakers({ s, onClose }: { s: Session; onClose: () => void }) {
       const from = p.from && name(p) === p.name ? FROM[p.from] : ''
       return <div className="person" key={p.voice}>
         <IconButton icon={on ? 'pause' : 'play'} label={on ? '暂停' : `听说话人 ${p.number} 的声音`} disabled={!p.clip} onClick={() => play(p)} />
-        <span className={hue(p.number)}><i />说话人 {p.number}<small>{spoke(p.seconds)}</small></span>
+        <span className={`face-name ${hue(p.number)}`}><Face id={s.id} who={p.voice} /><span>说话人 {p.number}<small>{spoke(p.seconds)}</small></span></span>
         <span className="who-name"><input list="speaker-names" value={name(p)} onChange={e => setTyped({ ...typed, [p.voice]: e.target.value })} placeholder="填姓名，不清楚就空着" aria-label={`说话人 ${p.number} 的姓名`} />{from && <small>{from}</small>}</span>
         <label className="check"><input type="checkbox" checked={!!keep[p.voice]} disabled={!name(p).trim()} onChange={e => setKeep({ ...keep, [p.voice]: e.target.checked })} />说话人已同意，记住声音</label>
       </div>

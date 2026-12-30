@@ -30,7 +30,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, settings }: { onS
     return app.list.flatMap(s => {
       const ts = terms(q, s.notes?.terms)
       const lines = s.lines.filter(l => matches(l, ts))
-      const inNotes = s.notes && JSON.stringify([s.notes.summary, s.notes.topics, s.notes.conclusions, s.notes.todos, s.notes.sections]).toLowerCase().includes(q.toLowerCase())
+      const inNotes = s.notes && JSON.stringify([s.notes.summary, s.notes.topics, s.notes.conclusions, s.notes.todos, s.notes.sections, s.notes.heading, s.notes.info]).toLowerCase().includes(q.toLowerCase())
       return lines.length || inNotes || displayTitle(s).toLowerCase().includes(q.toLowerCase()) ? [{ s, line: lines[0], count: lines.length }] : []
     })
   }, [q, app.snapshot()])

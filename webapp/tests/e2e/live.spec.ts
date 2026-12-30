@@ -30,7 +30,7 @@ test('麦克风和共享标签页同时录，两路分开', async () => {
   await shot(page, 'live-done')
   expect(await said(page)).toMatch(/雷军/)
   expect(await page.locator('.who.me').count()).toBeGreaterThan(0)
-  expect(await page.locator('.voices .chip').count()).toBe(4)
+  expect(await page.locator('.voices .chip.who:not(.me):not(.none)').count()).toBe(4)
   await context.close()
 })
 

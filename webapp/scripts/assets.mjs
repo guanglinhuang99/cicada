@@ -1,4 +1,4 @@
-import { copyFile, mkdir, access } from 'node:fs/promises'
+import { copyFile, mkdir, access, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +11,8 @@ const files = [
   [join(ort, 'ort-wasm-simd-threaded.wasm'), 'ort/ort-wasm-simd-threaded.wasm'],
   [join(ort, 'ort-wasm-simd-threaded.mjs'), 'ort/ort-wasm-simd-threaded.mjs'],
 ]
+const cmaps = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'cmaps')
+for (const f of await readdir(cmaps)) if (/^(GB|UniGB|Adobe-GB1)/.test(f)) files.push([join(cmaps, f), `cmaps/${f}`])
 for (const [from, to] of files) {
   const out = join(root, 'public', to)
   await mkdir(dirname(out), { recursive: true })

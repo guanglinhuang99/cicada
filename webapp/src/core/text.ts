@@ -61,3 +61,10 @@ export function joinWords(parts: string[]): string {
   }
   return out
 }
+
+const DIGITS = '零一二三四五六七八九'
+export function numeral(n: number, chinese: boolean): string {
+  if (!chinese || n < 1 || n > 99) return String(n)
+  const [tens, ones] = [Math.floor(n / 10), n % 10]
+  return `${tens > 1 ? DIGITS[tens] : ''}${tens ? '十' : ''}${ones ? DIGITS[ones] : ''}`
+}

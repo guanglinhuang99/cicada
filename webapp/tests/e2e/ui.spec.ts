@@ -20,7 +20,7 @@ test('各种窗口大小、深浅色都不溢出', async () => {
     await fits(name)
     await shot(page, `ui-${name}-${theme}`)
   }
-  await page.locator('.voices .chip').first().click()
+  await page.locator('.voices .chip.who:not(.me):not(.none) .icon').first().click()
   await shot(page, 'ui-phone-voice')
   await page.keyboard.press('Escape')
   await page.locator('.text').nth(2).hover()

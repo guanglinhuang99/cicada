@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test'
@@ -7,7 +7,9 @@ export const AUDIO = process.env.TEST_AUDIO ?? join(process.env.HOME ?? '', 'bui
 export const audio = (name: string): string => join(AUDIO, name)
 export const needs = (...names: string[]): void => { test.skip(names.some(n => !existsSync(audio(n))), `缺少测试录音 ${names.join('、')}，见 README`) }
 export const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/${name}.png` })
-export const profile = (): string => mkdtempSync(join(tmpdir(), 'cicada-'))
+const made: string[] = []
+process.on('exit', () => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 3 }) })
+export const profile = (): string => { const d = mkdtempSync(join(tmpdir(), 'cicada-')); made.push(d); return d }
 
 export async function browser(o: { mic?: string; share?: boolean; dir?: string; width?: number; height?: number; dark?: boolean; args?: string[]; components?: boolean } = {}): Promise<{ context: BrowserContext; page: Page; dir: string }> {
   const dir = o.dir ?? profile()

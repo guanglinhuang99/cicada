@@ -3,14 +3,15 @@ import { useApp } from '../app/app.ts'
 import type { Session } from '../core/models.ts'
 import { label, labels, suggestions } from '../core/speakers.ts'
 import { Icon, Pop } from './bits.tsx'
+import { Face } from './Face.tsx'
 
 export const hue = (n?: number): string => (n ? `who c${(n - 1) % 6}` : 'who none')
 
-export function VoiceEditor({ s, voice, lineId, at, onClose }: { s: Session; voice?: number; lineId?: string; at: DOMRect; onClose: () => void }) {
+export function VoiceEditor({ s, voice, me, lineId, at, onClose }: { s: Session; voice?: number; me?: boolean; lineId?: string; at: DOMRect; onClose: () => void }) {
   const app = useApp()
   const who = labels(s)
   const n = voice === undefined ? undefined : who.numbers.get(voice)
-  const mine = lineId ? s.lines.find(l => l.id === lineId)?.speaker === 'me' : false
+  const mine = me || (!!lineId && s.lines.find(l => l.id === lineId)?.speaker === 'me')
   const [name, setName] = useState((mine ? s.voiceNames?.me : n && who.names.get(n)) || '')
   const [consent, setConsent] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -40,10 +41,10 @@ export function VoiceEditor({ s, voice, lineId, at, onClose }: { s: Session; voi
           <button type="button" disabled={!consent || !name.trim() || saving} onClick={() => void remember()}>{saving ? '正在保存…' : app.profiles.some(p => p.name === name.trim()) ? '补充到声纹库' : '存进声纹库'}</button>
         </> : <><p className="help">以后的会议可以自动认出这个人。声纹只存在这个浏览器里。</p><button type="button" onClick={() => app.set({ memory: true })}>打开跨会议认人</button></>}
       </div>}
-      {voice !== undefined && n && others.length > 0 && <div className="block"><h4>其实是同一个人</h4><div className="chips">{others.map(([v, k]) => <button type="button" className={`chip ${hue(k)}`} key={v} onClick={() => { app.mergeVoice(s.id, voice, v); onClose() }}>并入{label(k, who.names)}</button>)}</div></div>}
+      {voice !== undefined && n && others.length > 0 && <div className="block"><h4>其实是同一个人</h4><div className="chips">{others.map(([v, k]) => <button type="button" className={`chip ${hue(k)}`} key={v} onClick={() => { app.mergeVoice(s.id, voice, v); onClose() }}><Face id={s.id} who={v} />并入{label(k, who.names)}</button>)}</div></div>}
       {lineId && <div className="block"><h4>只改这一段</h4><div className="chips">
-        {others.map(([v, k]) => <button type="button" className={`chip ${hue(k)}`} key={v} onClick={() => { app.assign(s.id, lineId, v); onClose() }}>{label(k, who.names)}</button>)}
-        {!mine && <button type="button" className="chip" onClick={() => { app.assign(s.id, lineId, 'me'); onClose() }}>我</button>}
+        {others.map(([v, k]) => <button type="button" className={`chip ${hue(k)}`} key={v} onClick={() => { app.assign(s.id, lineId, v); onClose() }}><Face id={s.id} who={v} />{label(k, who.names)}</button>)}
+        {!mine && <button type="button" className="chip" onClick={() => { app.assign(s.id, lineId, 'me'); onClose() }}><Face id={s.id} who="me" tone="me" />我</button>}
         <button type="button" className="chip" onClick={() => { app.assign(s.id, lineId, 'new'); onClose() }}><Icon name="plus" size={11} />新的人</button>
       </div></div>}
     </Pop>

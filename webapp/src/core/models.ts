@@ -7,15 +7,22 @@ export interface Line {
 }
 export interface VoiceGuess { name: string; evidence: string }
 export interface VoiceProfileRef { id: string; name: string; similarity: number }
-export interface NoteItem { text: string; owner?: string; due?: string; support: number; t?: number }
+export interface NoteItem { text: string; owner?: string; due?: string; support: number; t?: number; head?: string; cells?: string[] }
 export interface NoteTerm { name: string; note: string; heard: string[] }
 export interface FishboneBranch { label: string; detail: string; t?: number; support: number }
 export interface Fishbone { question: string; branches: FishboneBranch[] }
 export interface NoteTopic { start: number; title: string; summary: string; points: string[]; pointTimes?: (number | null)[]; fishbone?: Fishbone }
 export interface NoteSection { title: string; items: NoteItem[] }
+export interface Look { font?: string; size?: number; bold?: boolean; center?: boolean; indent?: number; line?: number; exact?: boolean }
+export type PartStyle = 'text' | 'bullets' | 'numbers' | 'cn' | 'table'
+export interface LayoutPart { title: string; style: PartStyle; guide: string; columns?: string[]; todo?: boolean; repeat?: boolean; plain?: boolean }
+export interface Layout {
+  title: string; head: string[]; foot: string[]; table?: boolean; number: 'none' | 'cn' | 'digit'; parts: LayoutPart[]
+  look?: { title?: Look; heading?: Look; body?: Look; margins?: number[] }
+}
 export interface Notes {
   title?: string; summary: string; topics: NoteTopic[]; conclusions: NoteItem[]; todos: NoteItem[]; terms: NoteTerm[]
-  sections?: NoteSection[]; template?: string; covered: number; final: boolean; updatedAt?: string
+  sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
 export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[] }
@@ -41,7 +48,23 @@ function readLine(o: Obj): Line {
   }
 }
 
-const readItem = (o: Obj): NoteItem => ({ text: str(o.text) ?? '', owner: str(o.owner), due: str(o.due), support: num(o.support) ?? 0, t: num(o.t) })
+const readItem = (o: Obj): NoteItem => ({ text: str(o.text) ?? '', owner: str(o.owner), due: str(o.due), support: num(o.support) ?? 0, t: num(o.t), head: str(o.head), cells: Array.isArray(o.cells) ? strs(o.cells) : undefined })
+
+const STYLES: PartStyle[] = ['text', 'bullets', 'numbers', 'cn', 'table']
+const labels = (v: unknown): string[] => [...new Set(strs(v).map(x => x.trim().replace(/[：:]$/, '')).filter(Boolean))].slice(0, 12)
+
+export function readLayout(o: Obj): Layout {
+  const parts: LayoutPart[] = []
+  for (const p of objs(o.parts)) {
+    const title = str(p.title)?.trim()
+    if (!title || parts.some(x => x.title === title) || parts.length >= 16) continue
+    const columns = labels(p.columns)
+    const repeat = p.repeat === true || undefined
+    const style = STYLES.find(x => x === p.style) ?? 'text'
+    parts.push({ title, style: repeat ? 'text' : style === 'table' && !columns.length ? 'bullets' : style, guide: str(p.guide)?.trim() ?? '', columns: style === 'table' && !repeat && columns.length ? columns : undefined, todo: (p.todo === true && !repeat && !parts.some(x => x.todo)) || undefined, repeat, plain: (p.plain === true && !repeat) || undefined })
+  }
+  return { title: str(o.title)?.trim() ?? '', head: labels(o.head), foot: labels(o.foot), table: o.table === true || undefined, number: o.number === 'cn' || o.number === 'digit' ? o.number : 'none', parts, look: obj(o.look) as Layout['look'] }
+}
 
 export function readNotes(o: Obj): Notes {
   const sections = objs(o.sections).map(s => ({ title: str(s.title) ?? '', items: objs(s.items).map(readItem) }))
@@ -57,7 +80,7 @@ export function readNotes(o: Obj): Notes {
     }),
     conclusions: objs(o.conclusions).map(readItem), todos: objs(o.todos).map(readItem),
     terms: objs(o.terms).map(t => ({ name: str(t.name) ?? '', note: str(t.note) ?? '', heard: strs(t.heard) })),
-    sections: sections.length ? sections : undefined, template: str(o.template),
+    sections: sections.length ? sections : undefined, layout: obj(o.layout) && readLayout(obj(o.layout)!), heading: str(o.heading), info: obj(o.info) as Record<string, string> | undefined, template: str(o.template),
     covered: num(o.covered) ?? 0, final: bool(o.final) ?? false, updatedAt: str(o.updatedAt),
   }
 }

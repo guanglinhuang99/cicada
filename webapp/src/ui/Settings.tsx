@@ -14,6 +14,7 @@ import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
 import { Roll, Thumb } from './motion.tsx'
+import { EditTemplate, LearnTemplate } from './Templates.tsx'
 
 export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['about', '关于']]
 
@@ -181,16 +182,6 @@ function Voices() {
   </>
 }
 
-function EditTemplate({ t, onClose }: { t: Template; onClose: () => void }) {
-  const app = useApp()
-  const [name, setName] = useState(t.name)
-  const [sections, setSections] = useState(t.sections.join('\n'))
-  const [rules, setRules] = useState(t.rules)
-  const others = app.settings.templates.filter(x => x.id !== t.id)
-  const go = () => { app.set({ templates: [...others, { id: t.id, custom: true, name: name.trim(), sections: [...new Set(sections.split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 12), rules: rules.trim() }] }); onClose() }
-  return <Modal title="纪要模板" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>名称<input autoFocus value={name} onChange={e => setName(e.target.value)} /></label><label>额外栏目<textarea rows={5} value={sections} onChange={e => setSections(e.target.value)} placeholder={'一行一个，例如：\n主要风险\n待确认事项'} /></label><label>写法要求<textarea rows={4} value={rules} onChange={e => setRules(e.target.value)} placeholder="例如：每条风险写明涉及的主体和金额" /></label></div><p className="help">摘要、议题、结论、待办和术语每个模板都有。</p><footer>{t.custom && <button type="button" className="danger" onClick={() => { app.set({ templates: others, template: app.settings.template === t.id ? 'cicada' : app.settings.template }); onClose() }}>删除</button>}<span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!name.trim()}>保存</button></footer></form></Modal>
-}
-
 function Asr() {
   const app = useApp()
   const s = app.settings
@@ -222,6 +213,7 @@ function Ai() {
   const [test, setTest] = useState<{ ok?: boolean; text: string }>()
   const [show, setShow] = useState(false)
   const [edit, setEdit] = useState<Template>()
+  const [learning, setLearning] = useState(false)
   const ai = (c: Partial<typeof s.ai>) => { setTest(undefined); app.set({ ai: { ...app.settings.ai, ...c } }) }
   const go = async () => {
     setTest({ text: '正在连接…' })
@@ -243,7 +235,7 @@ function Ai() {
       <Row title="自动写纪要" help={{ live: '开会时持续更新，结束后再整理一遍。', after: '会议结束或导入录音后写一次。', off: '需要时在会议里点「生成纪要」。' }[s.notesWhen]}><Segmented label="自动写纪要" value={s.notesWhen} options={[['live', '边开会边写'], ['after', '只在会后写'], ['off', '不自动写']]} onChange={v => app.set({ notesWhen: v })} /></Row>
       <Row title="默认模板"><select aria-label="默认模板" value={s.template} onChange={e => app.set({ template: e.target.value })}>{[...TEMPLATES, ...s.templates].map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Row>
       <Row title="纪要语言"><select aria-label="纪要语言" value={s.notesLanguage} onChange={e => app.set({ notesLanguage: e.target.value })}><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
-      <Row title="自定义模板">{s.templates.map(t => <button type="button" key={t.id} onClick={() => setEdit(t)}>{t.name}</button>)}<button type="button" onClick={() => setEdit({ id: crypto.randomUUID(), name: '', sections: [], rules: '' })}>新建</button></Row>
+      <Row title="自定义模板">{s.templates.map(t => <button type="button" key={t.id} onClick={() => setEdit(t)}>{t.name}</button>)}<button type="button" onClick={() => setEdit({ id: crypto.randomUUID(), name: '', sections: [], rules: '' })}>新建</button><button type="button" disabled={!app.ai} onClick={() => setLearning(true)}><Icon name="import" size={14} />用以前的纪要新建</button></Row>
       <label className="stack">写纪要的额外要求<textarea rows={2} value={s.notesExtra} onChange={e => app.set({ notesExtra: e.target.value })} placeholder="例如：金额统一写成亿元" /></label>
     </section>
     <h3>翻译</h3>
@@ -252,6 +244,7 @@ function Ai() {
       <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文译英文，英文译中文</option><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
       {app.ai && <label className="stack">翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>}
     </section>
+    {learning && <LearnTemplate onClose={() => setLearning(false)} />}
     {edit && <EditTemplate t={edit} onClose={() => setEdit(undefined)} />}
   </>
 }

@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../app/app.ts'
-import { clock, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
+import { clock, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
 import { orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
+import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
 import { isDone, tick } from '../core/todos.ts'
 import { Icon, IconButton } from './bits.tsx'
 import { Dial } from './motion.tsx'
+import { LearnTemplate } from './Templates.tsx'
 
 const NUMBER = /((?<![A-Za-z])[0-9０-９][0-9０-９,.，]*(?:\s?(?:%|％|亿元|万元|亿|万|元|个百分点|BP|bp|倍|天|个月|年|月|日))*)/g
 const Rich = ({ text }: { text: string }) => <>{text.split(NUMBER).map((p, i) => (i % 2 ? <b className="num" key={i}>{p}</b> : p))}</>
@@ -28,14 +30,33 @@ function Topic({ t, n, last, onJump }: { t: NoteTopic; n: number; last: boolean;
 const Said = ({ t, onJump, children, weak }: { t?: number; onJump: (t: number) => void; children: ReactNode; weak?: boolean }) =>
   t === undefined ? <span className="note-text">{children}{weak && <em className="weak">没找到原话</em>}</span> : <button type="button" className="note-text" title={`回到 ${clock(t)} 的原话`} onClick={() => onJump(t)}>{children}<small>{clock(t)}</small></button>
 
+const Tick = ({ text, on, onChange }: { text: string; on: boolean; onChange: (on: boolean) => void }) => <button type="button" role="checkbox" aria-checked={on} aria-label={`做完了：${text}`} className="tick" onClick={() => onChange(!on)}><Icon name="check" size={14} /></button>
+
+const Facts = ({ n, labels, box }: { n: Notes; labels: string[]; box?: boolean }) => (labels.length ? <dl className={`facts ${box ? 'boxed' : ''}`}>{factsOf(n, labels).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className={v === BLANK ? 'blank' : ''}>{v}</dd></div>)}</dl> : null)
+
+function Paper({ n, onJump, done, onDone }: { n: Notes; onJump: (t: number) => void; done: (n: number) => boolean; onDone: (n: number, on: boolean) => void }) {
+  const l = n.layout!
+  return <article className="paper">
+    {n.heading && <h2>{n.heading}</h2>}
+    <Facts n={n} labels={l.head} box={l.table} />
+    {outline(n).filter(p => p.title || p.items.length).map((p, x) => <section key={x + p.title}>{p.title && <h4>{p.title}</h4>}
+      {!p.items.length ? <p className="help">会上没有提到</p> : p.columns ? <div className="grid"><table><thead><tr>{p.todo && <th aria-label="做完了" />}{p.columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{p.items.map((i, k) => <tr key={k} className={p.todo && done(k) ? 'done' : ''}>{p.todo && <td><Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} /></td>}{i.cells!.map((c, j) => <td key={j} className={i.t === undefined ? '' : 'can'} title={i.t === undefined ? undefined : `回到 ${clock(i.t)} 的原话`} onClick={() => { if (i.t !== undefined && !getSelection()?.toString()) onJump(i.t) }}><span className="what">{c}</span></td>)}</tr>)}</tbody></table></div>
+        : <ul className={p.style === 'bullets' && !p.todo ? 'dots' : ''}>{p.items.map((i, k) => <li key={k} className={p.todo ? `todo ${done(k) ? 'done' : ''}` : ''}>{p.todo && <Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support} onJump={onJump}><span className="what">{!p.todo && bullet(p.style, k)}{i.head && <b>{i.head}{!i.text || /[：:。]$/.test(i.head) ? '' : '：'}</b>}<Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul>}
+    </section>)}
+    <Facts n={n} labels={l.foot} />
+  </article>
+}
+
 const Items = ({ title, items, onJump, box, done, onDone }: { title: string; items: NoteItem[]; onJump: (t: number) => void; box?: boolean; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void }) => (
-  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <button type="button" role="checkbox" aria-checked={!!done?.(k)} aria-label={`做完了：${i.text}`} className="tick" onClick={() => onDone(k, !done?.(k))}><Icon name="check" size={14} /></button>}<Said t={i.t} weak={!i.support} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
+  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
 )
 
 export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: number) => void; onSettings: () => void }) {
   const app = useApp()
   const n = shownNotes(s)
   const live = app.live?.id === s.id
+  const [learning, setLearning] = useState(false)
+  const mark = (i: number, on: boolean) => { app.mutate(s.id, x => tick(x, i, on)); void app.saveNow(s.id) }
   const st = app.notesState.get(s.id)
   const busy = st?.state === 'updating'
   const templates = [...TEMPLATES, ...app.settings.templates]
@@ -45,7 +66,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
     <div className="notes">
       <div className="notes-top">
         <h3>纪要</h3><span className="grow" />
-        {(app.ai || n) && <><select aria-label="纪要模板" value={current.id} disabled={busy} onChange={e => (n ? go(e.target.value) : app.set({ template: e.target.value }))}>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        {(app.ai || n) && <><select aria-label="纪要模板" value={current.id} disabled={busy} onChange={e => { if (e.target.value === '+') setLearning(true); else if (n) go(e.target.value); else app.set({ template: e.target.value }) }}>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}{app.ai && <option value="+">＋ 用以前的纪要新建</option>}</select>
         {n && <IconButton icon="redo" label="重新生成纪要" disabled={busy || !s.lines.length} onClick={() => go(current.id)} />}</>}
       </div>
       {busy && (n ? <p className="busy"><i className="spin" />正在更新纪要</p> : <div className="busy big"><Dial />正在写纪要</div>)}
@@ -55,17 +76,19 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
           : live ? <p>{{ live: '说上几句后，这里会开始写纪要。', after: '会议结束后，这里会自动写出纪要。', off: '会议结束后可以生成纪要。' }[app.settings.notesWhen]}</p>
             : s.lines.length ? <button type="button" className="primary" onClick={() => go(current.id)}>生成纪要</button> : null}
       </div>}
-      {n && <>
+      {n && n.layout && <Paper n={n} onJump={onJump} done={i => isDone(s, i)} onDone={mark} />}
+      {n && !n.layout && <>
         {n.summary && <p className="summary"><Rich text={n.summary} /></p>}
         {orderOf(n).map(part => {
           if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={i + t.title} t={t} n={i + 1} last={i === n.topics.length - 1} onJump={onJump} />)}</ol></section> : null
           if (part === '#conclusions') return n.conclusions.length ? <Items key={part} title="结论" items={n.conclusions} onJump={onJump} box /> : null
-          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={(i, on) => { app.mutate(s.id, x => tick(x, i, on)); void app.saveNow(s.id) }} /> : null
+          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={mark} /> : null
           if (part === '#terms') return n.terms.length ? <section key={part}><h4>人名和术语</h4><dl>{n.terms.map(t => <div key={t.name}><dt>{t.name}</dt><dd>{t.note}{!app.vocabulary.find(t.name) && <button type="button" className="link" onClick={() => { app.vocabulary.add([{ word: t.name, heard: t.heard, source: 'notes', fixes: 0 }]); app.say(`已把「${t.name}」加进词库`) }}>加进词库</button>}</dd></div>)}</dl></section> : null
           const sec = n.sections?.find(x => x.title === part)
           return sec ? <Items key={part} title={part} items={sec.items} onJump={onJump} /> : null
         })}
       </>}
+      {learning && <LearnTemplate onClose={() => setLearning(false)} onUse={live || !s.lines.length ? undefined : go} />}
     </div>
   )
 }

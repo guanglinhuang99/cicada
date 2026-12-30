@@ -1,6 +1,7 @@
 import { clock, displayTitle, duration, notesEmpty, pad, recordName, type NoteItem, type Notes, type Session } from './models.ts'
 import { shown } from './correction.ts'
 import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
+import { bullet, factsOf, grid, outline } from './layout.ts'
 import { labels, type Labels } from './speakers.ts'
 import { isDone } from './todos.ts'
 
@@ -69,6 +70,25 @@ export function header(s: Session): string {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())} · ${mins < 1 ? '不到 1 分钟' : `${mins} 分钟`}`
 }
 
+const cell = (t: string): string => t.replace(/\|/g, '\\|').replace(/\n/g, '<br>')
+const table = (rows: string[][]): string => rows.map((r, i) => `| ${r.map(cell).join(' | ')} |\n${i ? '' : `|${' --- |'.repeat(r.length)}\n`}`).join('')
+export const itemText = (i: NoteItem): string => (i.head ? i.head + (/[：:。]$/.test(i.head) || !i.text ? '' : '：') : '') + withOwner(i)
+
+export function layoutMarkdown(n: Notes, done: (n: number) => boolean = () => false): string {
+  const l = n.layout!
+  const facts = (labels: string[], boxed?: boolean) => { const f = factsOf(n, labels); return !f.length ? '' : boxed ? table([['', ''], ...f]) + '\n' : f.map(([k, v]) => `**${k}**：${v}  \n`).join('') + '\n' }
+  let out = facts(l.head, l.table)
+  for (const p of outline(n)) {
+    if (p.title) out += `## ${p.title}\n\n`
+    if (!p.items.length) out += p.title ? '无\n\n' : ''
+    else if (p.columns) out += table(grid(p, done)) + '\n'
+    else out += p.items.map((i, k) => (p.todo ? `- ${done(k) ? '[x] ' : '[ ] '}${itemText(i)}\n` : p.style === 'bullets' ? `- ${itemText(i)}\n` : `${bullet(p.style, k)}${itemText(i)}\n${p.style === 'numbers' ? '' : '\n'}`)).join('') + '\n'
+  }
+  return (out + facts(l.foot)).replace(/\n{3,}/g, '\n\n')
+}
+
+export const docTitle = (s: Session, n?: Notes): string => (n?.layout ? n.heading : undefined) ?? displayTitle(s)
+
 export function notesMarkdown(n: Notes, done: (n: number) => boolean = () => false): string {
   let out = `## 纪要\n\n${n.summary}\n\n`
   const list = (title: string, items: NoteItem[], mark: (n: number) => string = () => '') => { if (items.length) out += `### ${title}\n\n${items.map((i, k) => `- ${mark(k)}${withOwner(i)}\n`).join('')}\n` }
@@ -89,8 +109,9 @@ export const saysWho = (s: Session, who: Labels): boolean => !s.sourceFile || wh
 export function markdown(s: Session, scope: Scope = 'both'): string {
   const who = labels(s)
   const n = shownNotes(s)
-  let out = `# ${displayTitle(s)}\n\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += notesMarkdown(n, i => isDone(s, i)) + (scope === 'both' ? '## 文字记录\n\n' : '')
+  const formed = scope !== 'transcript' && n?.layout
+  let out = formed ? `# ${docTitle(s, n)}\n\n` : `# ${displayTitle(s)}\n\n${header(s)}\n\n`
+  if (n && scope !== 'transcript') out += (formed ? layoutMarkdown : notesMarkdown)(n, i => isDone(s, i)) + (scope === 'both' ? '## 文字记录\n\n' : '')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)
@@ -102,8 +123,9 @@ export function markdown(s: Session, scope: Scope = 'both'): string {
 export function txt(s: Session, scope: Scope = 'both'): string {
   const who = labels(s)
   const n = shownNotes(s)
-  let out = `${displayTitle(s)}\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += notesMarkdown(n, i => isDone(s, i)).replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- \[x\] /gm, '☑ ').replace(/^- /gm, '· ')
+  const formed = scope !== 'transcript' && n?.layout
+  let out = formed ? `${docTitle(s, n)}\n\n` : `${displayTitle(s)}\n${header(s)}\n\n`
+  if (n && scope !== 'transcript') out += (formed ? layoutMarkdown : notesMarkdown)(n, i => isDone(s, i)).replace(/^\|(?: +\| +\||(?: --- \|)+)\n/gm, '').replace(/^\| (.*) \|$/gm, (_, r: string) => r.replace(/<br>/g, ' ').split(/ (?<!\\)\| /).join('　')).replace(/ {2}$/gm, '').replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- \[x\] /gm, '☑ ').replace(/^- /gm, '· ')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)

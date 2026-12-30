@@ -16,7 +16,7 @@ let out = `喵记（Miuji）。源码：Cicada 仓库的 webapp/ 目录。
 - 其余见下。
 `
 for (const [name, p] of [['Cicada', '../LICENSE'], ['X-ASR (Apache-2.0)', '../LICENSE'], ['pyannote segmentation-3.0 (MIT)', 'native/LICENSE.pyannote']]) out += `\n\n======== ${name} ========\n\n${await text(p)}`
-for (const n of ['react', 'react-dom', 'scheduler', 'onnxruntime-web', 'onnxruntime-common', 'mediabunny']) {
+for (const n of ['react', 'react-dom', 'scheduler', 'onnxruntime-web', 'onnxruntime-common', 'mediabunny', 'pdfjs-dist']) {
   const dir = join(root, 'node_modules', n)
   const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))
   const file = existsSync(dir) && readdirSync(dir).find(f => /^licen[sc]e/i.test(f))

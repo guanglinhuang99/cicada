@@ -16,6 +16,7 @@
   "dependencies": {
     "mediabunny": "^1.66.8",
     "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

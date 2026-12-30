@@ -1,7 +1,8 @@
 import { arr, num, obj, objs, parseObject, str, writeJson } from './json.ts'
-import { clock, emptyNotes, iso, notesEmpty, type Fishbone, type Line, type NoteItem, type Notes, type NoteTerm, type NoteTopic, type Session } from './models.ts'
+import { clock, emptyNotes, iso, notesEmpty, type Fishbone, type Layout, type Line, type NoteItem, type Notes, type NoteTerm, type NoteTopic, type Session } from './models.ts'
 import { labels, namedNotes, type Labels } from './speakers.ts'
 import { shown } from './correction.ts'
+import { layoutFormat, readLayoutNotes, whenHeld } from './layout.ts'
 import { writtenIn } from './text.ts'
 import type { ChatOptions } from './llm.ts'
 
@@ -15,7 +16,7 @@ const SUMMARY_LIMIT = 160
 const SPLIT_MINUTES = 100
 const PART_MINUTES = 60
 
-export interface Template { id: string; name: string; sections: string[]; rules: string; order?: string[]; custom?: boolean }
+export interface Template { id: string; name: string; sections: string[]; rules: string; order?: string[]; custom?: boolean; layout?: Layout }
 
 export const TEMPLATES: Template[] = [
   { id: 'cicada', name: '标准纪要', sections: [], rules: '' },
@@ -158,7 +159,8 @@ const partTopics = (n: number): number => Math.max(2, Math.floor(MAX_TOPICS / Ma
 
 export interface Ask { template: Template; language: string; extra?: string; context?: string }
 
-function compact(n: Notes, from: number): string {
+function compact(n: Notes, from: number, layout?: Layout): string {
+  if (layout) return writeJson({ title: n.title, heading: n.heading, summary: n.summary, info: n.info, sections: layout.parts.map(p => ({ title: p.title, items: (p.todo ? n.todos : n.sections?.find(s => s.title === p.title)?.items ?? []).map(i => ({ head: i.head, text: i.text, cells: i.cells, owner: i.owner, due: i.due })) })) }, false)
   return writeJson({
     title: n.title, summary: n.summary, topics: n.topics.slice(from).map(t => ({ start: t.start, title: t.title, summary: t.summary, points: t.points, fishbone: t.fishbone })),
     conclusions: n.conclusions.map(c => c.text), todos: n.todos.map(t => t.text), terms: n.terms,
@@ -170,7 +172,7 @@ export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, a
   const { final, frozen = 0, part } = o
   const line = (i: number) => {
     const l = lines[i]
-    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? '你' : who.number(l) || !who.any ? who.name(l).replace('说话人 ', '说话人') : '未识别'}] ${shown(l)}`
+    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? (ask.template.layout ? '说话人0' : '你') : who.number(l) || !who.any ? who.name(l).replace('说话人 ', '说话人') : '未识别'}] ${shown(l)}`
   }
   const task = part ? `that has just ended. It was long, so it is noted in parts: write the notes for part ${part[0]} of ${part[1]} only, from the lines below`
     : final ? 'that has just ended. Rewrite them from the whole transcript' : 'that is still going on. Update them with the new lines'
@@ -178,12 +180,13 @@ export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, a
   if (ask.context) p += ask.context + '\n'
   if (!final) {
     if (frozen) p += 'Earlier topics (settled: kept as they are, do not return them):\n' + notes.topics.slice(0, frozen).map(t => `- ${clock(t.start)} ${t.title}: ${t.summary}`).join('\n') + '\n\n'
-    p += `Current notes (JSON${frozen ? ', latest topics only' : ''}):\n${notesEmpty(notes) ? '{}' : compact(notes, frozen)}\n\n`
+    p += `Current notes (JSON${frozen ? ', latest topics only' : ''}):\n${notesEmpty(notes) ? '{}' : compact(notes, frozen, ask.template.layout)}\n\n`
   }
   const context = Math.max(0, from - 2)
   if (context < from) p += 'Already covered (context only):\n' + Array.from({ length: from - context }, (_, i) => line(context + i)).join('\n') + '\n\n'
-  p += `${final ? 'Transcript' : 'New lines'} (exact line id as shown in brackets${from ? `, starting at L${from + 1}` : ''}, mm:ss, speaker 对方=the other side / 现场=people in the room / 你=me / a name or 说话人N=one person on the other side, told apart by voice and possibly wrong when several people share a mic / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context (when several known terms could fit, or none clearly does, keep what the transcript says; never pick one by guess; never change an amount, date, rating, rate or percentage), and write a public figure's name as the news spells it. Distinguish greetings ("大家好，X老师好，我是Y" means the speaker is Y, not X), and if a new person introduces themselves under an existing 说话人N, attribute their remarks to their own name.\n`
+  p += `${final ? 'Transcript' : 'New lines'} (exact line id as shown in brackets${from ? `, starting at L${from + 1}` : ''}, mm:ss, speaker 对方=the other side / 现场=people in the room / ${ask.template.layout ? '说话人0=the user' : '你=me'} / a name or 说话人N=one person on the other side, told apart by voice and possibly wrong when several people share a mic / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context (when several known terms could fit, or none clearly does, keep what the transcript says; never pick one by guess; never change an amount, date, rating, rate or percentage), and write a public figure's name as the news spells it. Distinguish greetings ("大家好，X老师好，我是Y" means the speaker is Y, not X), and if a new person introduces themselves under an existing 说话人N, attribute their remarks to their own name.\n`
   p += lines.slice(from).map((_, i) => line(from + i)).join('\n')
+  if (ask.template.layout) return p + '\n\n' + format(ask, who.any, final, frozen)
   if (final && from < lines.length) {
     const span = lines.at(-1)!.t - lines[from].t
     const most = Math.max(1, Math.min(part ? partTopics(part[1]) : MAX_TOPICS, Math.floor(span / 180) + 1))
@@ -197,6 +200,7 @@ export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, a
 
 function format(ask: Ask, voices: boolean, final: boolean, frozen: number): string {
   const { template: t, language, extra } = ask
+  if (t.layout) return layoutFormat(t.layout, t.rules, language, extra)
   const sections = t.sections.length ? `,\n "sections": [${t.sections.map(s => `{"title": ${JSON.stringify(s)}, "items": [{"text": "...", "owner": null, "evidence": ["L6"]}]}`).join(', ')}]` : ''
   return `Return the full notes as one JSON object with exactly these keys:
 {"title": "the meeting's name: what it is about, a few words",
@@ -222,7 +226,7 @@ Rules (be brief: these notes are read at a glance during the meeting):
 - Use empty arrays when there is nothing. No markdown, no text outside the JSON.${sections ? '\n- sections: return every section listed, in that order, titles unchanged; empty items when the meeting said nothing on it.' : ''}${t.rules ? '\n' + t.rules : ''}${extra?.trim() ? '\nThe user also asks (never at the cost of the rules on evidence): ' + extra.trim() : ''}`
 }
 
-export function parse(raw: string, times: number[], startedAt: number, sections: string[] = []): Notes | undefined {
+export function parse(raw: string, times: number[], startedAt: number, sections: string[] = [], layout?: Layout, known = ''): Notes | undefined {
   const root = parseObject(raw)
   if (!root) return undefined
   const s = (v: unknown): string => str(v)?.trim() ?? ''
@@ -248,6 +252,10 @@ export function parse(raw: string, times: number[], startedAt: number, sections:
     const points = arr(t.points).map(p => ({ text: s(obj(p)?.text ?? p), t: timeOf(obj(p)?.evidence) ?? null })).filter(p => p.text)
     const said = [timeOf(t.evidence), ...points.map(p => p.t)].filter((x): x is number => x != null)
     n.topics.push({ start: said.length ? Math.min(...said) : num(t.start) ?? startedAt, title, summary: s(t.summary), points: points.map(p => p.text), pointTimes: timed(points.map(p => p.t)), fishbone })
+  }
+  if (layout) {
+    readLayoutNotes(n, root, layout, refs, times, known)
+    return notesEmpty(n) || !itemsOf(n).length ? undefined : n
   }
   const items = (v: unknown): NoteItem[] => objs(v).map(i => ({ text: s(i.text), owner: s(i.owner) || undefined, due: s(i.due) || undefined, support: refs(i.evidence).length, t: timeOf(i.evidence) })).filter(i => i.text)
   n.conclusions = items(root.conclusions)
@@ -289,7 +297,7 @@ function thinned(topics: NoteTopic[], count: number, end: number): NoteTopic[] {
 function mergePrompt(all: string[], lines: Line[], ask: Ask, voices: boolean): string {
   let p = `You keep notes for a meeting that has just ended. It was long, so each part was noted on its own; below are those notes, in time order (JSON; evidence ids are transcript lines, L1 the first). Merge them into the notes for the whole meeting.\nWrite the notes in ${ask.language}. Return JSON only.\n\n`
   all.forEach((x, i) => { p += `Part ${i + 1} of ${all.length}:\n${x}\n\n` })
-  p += `This meeting ran ${clock(lines.at(-1)!.t - lines[0].t)}. Return "topics": []: the parts' topics are kept as they are. Name and summarise the whole meeting, every part of it; keep each conclusion, to-do${ask.template.sections.length ? ', section item' : ''} and term once, with the evidence ids it had (joined when you merge two).\n\n`
+  p += `This meeting ran ${clock(lines.at(-1)!.t - lines[0].t)}. ${ask.template.layout ? '' : `Return "topics": []: the parts' topics are kept as they are. `}Name and summarise the whole meeting, every part of it; keep each conclusion, to-do${ask.template.sections.length || ask.template.layout ? ', section item' : ''} and term once, with the evidence ids it had (joined when you merge two).\n\n`
   return p + format(ask, voices, true, 0)
 }
 
@@ -309,11 +317,12 @@ export async function writeNotes(chat: Chat, session: Session, ask: Ask, mode: M
   const frozen = mode === 'live' ? Math.max(0, base.topics.length - EDITABLE_TOPICS) : 0
   const times = lines.map(l => l.t)
   const maxTokens = ask.template.id === 'brief' ? 4000 : 8000
-  const opts: ChatOptions = { json: true, maxTokens, timeout: mode === 'live' ? 180 : 1200, patient: mode !== 'live', signal }
-  const sections = ask.template.sections
+  const opts: ChatOptions = { json: !ask.template.layout, maxTokens, timeout: mode === 'live' ? 180 : 1200, patient: mode !== 'live', signal }
+  const { sections, layout } = ask.template
+  if (layout) ask = { ...ask, context: [ask.context, whenHeld(session)].filter(Boolean).join('\n') }
   let next = final ? await inParts(chat, lines, who, ask, times, start, opts) : undefined
   for (let attempt = 0; !next && attempt < (mode === 'live' ? 1 : 2); attempt++) {
-    const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.`, opts), times, start, sections)
+    const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.`, opts), times, start, sections, layout, `${ask.context}\n${lines.map(shown).join('\n')}`)
     if (!parsed) break
     if (written(parsed, ask.language)) next = parsed
   }
@@ -325,6 +334,7 @@ export async function writeNotes(chat: Chat, session: Session, ask: Ask, mode: M
   next.covered = lines.length
   next.updatedAt = iso(new Date())
   next.final = final
+  next.layout = layout
   next.template = ask.template.id === 'cicada' ? undefined : ask.template.id
   return next
 }
@@ -332,20 +342,21 @@ export async function writeNotes(chat: Chat, session: Session, ask: Ask, mode: M
 async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: number[], start: number, opts: ChatOptions): Promise<Notes | undefined> {
   const ranges = parts(lines)
   if (ranges.length <= 1) return undefined
+  const { layout } = ask.template
   const replies = await Promise.all(ranges.map(([a, b], i) =>
     chat(prompt(emptyNotes(), lines.slice(0, b), a, who, ask, { final: true, part: [i + 1, ranges.length] }), `Write the notes for this part. Write them in ${ask.language}.`, opts)))
   const topics: NoteTopic[] = []
   const rest: string[] = []
   for (const [i, raw] of replies.entries()) {
-    const parsed = parse(raw, times, start)
+    const parsed = parse(raw, times, start, [], layout)
     const root = parseObject(raw)
-    if (!parsed?.topics.length || !root) return undefined
+    if (!parsed || (!layout && !parsed.topics.length) || !root) return undefined
     topics.push(...thinned(parsed.topics, partTopics(ranges.length), lines[ranges[i][1] - 1].t))
     delete root.topics
     rest.push(writeJson(root, false))
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    const merged = parse(await chat(mergePrompt(rest, lines, ask, who.any), `Merge the notes. Write them in ${ask.language}.`, opts), times, start, ask.template.sections)
+    const merged = parse(await chat(mergePrompt(rest, lines, ask, who.any), `Merge the notes. Write them in ${ask.language}.`, opts), times, start, ask.template.sections, layout, `${ask.context}\n${lines.map(shown).join('\n')}`)
     if (!merged) return undefined
     merged.topics = topics
     if (written(merged, ask.language)) return merged
@@ -353,5 +364,5 @@ async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: 
   return undefined
 }
 
-export const shownNotes = (s: Session): Notes | undefined => s.notes && !notesEmpty(s.notes) ? namedNotes(s.notes, labels(s).names) : undefined
+export const shownNotes = (s: Session): Notes | undefined => s.notes && !notesEmpty(s.notes) ? namedNotes(s.notes, s.notes.layout ? new Map([[0, s.voiceNames?.me || '我'], ...labels(s).names]) : labels(s).names) : undefined
 export const withOwner = (i: NoteItem): string => i.text + (i.owner || i.due ? `（${[i.owner, i.due].filter(Boolean).join('，')}）` : '')

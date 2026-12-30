@@ -2,6 +2,7 @@ node_modules/
 dist/
 public/models/
 public/ort/
+public/cmaps/
 public/voiceprint.onnx
 public/sample.m4a
 test-results/

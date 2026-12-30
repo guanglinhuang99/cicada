@@ -27,3 +27,27 @@ export function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
   for (const p of all) { out.set(p, o); o += p.length }
   return out
 }
+
+async function inflate(b: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())
+}
+
+export async function unzip(b: Uint8Array<ArrayBuffer>, want: (name: string) => boolean): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
+  const d = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  let end = b.length - 22
+  while (end >= 0 && d.getUint32(end, true) !== 0x06054b50) end--
+  if (end < 0) throw new Error('不是 zip 文件')
+  const out = new Map<string, Uint8Array<ArrayBuffer>>()
+  let at = d.getUint32(end + 16, true)
+  for (let i = d.getUint16(end + 10, true); i > 0; i--) {
+    const [method, size, name, extra, note, from] = [d.getUint16(at + 10, true), d.getUint32(at + 20, true), d.getUint16(at + 28, true), d.getUint16(at + 30, true), d.getUint16(at + 32, true), d.getUint32(at + 42, true)]
+    const path = new TextDecoder().decode(b.subarray(at + 46, at + 46 + name))
+    if (want(path)) {
+      const start = from + 30 + d.getUint16(from + 26, true) + d.getUint16(from + 28, true)
+      const data = b.slice(start, start + size)
+      out.set(path, method ? await inflate(data) : data)
+    }
+    at += 46 + name + extra + note
+  }
+  return out
+}

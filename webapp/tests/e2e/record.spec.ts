@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { audio, browser, importAudio, needs, open, said, shot } from './kit.ts'
 
 const go = async (page: Page, name: string) => { await page.locator('.side-end').getByRole('button', { name: '设置' }).click(); await page.locator('.settings nav').getByRole('button', { name }).click() }
-const people = (page: Page) => page.locator('.voices .chip').allInnerTexts()
+const people = (page: Page) => page.locator('.voices .chip.who:not(.me):not(.none)').allInnerTexts()
 
 test('中文识别、四人区分、导出、搜索、离线、历史', async () => {
   needs('0-four-speakers-zh.wav')
@@ -24,17 +24,17 @@ test('中文识别、四人区分、导出、搜索、离线、历史', async ()
   await shot(page, 'speakers')
   await ask.getByRole('button', { name: '确认' }).click()
   await expect(ask).toHaveCount(0)
-  await expect(page.locator('.voices .chip', { hasText: '王芳' })).toHaveCount(1)
+  await expect(page.locator('.voices .chip.who:not(.me):not(.none)', { hasText: '王芳' })).toHaveCount(1)
 
-  await page.locator('.voices .chip').nth(3).click()
+  await page.locator('.voices .chip.who:not(.me):not(.none) .icon').nth(3).click()
   await page.getByLabel('姓名').fill('雷军')
   await page.getByRole('button', { name: '改名' }).click()
   await expect(page.locator('.said > .who', { hasText: '雷军' })).toHaveCount(1)
-  await page.locator('.voices .chip').nth(1).click()
+  await page.locator('.voices .chip.who:not(.me):not(.none) .icon').nth(1).click()
   await page.getByRole('button', { name: '并入说话人 3' }).click()
-  await expect(page.locator('.voices .chip')).toHaveCount(3)
+  await expect(page.locator('.voices .chip.who:not(.me):not(.none)')).toHaveCount(3)
   await page.locator('.toast').getByRole('button', { name: '撤销' }).click()
-  await expect(page.locator('.voices .chip')).toHaveCount(4)
+  await expect(page.locator('.voices .chip.who:not(.me):not(.none)')).toHaveCount(4)
 
   await page.getByRole('button', { name: '导出' }).click()
   const [md] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Markdown' }).click()])
@@ -75,7 +75,7 @@ test('中文识别、四人区分、导出、搜索、离线、历史', async ()
   const again = await browser({ dir })
   await open(again.page)
   await again.page.locator('.records .record').first().click()
-  await expect(again.page.locator('.voices .chip')).toHaveCount(4)
+  await expect(again.page.locator('.voices .chip.who:not(.me):not(.none)')).toHaveCount(4)
   await go(again.page, '模型和数据')
   for (const f of [saved, '../Tests/fixtures/folder-export/session.json', '../linux/tests/mac-fixes-session.json']) {
     const [c] = await Promise.all([again.page.waitForEvent('filechooser'), again.page.getByRole('button', { name: '选文件', exact: true }).click()])
