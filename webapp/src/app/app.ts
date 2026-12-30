@@ -20,7 +20,7 @@ import { isEcho } from '../core/echo.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
 import { carry } from '../core/todos.ts'
-import { active, COMPANY, key as termKey, oldSample, own, parseFile, parsePack, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
+import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
@@ -115,9 +115,7 @@ export class App {
     const list = await this.packText('packs.json')
     if (!list) return
     this.packs = await list.json() as string[]
-    const company = parsePack(await (await this.packText('company.txt'))?.text() ?? '')
-    this.companyWords = company.terms
-    for (const [k, en] of company.english) this.english.set(k, en)
+    this.companyWords = this.learnEnglish(parseText(await (await this.packText('company.txt'))?.text() ?? ''))
     void Promise.all(this.packs.map(p => this.packWords(p))).catch(() => {})
     this.changed()
     if (!first && !this.vocabulary.terms.some(oldSample)) return
@@ -129,10 +127,19 @@ export class App {
   private async packWords(name: string): Promise<Term[]> {
     const r = await this.packText(`${name}.txt`)
     if (!r) throw new Error(`没有读到「${name}」的热词，请刷新后再试`)
-    const { terms, english } = parsePack(await r.text())
-    for (const [k, en] of english) this.english.set(k, en)
+    return this.learnEnglish(parseText(await r.text()))
+  }
+
+  private learnEnglish(terms: Term[]): Term[] {
+    for (const t of terms) if (t.english) this.english.set(termKey(t.word), t.english)
     return terms
   }
+
+  englishOf(t: { word: string; english?: string }): string { return t.english ?? this.english.get(termKey(t.word)) ?? '' }
+
+  ownEnglish(word: string, english?: string): string | undefined { return english === undefined || english.trim() === this.englishOf({ word }) ? undefined : english.trim() }
+
+  addWords(terms: Term[]): { added: number; updated: number } { return this.vocabulary.add(terms.map(t => ({ ...t, english: this.ownEnglish(t.word, t.english) }))) }
 
   get industry(): string { return this.vocabulary.terms.find(t => !own(t) && this.packs.includes(t.category ?? ''))?.category ?? '' }
 
@@ -768,7 +775,8 @@ export class App {
   }
 
   private pairs(s: Session): Pair[] {
-    return [...(s.web?.context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)].map(word => ({ word, english: this.english.get(termKey(word)) }))
+    const own = (s.web?.context?.words ?? []).map(word => ({ word, english: this.englishOf({ word, english: this.vocabulary.find(word)?.english }) }))
+    return [...own, ...this.vocabulary.terms.filter(active).map(t => ({ word: t.word, english: this.englishOf(t) }))]
   }
 
   private async translateInBrowser(job: Translating): Promise<void> {
@@ -886,11 +894,7 @@ export class App {
         const key = (k: 'ai' | 'asrApi') => ({ ...now[k], ...saved[k], key: saved[k]?.baseUrl === now[k].baseUrl ? now[k].key : '' })
         const templates = [...now.templates, ...(saved.templates ?? []).filter(t => !now.templates.some(x => x.id === t.id))]
         this.set({ ...restore({ ...now, ...saved, ai: key('ai'), asrApi: key('asrApi'), preset: undefined, micId: now.micId }), templates })
-        const terms = readTerms(a.vocabulary)
-        const pack = terms.some(t => !own(t) && t.category !== COMPANY)
-        const mine = this.vocabulary.terms.filter(t => own(t) || t.category === COMPANY || !pack)
-        const has = new Set(mine.map(t => termKey(t.word)))
-        this.vocabulary.restore([...mine, ...terms.filter(t => !has.has(termKey(t.word)))])
+        this.vocabulary.merge(readTerms(a.vocabulary))
         for (const p of readProfiles(a.profiles)) if (!this.profiles.some(x => x.id === p.id)) await this.db.putProfile(p)
         this.profiles = await this.db.profiles()
         this.channel.postMessage('*')
@@ -903,7 +907,7 @@ export class App {
   async importWords(file: File): Promise<void> {
     const terms = parseFile(file.name, await file.text())
     if (!terms.length) throw new Error('这个文件里没有读到词')
-    const r = this.vocabulary.add(readTerms(terms))
+    const r = this.addWords(readTerms(terms))
     this.say(`新增 ${r.added} 个词，更新 ${r.updated} 个`)
   }
 

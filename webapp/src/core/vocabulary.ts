@@ -2,7 +2,8 @@ import { bool, num, objs, str, strs, writeJson } from './json.ts'
 import { isTranslation } from './correction.ts'
 import { iso } from './models.ts'
 
-export interface Term { word: string; heard: string[]; source: string; fixes: number; used?: string; category?: string; enabled?: boolean }
+// english 只记用户自己填的；没填过时用热词文件里的，清空后存成空字符串
+export interface Term { word: string; english?: string; heard: string[]; source: string; fixes: number; used?: string; category?: string; enabled?: boolean }
 
 export const key = (s: string): string => s.normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
 export const active = (t: Term): boolean => t.enabled !== false
@@ -21,32 +22,31 @@ export function learnable(heard: string, word: string): [string, string] | undef
 
 export const readTerms = (v: unknown): Term[] => objs(v).flatMap(o => {
   const word = str(o.word)?.trim()
-  return word ? [{ word, heard: strs(o.heard), source: str(o.source) ?? 'user', fixes: num(o.fixes) ?? 0, used: str(o.used), category: str(o.category), enabled: bool(o.enabled) }] : []
+  return word ? [{ word, english: o.english === '' || (typeof o.english === 'string' && goodEnglish(o.english)) ? o.english : undefined, heard: strs(o.heard), source: str(o.source) ?? 'user', fixes: num(o.fixes) ?? 0, used: str(o.used), category: str(o.category), enabled: bool(o.enabled) }] : []
 })
 
 export const writeTerms = (terms: Term[]): string => writeJson(terms).replaceAll('\\/', '/')
 
 const heardList = (s: string): string[] => s.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean)
 
+export const chinese = (s: string): boolean => /\p{Script=Han}/u.test(s)
+export const goodEnglish = (s: string): boolean => /[A-Za-z]/.test(s) && !chinese(s) && !/[=|｜\n]/.test(s) && s.length <= 80
+
 export function parseText(text: string): Term[] {
   return text.split(/\r?\n/).flatMap(raw => {
     const line = raw.trim()
     if (!line) return []
     const at = line.indexOf('=')
-    if (at >= 0) return make(line.slice(0, at), heardList(line.slice(at + 1)))
+    const [word, english] = (at >= 0 ? line.slice(0, at) : line).split(/[|｜]/)
+    if (at >= 0 || english !== undefined) return make(word, at >= 0 ? heardList(line.slice(at + 1)) : [], undefined, undefined, english)
     return line.split(/[、；;，]/).flatMap(w => make(w, []))
   })
 }
 
-export function parsePack(text: string): { terms: Term[]; english: Map<string, string> } {
-  const english = new Map<string, string>()
-  const plain = text.replace(/^([^=|\r\n]*?)\s*\|\s*([^=\r\n]*?)\s*(?==|$)/gm, (_, word: string, en: string) => { english.set(key(word), en); return `${word} ` })
-  return { terms: parseText(plain), english }
-}
-
-function make(word: string, heard: string[], category?: string, enabled?: boolean): Term[] {
+function make(word: string, heard: string[], category?: string, enabled?: boolean, english = ''): Term[] {
   const w = word.trim()
-  return w && w.length <= 40 ? [{ word: w, heard, source: 'user', fixes: 0, category: category || undefined, enabled }] : []
+  const en = english.trim()
+  return w && w.length <= 40 ? [{ word: w, english: chinese(w) && goodEnglish(en) ? en : undefined, heard, source: 'user', fixes: 0, category: category || undefined, enabled }] : []
 }
 
 function csvRows(text: string): string[][] {
@@ -74,17 +74,17 @@ export function parseFile(name: string, text: string): Term[] {
   if (/\.csv$/i.test(name)) {
     const rows = csvRows(t)
     if (/^(词语?|热词|word)$/i.test(rows[0]?.[0]?.trim() ?? '')) rows.shift()
-    return rows.flatMap(([w, heard = '', category = '', on = '']) => make(w, heardList(heard), category.trim(), /^(否|停用|0|false|no)$/i.test(on.trim()) ? false : undefined))
+    return rows.flatMap(([w, heard = '', category = '', on = '', english = '']) => make(w, heardList(heard), category.trim(), /^(否|停用|0|false|no)$/i.test(on.trim()) ? false : undefined, english))
   }
   return parseText(t)
 }
 
 export function writeCsv(terms: Term[]): string {
   const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s)
-  return '\ufeff' + ['词,误听写法,分类,启用', ...terms.map(t => [t.word, t.heard.join('、'), t.category ?? '', active(t) ? '是' : '否'].map(q).join(','))].join('\r\n') + '\r\n'
+  return '\ufeff' + ['词,误听写法,分类,启用,英文', ...terms.map(t => [t.word, t.heard.join('、'), t.category ?? '', active(t) ? '是' : '否', t.english ?? ''].map(q).join(','))].join('\r\n') + '\r\n'
 }
 
-export const writeTxt = (terms: Term[]): string => terms.map(t => (t.heard.length ? `${t.word} = ${t.heard.join('、')}` : t.word)).join('\n') + '\n'
+export const writeTxt = (terms: Term[]): string => terms.map(t => t.word + (t.english ? ` | ${t.english}` : '') + (t.heard.length ? ` = ${t.heard.join('、')}` : '')).join('\n') + '\n'
 
 export class Vocabulary {
   terms: Term[]
@@ -111,6 +111,15 @@ export class Vocabulary {
 
   restore(terms: Term[]): void { this.set(terms) }
 
+  // 恢复备份：自己的词以这个浏览器里的为准，再用备份里自己的词；行业词只留一组，备份里有就用备份的
+  merge(saved: Term[]): void {
+    const industry = saved.some(t => !own(t) && t.category !== COMPANY)
+    const theirs = new Set(saved.filter(own).map(t => key(t.word)))
+    const mine = this.terms.filter(t => own(t) || (!theirs.has(key(t.word)) && (t.category === COMPANY || !industry)))
+    const has = new Set(mine.map(t => key(t.word)))
+    this.set([...mine, ...saved.filter(t => !has.has(key(t.word)))])
+  }
+
   add(list: Term[]): { added: number; updated: number } {
     const terms = [...this.terms]
     let added = 0
@@ -119,8 +128,9 @@ export class Vocabulary {
       const i = terms.findIndex(x => key(x.word) === key(t.word))
       if (i < 0) { terms.push(t); added++; continue }
       const heard = [...terms[i].heard, ...t.heard.filter(h => !terms[i].heard.some(x => key(x) === key(h)))]
-      const taken = !own(terms[i]) && (heard.length > terms[i].heard.length || t.category !== terms[i].category)
-      terms[i] = { ...terms[i], heard, ...(taken ? { source: t.source, category: t.category } : { category: t.category ?? terms[i].category }), enabled: t.enabled ?? terms[i].enabled }
+      const english = t.english ?? terms[i].english
+      const taken = !own(terms[i]) && (english !== terms[i].english || heard.length > terms[i].heard.length || t.category !== terms[i].category)
+      terms[i] = { ...terms[i], english, heard, ...(taken ? { source: t.source, category: t.category } : { category: t.category ?? terms[i].category }), enabled: t.enabled ?? terms[i].enabled }
       updated++
     }
     this.set(terms)

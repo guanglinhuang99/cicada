@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { COMPANY, key, oldSample, own, parsePack, parseText, Vocabulary, type Term } from '../../src/core/vocabulary.ts'
+import { COMPANY, key, oldSample, own, parseFile, parseText, readTerms, Vocabulary, writeCsv, writeTerms, writeTxt, type Term } from '../../src/core/vocabulary.ts'
 
 const DIR = 'public/words/'
 const names = JSON.parse(readFileSync(`${DIR}packs.json`, 'utf8')) as string[]
@@ -36,7 +36,7 @@ test('旧的示例词换成行业词，停用过的仍停用，填过误听的�
 
 test('热词文件：不重复、写法合规、加上公司词不超过 200 个', () => {
   expect(readdirSync(DIR).filter(f => f.endsWith('.txt') && f !== 'company.txt').sort()).toEqual(names.map(n => `${n}.txt`).sort())
-  const read = (f: string) => (existsSync(DIR + f) ? parsePack(readFileSync(DIR + f, 'utf8')).terms : [])
+  const read = (f: string) => (existsSync(DIR + f) ? parseText(readFileSync(DIR + f, 'utf8')) : [])
   const company = read('company.txt')
   const all = [...names.flatMap(n => read(`${n}.txt`)), ...company]
   const right = new Set(all.map(t => key(t.word)))
@@ -50,18 +50,45 @@ test('热词文件：不重复、写法合规、加上公司词不超过 200 个
 })
 
 test('热词文件里的英文：读得出来，不混进词里，同一个词各处译法一样', () => {
-  const pack = parsePack('永续债 | perpetual bond\n敞口 | exposure = 长口、场口\n规模\r\n减值 | impairment\r\n')
-  expect(pack.terms.map(t => [t.word, t.heard])).toEqual([['永续债', []], ['敞口', ['长口', '场口']], ['规模', []], ['减值', []]])
-  expect([...pack.english]).toEqual([['永续债', 'perpetual bond'], ['敞口', 'exposure'], ['减值', 'impairment']])
+  expect(parseText('永续债 | perpetual bond\n敞口 ｜ exposure = 长口、场口\n规模\r\n减值 | impairment\r\n久期 | 中文\n双录 | audio, video').map(t => [t.word, t.english, t.heard])).toEqual([['永续债', 'perpetual bond', []], ['敞口', 'exposure', ['长口', '场口']], ['规模', undefined, []], ['减值', 'impairment', []], ['久期', undefined, []], ['双录', 'audio, video', []]])
   const all = new Map<string, string>()
   for (const f of readdirSync(DIR).filter(f => f.endsWith('.txt'))) {
-    const { terms, english } = parsePack(readFileSync(DIR + f, 'utf8'))
-    for (const t of terms) expect(t.word, `${f} 里「${t.word}」的写法不对，应为“词 | 英文 = 误听写法”`).not.toContain('|')
-    for (const [word, en] of english) {
-      expect(en, `${f} 里「${word}」的英文写法不对`).toMatch(/^[A-Za-z0-9][\x20-\x7e]*$/)
+    const text = readFileSync(DIR + f, 'utf8')
+    const list = parseText(text).filter(t => t.english)
+    expect(list.length, `${f} 里有的英文读不出来，写法应为“词 | 英文 = 误听写法”`).toBe(text.split('|').length - 1)
+    for (const { word, english: en = '' } of list) {
       expect(all.get(word) ?? en, `「${word}」在不同文件里的英文不一样`).toBe(en)
       all.set(word, en)
     }
   }
   expect(all.size).toBeGreaterThan(400)
+})
+
+test('自己填的英文：换行业、重复添加都不丢，导出再导入一样', () => {
+  const v = new Vocabulary([])
+  v.pack('证券', parseText('两融 | margin trading\n敞口 | exposure'))
+  expect(v.terms.every(t => t.english === undefined)).toBe(true)
+  expect(v.add(parseText('两融 | margin financing\n甲系统 | System A'))).toEqual({ added: 1, updated: 1 })
+  v.add(parseText('甲系统 = 假系统'))
+  v.pack('信托', parseText('刚兑'), industry)
+  expect(v.terms.map(t => [t.word, t.english])).toEqual([['两融', 'margin financing'], ['甲系统', 'System A'], ['刚兑', undefined]])
+  v.update('两融', { english: '' })
+  const all = v.terms.map(t => [t.word, t.english || undefined, t.heard])
+  for (const back of [parseFile('a.txt', writeTxt(v.terms)), parseFile('a.csv', writeCsv(v.terms))]) expect(back.map(t => [t.word, t.english, t.heard])).toEqual(all)
+  expect(readTerms(JSON.parse(writeTerms(v.terms))).map(t => t.english)).toEqual(['', 'System A', undefined])
+})
+
+test('恢复备份：自己改过英文的行业词和公司词不会被自带的盖掉，这个浏览器里自己的词优先', () => {
+  const old = new Vocabulary([])
+  old.pack(COMPANY, parseText('乙系统 | System B'))
+  old.pack('证券', parseText('两融 | margin trading\n敞口 | exposure'))
+  old.add(parseText('乙系统 | Platform B\n两融 | margin financing\n丙系统 | System C'))
+  const saved = readTerms(JSON.parse(writeTerms(old.terms)))
+  const now = new Vocabulary([])
+  now.pack(COMPANY, parseText('乙系统'))
+  now.pack('信托', parseText('两融\n刚兑'))
+  now.add(parseText('丙系统 | Core C'))
+  now.merge(saved)
+  expect(Object.fromEntries(now.terms.map(t => [t.word, t.english]))).toEqual({ 乙系统: 'Platform B', 两融: 'margin financing', 敞口: undefined, 丙系统: 'Core C' })
+  expect(now.terms).toHaveLength(4)
 })

@@ -7,7 +7,7 @@ import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
 import { chat, endpoint } from '../core/llm.ts'
 import { TEMPLATES, type Template } from '../core/notes.ts'
-import { active, COMPANY, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
+import { active, chinese, COMPANY, goodEnglish, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
 import { FolderExport } from '../app/folder.ts'
 import { localTranslation } from '../app/localtranslate.ts'
@@ -48,17 +48,19 @@ function General() {
 function EditWord({ term, onClose, onRemove }: { term: Term; onClose: () => void; onRemove: () => void }) {
   const app = useApp()
   const [word, setWord] = useState(term.word)
+  const [english, setEnglish] = useState(app.englishOf(term))
   const [heard, setHeard] = useState(term.heard.join('、'))
   const [category, setCategory] = useState(term.category ?? '')
   const [on, setOn] = useState(active(term))
   const [bad, setBad] = useState('')
   const go = () => {
+    if (chinese(word) && english.trim() && !goodEnglish(english.trim())) { setBad('英文只能填英文，不超过 80 个字符，也不能有“=”和“|”'); return }
     if (word.trim() !== term.word && !app.vocabulary.rename(term.word, word)) { setBad('这个词已经有了，或超过 40 个字'); return }
-    app.vocabulary.update(word.trim(), { heard: heard.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean), category: category.trim() || undefined, enabled: on, source: 'user' })
+    app.vocabulary.update(word.trim(), { english: chinese(word) ? app.ownEnglish(word, english) : undefined, heard: heard.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean), category: category.trim() || undefined, enabled: on, source: 'user' })
     void app.checkWords([word.trim()]).catch(() => {})
     onClose()
   }
-  return <Modal title="编辑词" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>词<input value={word} onChange={e => setWord(e.target.value)} /></label><label>常被听成<input value={heard} onChange={e => setHeard(e.target.value)} placeholder="用顿号隔开，出现时自动改正" /></label><label>分类<input value={category} onChange={e => setCategory(e.target.value)} list="categories" /></label></div><div className="line"><span>启用</span><span className="grow" /><Toggle label={`启用 ${term.word}`} on={on} onChange={setOn} /></div>{bad && <p className="alert">{bad}</p>}<footer><button type="button" className="danger" onClick={onRemove}>删除</button><span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!word.trim()}>保存</button></footer></form></Modal>
+  return <Modal title="编辑词" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>词<input value={word} onChange={e => { setWord(e.target.value); setBad('') }} /></label>{chinese(word) && <label>英文<input value={english} onChange={e => { setEnglish(e.target.value); setBad('') }} placeholder="翻译时按它译，不填就由翻译自己决定" /></label>}<label>常被听成<input value={heard} onChange={e => setHeard(e.target.value)} placeholder="用顿号隔开，出现时自动改正" /></label><label>分类<input value={category} onChange={e => setCategory(e.target.value)} list="categories" /></label></div><div className="line"><span>启用</span><span className="grow" /><Toggle label={`启用 ${term.word}`} on={on} onChange={setOn} /></div>{bad && <p className="alert">{bad}</p>}<footer><button type="button" className="danger" onClick={onRemove}>删除</button><span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!word.trim()}>保存</button></footer></form></Modal>
 }
 
 const INDUSTRY: Record<string, string> = { 保险资产管理: 'shield', 公募基金: 'pie', 银行理财: 'bank', 证券: 'trend', 信托: 'paper', 私募股权: 'seed' }
@@ -73,9 +75,10 @@ function Words() {
   const [paste, setPaste] = useState(false)
   const [wipe, setWipe] = useState(false)
   const cats = [...new Set(v.terms.map(t => t.category).filter((x): x is string => !!x))]
-  const shown = v.terms.filter(t => (!cat || t.category === cat) && (!q || [t.word, ...t.heard].some(x => x.toLowerCase().includes(q.toLowerCase()))))
+  const shown = v.terms.filter(t => (!cat || t.category === cat) && (!q || [t.word, app.englishOf(t), ...t.heard].some(x => x.toLowerCase().includes(q.toLowerCase()))))
   useEffect(() => { void app.checkWords(v.terms.map(t => t.word)).catch(() => {}) }, [v.terms.length])
-  const add = () => { const list = parseText(text).map(t => ({ ...t, category: cat || t.category })); if (!list.length) return; const r = v.add(list); setText(''); setPaste(false); app.say(r.updated ? `新增 ${r.added} 个，已有 ${r.updated} 个` : `新增 ${r.added} 个词`) }
+  const add = () => { const list = parseText(text).map(t => ({ ...t, category: cat || t.category })); if (!list.length) return; const r = app.addWords(list); setText(''); setPaste(false); app.say(r.updated ? `新增 ${r.added} 个，已有 ${r.updated} 个` : `新增 ${r.added} 个词`) }
+  const full = () => shown.map(t => ({ ...t, english: app.englishOf(t) || t.english }))
   const on = shown.some(active)
   const undo = (f: () => void, say: string) => { const old = v.terms; f(); app.say(say, { undo: () => v.restore(old) }) }
   const industry = async (name: string) => {
@@ -101,15 +104,15 @@ function Words() {
         <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
         <select aria-label="分类" value={cat} onChange={e => setCat(e.target.value)}><option value="">全部分类</option>{cats.map(c => <option key={c}>{c}</option>)}</select>
         <button type="button" onClick={() => pick('.txt,.csv,.json', f => void Promise.all(f.map(x => app.importWords(x))).catch(app.fail), { multiple: true })}>导入</button>
-        <select aria-label="导出词库" value="" onChange={e => { const k = e.target.value; if (k === 'txt') save('词库.txt', writeTxt(shown)); if (k === 'csv') save('词库.csv', writeCsv(shown), 'text/csv'); if (k === 'json') save('vocabulary.json', writeTerms(shown), 'application/json') }}><option value="" disabled>导出</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option></select>
+        <select aria-label="导出词库" value="" onChange={e => { const k = e.target.value; if (k === 'txt') save('词库.txt', writeTxt(full())); if (k === 'csv') save('词库.csv', writeCsv(full()), 'text/csv'); if (k === 'json') save('vocabulary.json', writeTerms(full()), 'application/json') }}><option value="" disabled>导出</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option></select>
       </div>
-      <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
+      <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 | 英文 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
       {app.unencodable.size > 0 && v.terms.some(t => app.unencodable.has(t.word)) && <p className="alert">标红的词，识别模型不认识，不会优先听成它。可以换一种写法，或填上“常被听成”。</p>}
-      <div className="chips words" key={app.industry}>{shown.map((t, i) => <button type="button" className={`chip ${active(t) ? '' : 'off'} ${app.unencodable.has(t.word) ? 'bad' : ''}`} key={t.word} style={{ animationDelay: `${Math.min(i, 60) * 9}ms` }} title={[t.heard.length && `听成 ${t.heard.join('、')}`, t.category].filter(Boolean).join(' · ') || undefined} onClick={() => setEdit(t)}>{t.word}</button>)}</div>
+      <div className="chips words" key={app.industry}>{shown.map((t, i) => <button type="button" className={`chip ${active(t) ? '' : 'off'} ${app.unencodable.has(t.word) ? 'bad' : ''}`} key={t.word} style={{ animationDelay: `${Math.min(i, 60) * 9}ms` }} title={[app.englishOf(t), t.heard.length && `听成 ${t.heard.join('、')}`, t.category].filter(Boolean).join(' · ') || undefined} onClick={() => setEdit(t)}>{t.word}</button>)}</div>
       {!shown.length && <p className="empty">{q || cat ? '没有找到' : '还没有词'}</p>}
     </section>
     {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} onRemove={() => { setEdit(undefined); undo(() => v.remove([edit.word]), `已删除「${edit.word}」`) }} />}
-    {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
+    {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 | exposure = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
     {wipe && <Confirm title={`删除 ${shown.length} 个词？`} text="只删除现在列出来的词。" action="删除" onClose={() => setWipe(false)} onYes={() => undo(() => v.remove(shown.map(t => t.word)), '已删除')} />}
     <datalist id="categories">{cats.map(c => <option key={c} value={c} />)}</datalist>
   </>
