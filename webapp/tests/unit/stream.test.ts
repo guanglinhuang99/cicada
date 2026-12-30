@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { parsePartial } from '../../src/core/json.ts'
 import { AiError, chat } from '../../src/core/llm.ts'
 import { emptyNotes, type Line, type Notes, type Session } from '../../src/core/models.ts'
-import { parts, templateOf, writeNotes } from '../../src/core/notes.ts'
+import { parse, parts, templateOf, writeNotes } from '../../src/core/notes.ts'
 
 const cfg = { baseUrl: 'https://ai.example.com/v1', key: 'k', model: 'm' }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -88,4 +88,17 @@ test('写到一半接口报错，会后写纪要时自动重试', async () => {
   await vi.advanceTimersByTimeAsync(6000)
   expect(await p).toBe('{"a":1}')
   expect(f).toHaveBeenCalledTimes(2)
+})
+
+test('模型反复写同一段时停下重写，重复列出的议题只留一个', async () => {
+  const topic = '{"title":"敞口","summary":"压降敞口","evidence":["L1"],"points":[' + Array.from({ length: 12 }, (_, i) => `{"text":"第${i}条要点说的是抵押物评估","evidence":["L${i}"]}`).join(',') + ']},'
+  let stopped = false
+  const endless = new Response(new ReadableStream({ pull(c) { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: topic } }] })}\n\n`)) }, cancel() { stopped = true } }), { headers: { 'content-type': 'text/event-stream' } })
+  const f = vi.fn().mockResolvedValueOnce(endless).mockResolvedValueOnce(events(['{"a":1}']))
+  vi.stubGlobal('fetch', f)
+  expect(await chat(cfg, 's', 'u', { onText: () => {} })).toBe('{"a":1}')
+  expect(f).toHaveBeenCalledTimes(2)
+  await vi.waitFor(() => expect(stopped).toBe(true))
+  const twice = JSON.stringify({ summary: '压降敞口。', topics: [1, 2].map(() => ({ title: '敞口', summary: '压降敞口', evidence: ['L1'], points: [] })) })
+  expect(parse(twice, [0], 0)!.topics).toHaveLength(1)
 })

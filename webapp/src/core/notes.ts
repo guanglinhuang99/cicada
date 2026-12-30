@@ -240,7 +240,7 @@ export function parse(raw: string, times: number[], startedAt: number, sections:
   n.title = s(root.title).replace(/^["“”「」《》]+|["“”「」《》]+$/g, '') || undefined
   for (const t of objs(root.topics)) {
     const title = s(t.title)
-    if (!title) continue
+    if (!title || n.topics.some(x => x.title === title && x.summary === s(t.summary))) continue
     let fishbone: Fishbone | undefined
     const f = obj(t.fishbone)
     if (f) {
@@ -328,7 +328,7 @@ async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?
   const frozen = mode === 'live' ? Math.max(0, base.topics.length - EDITABLE_TOPICS) : 0
   const times = lines.map(l => l.t)
   const maxTokens = ask.template.id === 'brief' ? 4000 : 8000
-  const opts: ChatOptions = { json: !ask.template.layout, maxTokens, timeout: mode === 'live' ? 180 : 1200, patient: mode !== 'live', signal }
+  const opts: ChatOptions = { json: !ask.template.layout, maxTokens, timeout: mode === 'live' ? 180 : 1200, patient: mode !== 'live', signal, onText: () => {} }
   const { sections, layout } = ask.template
   if (layout) ask = { ...ask, context: [ask.context, whenHeld(session)].filter(Boolean).join('\n') }
   const known = () => `${ask.context}\n${lines.map(shown).join('\n')}`

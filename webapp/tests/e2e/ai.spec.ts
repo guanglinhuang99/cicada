@@ -13,7 +13,9 @@ async function relayed(): Promise<Server> {
     const parts: Buffer[] = []
     for await (const c of q) parts.push(c as Buffer)
     const x = await fetch(AI_URL + q.url!.replace(/^\/v1/, ''), { method: q.method, headers: { 'content-type': 'application/json', authorization: q.headers.authorization ?? '' }, body: Buffer.concat(parts) }).catch(() => undefined)
-    r.writeHead(x?.status ?? 502, { ...cors, 'content-type': 'application/json' }).end(x ? await x.text() : '')
+    r.writeHead(x?.status ?? 502, { ...cors, 'content-type': x?.headers.get('content-type') ?? 'application/json' })
+    if (x?.body) for await (const c of x.body) r.write(c)
+    r.end()
   })
   await new Promise<void>(ok => relay.listen(0, '127.0.0.1', () => ok()))
   return relay

@@ -55,6 +55,14 @@ async function failure(r: Response, key: string): Promise<AiError> {
 }
 
 const CUT = 'AI 接口中途断开了，请重试。'
+const LOOPED = 'AI 模型一直在重复同一段话，没有写完，请重试。'
+const LOOP_CHARS = 200
+function looping(text: string): boolean {
+  const tail = text.slice(-LOOP_CHARS)
+  if (tail.length < LOOP_CHARS) return false
+  const once = text.lastIndexOf(tail, text.length - LOOP_CHARS - 1)
+  return once > 0 && text.lastIndexOf(tail, once - 1) >= 0
+}
 
 async function streamed(body: ReadableStream<Uint8Array>, onText: (text: string) => void, signal: AbortSignal): Promise<string> {
   const reader = body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>).getReader()
@@ -77,6 +85,7 @@ async function streamed(body: ReadableStream<Uint8Array>, onText: (text: string)
     const lines = (rest + (value ?? '')).split(/\r?\n/)
     rest = done ? '' : lines.pop()!
     lines.forEach(read)
+    if (looping(text)) { void reader.cancel().catch(() => {}); throw new AiError('reply', LOOPED) }
     if (done) break
   }
   if (!ended) throw new AiError('unreachable', CUT)
@@ -114,6 +123,7 @@ export async function chat(c: AiConfig, system: string, user: string, o: ChatOpt
         return answer
       }
     } catch (e) {
+      if (e instanceof AiError && e.message === LOOPED && attempt < 2) continue
       if (e instanceof AiError && o.patient && attempt < 2 && (e.status === 500 || e.message === CUT)) { await sleep(5000 * (attempt + 1), o.signal); continue }
       if (e instanceof AiError) throw e
       if (o.signal?.aborted) throw new AiError('aborted', '已取消')
