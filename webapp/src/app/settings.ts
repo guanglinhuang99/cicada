@@ -54,10 +54,11 @@ function follow<T extends AsrConfig & { notesModel?: string }>(saved: T | undefi
   if (!now.baseUrl) return saved ?? { ...now }
   const preset = { baseUrl: now.baseUrl, model: now.model }
   if (!saved?.baseUrl.trim()) return { ...saved, ...preset, key: saved?.key ?? '' }
+  const blocked = now.baseUrl.startsWith('https:') && /^http:\/\/(?!localhost|127\.)/.test(saved.baseUrl.trim())
+  if (blocked) return { ...preset, key: '' }
   if (was) return saved.baseUrl === was.baseUrl && saved.model === was.model ? { ...saved, ...preset } : saved
   if (origin(saved.baseUrl) === origin(now.baseUrl)) return { ...saved, ...preset, ...(saved.model !== now.model ? { notesModel: '' } : {}) }
-  const blocked = now.baseUrl.startsWith('https:') && /^http:\/\/(?!localhost|127\.)/.test(saved.baseUrl)
-  return blocked ? { ...preset, key: '' } : saved
+  return saved
 }
 
 export function asrConfig(s: Settings): AsrConfig | undefined {

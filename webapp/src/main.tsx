@@ -13,18 +13,25 @@ async function updated(): Promise<boolean> {
   const moved = new Promise<void>(ok => navigator.serviceWorker.addEventListener('controllerchange', () => ok(), { once: true }))
   reg.waiting.postMessage('update')
   await Promise.race([moved, new Promise(ok => setTimeout(ok, 3000))])
-  if (sessionStorage.updated) return false
-  sessionStorage.updated = '1'
+  if (Date.now() - Number(sessionStorage.updated ?? 0) < 10000) return false
+  sessionStorage.updated = String(Date.now())
   location.reload()
   return true
 }
 
+const idle = (): boolean => !app.live && !app.jobs.size && !app.selected && !document.querySelector('input:focus,textarea:focus,dialog[open]')
+
 async function install(started: Promise<void>): Promise<void> {
-  await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+  const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+  const renew = () => { if (reg.waiting && idle() && (performance.now() < 60000 || document.hidden)) void updated().catch(() => {}) }
+  const watch = () => reg.installing?.addEventListener('statechange', renew)
+  watch()
+  reg.addEventListener('updatefound', watch)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) renew(); else void reg.update().catch(() => {}) })
   if (self.crossOriginIsolated || sessionStorage.isolated) return
   await navigator.serviceWorker.ready
   await started
-  const go = () => { if (!app.live && !app.jobs.size && !app.selected && !document.querySelector('input:focus,textarea:focus')) { sessionStorage.isolated = '1'; location.reload() } }
+  const go = () => { if (idle()) { sessionStorage.isolated = '1'; location.reload() } }
   if (navigator.serviceWorker.controller) go()
   else navigator.serviceWorker.addEventListener('controllerchange', go, { once: true })
 }

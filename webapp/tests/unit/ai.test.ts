@@ -13,6 +13,7 @@ test('接口地址补全', () => {
   expect(endpoint('https://a.com')).toBe('https://a.com/v1/chat/completions')
   expect(endpoint('https://a.com/v1/')).toBe('https://a.com/v1/chat/completions')
   expect(endpoint('https://a.com/api/paas/v4')).toBe('https://a.com/api/paas/v4/chat/completions')
+  expect(endpoint('https://a.com/v1/audio/transcriptions')).toBe('https://a.com/v1/chat/completions')
   expect(endpoint('https://a.com/v1/chat/completions')).toBe('https://a.com/v1/chat/completions')
 })
 

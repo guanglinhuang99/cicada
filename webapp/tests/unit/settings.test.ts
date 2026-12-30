@@ -28,6 +28,7 @@ test('存着旧预设的浏览器换成现在的，自己填的别家接口不�
   expect(restore({ ai: at('', '', 'k') }, site).ai).toMatchObject({ ...now, key: 'k' })
   for (const mine of [at('https://b/v1', 'x', 'k'), at('http://localhost:1234/v1', 'x')]) expect(restore({ ai: mine }, site).ai).toEqual(mine)
   const kept = restore({}, site)
+  expect(restore({ ...kept, ai: at('http://10.0.0.1:3425/v1/audio/transcriptions', 'm2') }, site).ai).toMatchObject(now)
   const next = { ...site, ai: { ...site.ai, model: 'm3' } }
   expect(restore(kept, next).ai.model).toBe('m3')
   expect(restore({ ...kept, ai: { ...kept.ai, model: '自己选的' } }, next).ai.model).toBe('自己选的')

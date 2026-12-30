@@ -42,7 +42,7 @@ export function place(text: string, pcm: Float32Array): Word[] {
 }
 
 export function server({ baseUrl, key, model }: AsrConfig): { hear: Hear; check: () => Promise<void> } {
-  const url = `${baseUrl.trim().replace(/\/+$/, '')}/audio/transcriptions`
+  const url = `${baseUrl.trim().replace(/\/+$/, '').replace(/\/(audio\/transcriptions|chat\/completions)$/, '')}/audio/transcriptions`
   async function hear(pcm: Float32Array, words: string[]): Promise<string> {
     const wav = new Int16Array(pcm.length)
     pcm.forEach((x, i) => { wav[i] = Math.max(-1, Math.min(1, x)) * 32767 })

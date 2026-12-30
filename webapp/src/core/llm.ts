@@ -10,7 +10,7 @@ export class AiError extends Error {
 export const configured = (c: AiConfig): boolean => !!c.baseUrl.trim() && !!c.model.trim()
 
 export function endpoint(base: string): string {
-  const b = base.trim().replace(/\/+$/, '')
+  const b = base.trim().replace(/\/+$/, '').replace(/\/audio\/transcriptions$/, '')
   return b.endsWith('/chat/completions') ? b : /\/(?:v\d+\w*|openai|compatible-mode\/v\d+)$/.test(b) ? `${b}/chat/completions` : `${b}/v1/chat/completions`
 }
 
