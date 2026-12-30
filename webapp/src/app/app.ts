@@ -19,6 +19,7 @@ import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
+import { carry } from '../core/todos.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
@@ -359,7 +360,7 @@ export class App {
       lines = made.filter(m => m.track !== 'mic' || !isEcho(heard(m), remote))
     }
     await this.db.putWords(id, words)
-    this.mutate(id, x => ({ ...x, lines: lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t), notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined } }))
+    this.mutate(id, x => ({ ...x, lines: lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t), notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined } }))
     if (!lines.length) this.say('这段录音里没有听到说话声')
     await this.saveNow(id)
     if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
@@ -575,7 +576,7 @@ export class App {
         const n = await writeNotes((system, user, o) => chat(this.settings.ai, system, user, { ...o, model: this.settings.ai.notesModel }), base, ask, mode)
         if (!n) throw new AiError('reply', 'AI 的回答不能用，已保留原来的纪要。')
         if (this.get(id)?.notes !== old && mode === 'live') return
-        this.mutate(id, x => ({ ...x, notes: n }))
+        this.mutate(id, x => ({ ...x, notes: n, web: x.web && { ...x.web, done: carry(x.web.done, n.todos) } }))
         this.notesState.delete(id)
         this.failures = 0
       } catch (e) {

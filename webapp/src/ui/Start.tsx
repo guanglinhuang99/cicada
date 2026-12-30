@@ -6,13 +6,14 @@ import { LIVE, MODELS } from '../asr/catalog.ts'
 import { CaptureError, microphones, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
 import { candidates, key } from '../core/vocabulary.ts'
 import { Icon, megabytes, Segmented, Toggle } from './bits.tsx'
+import { Hero } from './Hero.tsx'
 
 type Mode = 'online' | 'room'
-const SOURCES: [Source | 'none', string, string][] = [
-  ['app', '会议软件的窗口', 'Teams、腾讯会议等桌面应用'],
-  ['tab', '浏览器标签页', '网页版会议或视频'],
-  ['system', '整个系统的声音', '会录到电脑上所有的声音'],
-  ['none', '不采集', '只录我的麦克风'],
+const SOURCES: [Source | 'none', string, string, string][] = [
+  ['app', 'window', '会议软件的窗口', 'Teams、腾讯会议等桌面应用'],
+  ['tab', 'globe', '浏览器标签页', '网页版会议或视频'],
+  ['system', 'speaker', '整个系统的声音', '会录到电脑上所有的声音'],
+  ['none', 'mic', '不采集', '只录我的麦克风'],
 ]
 
 export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; onImport: () => void }) {
@@ -60,27 +61,23 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
 
   return (
     <div className="start">
-      <h1>新建会议</h1>
-      {can.share && <Segmented label="会议方式" value={mode} options={[['online', '线上会议'], ['room', '现场会议']]} onChange={v => app.set({ room: v === 'room' })} />}
-      <section className="card">
-        {mode === 'online' && <>
-          <div className="field"><span>对方的声音</span>
-            <div className="choices" role="radiogroup" aria-label="对方的声音">{SOURCES.map(([v, name, help]) => (
-              <button type="button" role="radio" aria-checked={remote === v} key={v} onClick={() => app.set({ remote: v })}><i /><span><b>{name}</b><small>{help}</small></span></button>
-            ))}</div>
-          </div>
-          {remote === 'app' && <p className="hint">点「开始听」后，在浏览器弹出的窗口里选中会议软件，并{soundSwitch('app')}。{platform() === 'windows' ? '需要 Windows 11。' : platform() === 'mac' ? '需要 macOS 14.2 以上。' : ''}{!can.windowAudio && <strong> 当前浏览器版本可能不支持，建议用 141 以上的 Chrome 或 Edge。</strong>}</p>}
-          {remote === 'system' && <p className="hint">选中整个屏幕，并{soundSwitch('system')}。通知音、音乐等其他声音也会录进去。</p>}
-          {remote === 'tab' && <p className="hint">选中会议所在的标签页，并{soundSwitch('tab')}。</p>}
-          {remote !== 'none' && <p className="hint">浏览器会同时请求画面，喵记不保存画面。</p>}
-        </>}
-        <div className="line">
-          <span>{mode === 'room' ? '麦克风' : '我的麦克风'}</span>
-          <span className="grow" />
-          {mic && <select aria-label="麦克风" value={mics.some(m => m.deviceId === s.micId) ? s.micId : ''} onChange={e => app.set({ micId: e.target.value })}><option value="">系统默认</option>{mics.filter(m => m.deviceId && m.deviceId !== 'default' && m.label).map(m => <option key={m.deviceId} value={m.deviceId}>{m.label}</option>)}</select>}
-          {mode === 'online' && remote !== 'none' && <Toggle label="录我的麦克风" on={s.mic} onChange={v => app.set({ mic: v })} />}
-        </div>
-        {mode === 'online' && mic && remote !== 'none' && <p className="hint">在 Teams 里静音，不会关掉这里的麦克风。</p>}
+      <Hero title={['今天开', '什么会？']}>{can.share && <Segmented label="会议方式" value={mode} options={[['online', '线上会议'], ['room', '现场会议']]} onChange={v => app.set({ room: v === 'room' })} />}</Hero>
+      {mode === 'online' && <>
+        <div className="tiles sources" role="radiogroup" aria-label="对方的声音">{SOURCES.map(([v, icon, name, help]) => (
+          <button type="button" role="radio" aria-checked={remote === v} className="tile" key={v} onClick={() => app.set({ remote: v })}><span className="badge"><Icon name={icon} size={19} /></span><b>{name}</b><small>{help}</small></button>
+        ))}</div>
+        {remote !== 'none' && <p className="hint">
+          {remote === 'app' && <>点「开始听」后，在浏览器弹出的窗口里选中会议软件，并{soundSwitch('app')}。{platform() === 'windows' ? '需要 Windows 11。' : platform() === 'mac' ? '需要 macOS 14.2 以上。' : ''}{!can.windowAudio && <strong>当前浏览器版本可能不支持，建议用 141 以上的 Chrome 或 Edge。</strong>}</>}
+          {remote === 'system' && <>选中整个屏幕，并{soundSwitch('system')}。通知音、音乐等其他声音也会录进去。</>}
+          {remote === 'tab' && <>选中会议所在的标签页，并{soundSwitch('tab')}。</>}
+          浏览器会同时请求画面，喵记不保存画面。
+        </p>}
+      </>}
+      <section className="card line">
+        <span><b>{mode === 'room' ? '麦克风' : '我的麦克风'}</b>{mode === 'online' && mic && remote !== 'none' && <small className="help">在 Teams 里静音，不会关掉这里的麦克风。</small>}</span>
+        <span className="grow" />
+        {mic && <select aria-label="麦克风" value={mics.some(m => m.deviceId === s.micId) ? s.micId : ''} onChange={e => app.set({ micId: e.target.value })}><option value="">系统默认</option>{mics.filter(m => m.deviceId && m.deviceId !== 'default' && m.label).map(m => <option key={m.deviceId} value={m.deviceId}>{m.label}</option>)}</select>}
+        {mode === 'online' && remote !== 'none' && <Toggle label="录我的麦克风" on={s.mic} onChange={v => app.set({ mic: v })} />}
       </section>
       <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="down" size={14} />会议信息<small>填了之后，人名和术语会听得更准</small></button>
       {open && <section className="card info">
@@ -97,7 +94,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
       </section>}
       {problem && <p className="alert" role="alert">{problem}</p>}
       <div className="go">
-        <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={17} />{busy ? '正在打开…' : '开始听'}</button>
+        <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>
         <button type="button" className="link" onClick={onImport}>导入录音</button>
         {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), {})).catch(app.fail)}>听一段英文示例</button>}

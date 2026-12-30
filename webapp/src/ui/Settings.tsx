@@ -13,6 +13,7 @@ import { FolderExport } from '../app/folder.ts'
 import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
+import { Roll, Thumb } from './motion.tsx'
 
 export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['about', '关于']]
 
@@ -42,20 +43,23 @@ function General() {
   </>
 }
 
-function EditWord({ term, onClose }: { term: Term; onClose: () => void }) {
+function EditWord({ term, onClose, onRemove }: { term: Term; onClose: () => void; onRemove: () => void }) {
   const app = useApp()
   const [word, setWord] = useState(term.word)
   const [heard, setHeard] = useState(term.heard.join('、'))
   const [category, setCategory] = useState(term.category ?? '')
+  const [on, setOn] = useState(active(term))
   const [bad, setBad] = useState('')
   const go = () => {
     if (word.trim() !== term.word && !app.vocabulary.rename(term.word, word)) { setBad('这个词已经有了，或超过 40 个字'); return }
-    app.vocabulary.update(word.trim(), { heard: heard.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean), category: category.trim() || undefined, source: 'user' })
+    app.vocabulary.update(word.trim(), { heard: heard.split(/[、,，;；]/).map(x => x.trim()).filter(Boolean), category: category.trim() || undefined, enabled: on, source: 'user' })
     void app.checkWords([word.trim()]).catch(() => {})
     onClose()
   }
-  return <Modal title="编辑词" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>词<input value={word} onChange={e => setWord(e.target.value)} /></label><label>常被听成<input value={heard} onChange={e => setHeard(e.target.value)} placeholder="用顿号隔开，出现时自动改正" /></label><label>分类<input value={category} onChange={e => setCategory(e.target.value)} list="categories" /></label></div>{bad && <p className="alert">{bad}</p>}<footer><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!word.trim()}>保存</button></footer></form></Modal>
+  return <Modal title="编辑词" onClose={onClose}><form onSubmit={e => { e.preventDefault(); go() }}><div className="info"><label>词<input value={word} onChange={e => setWord(e.target.value)} /></label><label>常被听成<input value={heard} onChange={e => setHeard(e.target.value)} placeholder="用顿号隔开，出现时自动改正" /></label><label>分类<input value={category} onChange={e => setCategory(e.target.value)} list="categories" /></label></div><div className="line"><span>启用</span><span className="grow" /><Toggle label={`启用 ${term.word}`} on={on} onChange={setOn} /></div>{bad && <p className="alert">{bad}</p>}<footer><button type="button" className="danger" onClick={onRemove}>删除</button><span className="grow" /><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!word.trim()}>保存</button></footer></form></Modal>
 }
+
+const INDUSTRY: Record<string, string> = { 保险资产管理: 'shield', 公募基金: 'pie', 银行理财: 'bank', 证券: 'trend', 信托: 'paper', 私募股权: 'seed' }
 
 function Words() {
   const app = useApp()
@@ -79,27 +83,30 @@ function Words() {
     app.say(name ? `已换成${name}的热词` : '已去掉行业热词', { undo: () => v.restore(old) })
   }
   return <>
-    <section className="card">
-      {app.packs.length > 0 && <Row title="行业热词" help="换行业只换这一组，公司的词和自己加的词不变。"><select aria-label="行业热词" value={app.industry} onChange={e => void industry(e.target.value).catch(app.fail)}><option value="">不用</option>{app.packs.map(p => <option key={p}>{p}</option>)}</select></Row>}
-      {app.companyWords.length > 0 && <Row title="公司热词" help="公司的系统、产品和常打交道的单位。"><Toggle label="公司热词" on={v.terms.some(t => !own(t) && t.category === COMPANY)} onChange={x => { undo(() => v.pack(COMPANY, x ? app.companyWords : []), x ? '已加入公司热词' : '已去掉公司热词'); setCat('') }} /></Row>}
-      <Row title="识别时优先听成这些词" help={app.asrServer && app.asrServer.baseUrl !== SITE.asr.baseUrl ? '识别服务不一定支持，本机识别一定有效。' : '听的时候就优先听成这些词，不是写完再替换。'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row>
-      {app.settings.bias && !app.asrServer && <Row title="优先程度" help="调得太高，会把没说过的话也听成热词。"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row>}
-    </section>
-    <div className="tools">
-      <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
-      <select aria-label="分类" value={cat} onChange={e => setCat(e.target.value)}><option value="">全部分类</option>{cats.map(c => <option key={c}>{c}</option>)}</select>
-      <span className="grow" />
-      <button type="button" onClick={() => pick('.txt,.csv,.json', f => void Promise.all(f.map(x => app.importWords(x))).catch(app.fail), { multiple: true })}>导入</button>
-      <select aria-label="导出词库" value="" onChange={e => { const k = e.target.value; if (k === 'txt') save('词库.txt', writeTxt(shown)); if (k === 'csv') save('词库.csv', writeCsv(shown), 'text/csv'); if (k === 'json') save('vocabulary.json', writeTerms(shown), 'application/json') }}><option value="" disabled>导出</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option></select>
+    {app.packs.length > 0 && <div className="tiles packs" role="radiogroup" aria-label="行业热词">{[...app.packs, ''].map(p => (
+      <button type="button" role="radio" aria-checked={app.industry === p} className="tile" key={p} title={p ? '换行业只换这一组，公司的词和自己加的词不变' : undefined} onClick={() => { if (app.industry !== p) void industry(p).catch(app.fail) }}><span className="badge"><Icon name={p ? INDUSTRY[p] ?? 'folder' : 'none'} size={21} /></span><b>{p || '不用行业词'}</b></button>
+    ))}</div>}
+    <div className="pair">
+      {app.companyWords.length > 0 && <section className="card"><Row title="公司热词" help="公司的系统、产品和常打交道的单位"><Toggle label="公司热词" on={v.terms.some(t => !own(t) && t.category === COMPANY)} onChange={x => { undo(() => v.pack(COMPANY, x ? app.companyWords : []), x ? '已加入公司热词' : '已去掉公司热词'); setCat('') }} /></Row></section>}
+      <section className="card"><Row title="识别时优先听成这些词" help={app.asrServer && app.asrServer.baseUrl !== SITE.asr.baseUrl ? '识别服务不一定支持，本机识别一定有效' : '听的时候就优先听成这些词'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row></section>
+      {app.settings.bias && !app.asrServer && <section className="card"><Row title="优先程度" help="调得太高，会把没说过的话也听成热词"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row></section>}
     </div>
-    <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
-    {app.unencodable.size > 0 && v.terms.some(t => app.unencodable.has(t.word)) && <p className="alert">标红的词，识别模型不认识，不会优先听成它。可以换一种写法，或填上“常被听成”。</p>}
-    <section className="card words">
-      {shown.length > 0 && <div className="word all"><Toggle label="全部启用" on={on} onChange={x => v.updateAll(t => shown.includes(t), { enabled: x })} /><span className="grow">{shown.length} 个词</span><button type="button" className="link" onClick={() => setWipe(true)}>删除这些</button></div>}
-      {shown.map(t => <div className={`word ${active(t) ? '' : 'off'}`} key={t.word}><Toggle label={`启用 ${t.word}`} on={active(t)} onChange={x => v.update(t.word, { enabled: x })} /><button type="button" className="grow" onClick={() => setEdit(t)}><b className={app.unencodable.has(t.word) ? 'red' : ''}>{t.word}</b>{t.heard.length > 0 && <small>听成 {t.heard.join('、')}</small>}{t.category && <small className="cat">{t.category}</small>}</button><IconButton icon="trash" label={`删除 ${t.word}`} onClick={() => undo(() => v.remove([t.word]), `已删除「${t.word}」`)} /></div>)}
+    <section className="card wall">
+      <div className="tools">
+        <span className="count"><b><Roll text={String(shown.length)} /></b>个词</span>
+        {shown.length > 0 && <><label className="check"><Toggle label="全部启用" on={on} onChange={x => v.updateAll(t => shown.includes(t), { enabled: x })} />全部启用</label><button type="button" className="link" onClick={() => setWipe(true)}>删除这些</button></>}
+        <span className="grow" />
+        <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索词" aria-label="搜索词" value={q} onChange={e => setQ(e.target.value)} /></label>
+        <select aria-label="分类" value={cat} onChange={e => setCat(e.target.value)}><option value="">全部分类</option>{cats.map(c => <option key={c}>{c}</option>)}</select>
+        <button type="button" onClick={() => pick('.txt,.csv,.json', f => void Promise.all(f.map(x => app.importWords(x))).catch(app.fail), { multiple: true })}>导入</button>
+        <select aria-label="导出词库" value="" onChange={e => { const k = e.target.value; if (k === 'txt') save('词库.txt', writeTxt(shown)); if (k === 'csv') save('词库.csv', writeCsv(shown), 'text/csv'); if (k === 'json') save('vocabulary.json', writeTerms(shown), 'application/json') }}><option value="" disabled>导出</option><option value="txt">TXT</option><option value="csv">CSV</option><option value="json">JSON</option></select>
+      </div>
+      <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
+      {app.unencodable.size > 0 && v.terms.some(t => app.unencodable.has(t.word)) && <p className="alert">标红的词，识别模型不认识，不会优先听成它。可以换一种写法，或填上“常被听成”。</p>}
+      <div className="chips words" key={app.industry}>{shown.map((t, i) => <button type="button" className={`chip ${active(t) ? '' : 'off'} ${app.unencodable.has(t.word) ? 'bad' : ''}`} key={t.word} style={{ animationDelay: `${Math.min(i, 60) * 9}ms` }} title={[t.heard.length && `听成 ${t.heard.join('、')}`, t.category].filter(Boolean).join(' · ') || undefined} onClick={() => setEdit(t)}>{t.word}</button>)}</div>
       {!shown.length && <p className="empty">{q || cat ? '没有找到' : '还没有词'}</p>}
     </section>
-    {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} />}
+    {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} onRemove={() => { setEdit(undefined); undo(() => v.remove([edit.word]), `已删除「${edit.word}」`) }} />}
     {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
     {wipe && <Confirm title={`删除 ${shown.length} 个词？`} text="只删除现在列出来的词。" action="删除" onClose={() => setWipe(false)} onYes={() => undo(() => v.remove(shown.map(t => t.word)), '已删除')} />}
     <datalist id="categories">{cats.map(c => <option key={c} value={c} />)}</datalist>
@@ -295,5 +302,7 @@ const About = () => { const app = useApp(); return <section className="card abou
 
 export function Settings({ page, onPage }: { page: string; onPage: (p: string) => void }) {
   const View = { general: General, words: Words, voices: Voices, ai: Ai, audio: AudioCheck, data: Data, about: About }[page] ?? General
-  return <div className="settings"><nav aria-label="设置">{PAGES.map(([k, n]) => <button type="button" key={k} aria-current={page === k} onClick={() => onPage(k)}>{n}</button>)}</nav><div className="scroll"><div className="settings-body"><h1>{PAGES.find(p => p[0] === page)?.[1]}</h1><View /></div></div></div>
+  const nav = useRef<HTMLElement>(null)
+  useEffect(() => { const n = nav.current!; const show = () => { const b = n.querySelector<HTMLElement>('[aria-current=true]'); if (b) n.scrollTo({ left: b.offsetLeft - (n.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }) }; const o = new ResizeObserver(show); o.observe(n); return () => o.disconnect() }, [page])
+  return <div className="settings"><nav aria-label="设置" ref={nav}><Thumb />{PAGES.map(([k, n]) => <button type="button" key={k} aria-current={page === k} onClick={() => onPage(k)}>{n}</button>)}</nav><div className="scroll"><div className={`settings-body ${page}`} key={page}><View /></div></div></div>
 }

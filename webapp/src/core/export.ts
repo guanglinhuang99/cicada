@@ -2,6 +2,7 @@ import { clock, displayTitle, duration, notesEmpty, pad, recordName, type NoteIt
 import { shown } from './correction.ts'
 import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
 import { labels, type Labels } from './speakers.ts'
+import { isDone } from './todos.ts'
 
 export type Scope = 'notes' | 'transcript' | 'both'
 
@@ -68,17 +69,17 @@ export function header(s: Session): string {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())} · ${mins < 1 ? '不到 1 分钟' : `${mins} 分钟`}`
 }
 
-export function notesMarkdown(n: Notes): string {
+export function notesMarkdown(n: Notes, done: (n: number) => boolean = () => false): string {
   let out = `## 纪要\n\n${n.summary}\n\n`
-  const list = (title: string, items: NoteItem[], mark: string) => { if (items.length) out += `### ${title}\n\n${items.map(i => `- ${mark}${withOwner(i)}\n`).join('')}\n` }
+  const list = (title: string, items: NoteItem[], mark: (n: number) => string = () => '') => { if (items.length) out += `### ${title}\n\n${items.map((i, k) => `- ${mark(k)}${withOwner(i)}\n`).join('')}\n` }
   for (const part of orderOf(n)) {
     if (part === '#topics') for (const t of n.topics) {
       out += `### ${clock(t.start)} ${shortenedTitle(t.title)}\n\n${t.summary ? t.summary + '\n\n' : ''}${t.points.map(p => `- ${p}\n`).join('')}`
       if (t.fishbone) out += `\n**${t.fishbone.question || '为什么'}**\n\n${t.fishbone.branches.map(b => `- ${b.label}：${b.detail}\n`).join('')}`
       out += '\n'
-    } else if (part === '#conclusions') list('结论', n.conclusions, '')
-    else if (part === '#todos') list('待办', n.todos, '[ ] ')
-    else if (part === '#terms') { if (n.terms.length) out += `### 人名和术语\n\n${n.terms.map(t => `- **${t.name}** ${t.note}\n`).join('')}\n` } else list(part, n.sections?.find(s => s.title === part)?.items ?? [], '')
+    } else if (part === '#conclusions') list('结论', n.conclusions)
+    else if (part === '#todos') list('待办', n.todos, i => (done(i) ? '[x] ' : '[ ] '))
+    else if (part === '#terms') { if (n.terms.length) out += `### 人名和术语\n\n${n.terms.map(t => `- **${t.name}** ${t.note}\n`).join('')}\n` } else list(part, n.sections?.find(s => s.title === part)?.items ?? [])
   }
   return out
 }
@@ -89,7 +90,7 @@ export function markdown(s: Session, scope: Scope = 'both'): string {
   const who = labels(s)
   const n = shownNotes(s)
   let out = `# ${displayTitle(s)}\n\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += notesMarkdown(n) + (scope === 'both' ? '## 文字记录\n\n' : '')
+  if (n && scope !== 'transcript') out += notesMarkdown(n, i => isDone(s, i)) + (scope === 'both' ? '## 文字记录\n\n' : '')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)
@@ -102,7 +103,7 @@ export function txt(s: Session, scope: Scope = 'both'): string {
   const who = labels(s)
   const n = shownNotes(s)
   let out = `${displayTitle(s)}\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += notesMarkdown(n).replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- /gm, '· ')
+  if (n && scope !== 'transcript') out += notesMarkdown(n, i => isDone(s, i)).replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- \[x\] /gm, '☑ ').replace(/^- /gm, '· ')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)

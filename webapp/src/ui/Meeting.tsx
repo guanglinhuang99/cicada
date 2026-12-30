@@ -1,14 +1,18 @@
 import { Speakers } from './Speakers.tsx'
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { useApp } from '../app/app.ts'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useApp, type App } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
 import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
 import { CaptureError, meter, microphones } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
+import { heardWords } from '../core/heard.ts'
+import { notesEmpty } from '../core/models.ts'
 import { labels } from '../core/speakers.ts'
-import { Confirm, Icon, IconButton, Modal, Pop, save, Segmented } from './bits.tsx'
+import { active } from '../core/vocabulary.ts'
+import { Confirm, Icon, Modal, Pop, save, Segmented, Toggle } from './bits.tsx'
+import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
 import { NotesPanel } from './Notes.tsx'
 import { player } from './player.ts'
 import { FullSubtitles, openWindow, WindowSubtitles } from './Subtitles.tsx'
@@ -92,39 +96,70 @@ function MicMenu({ live, at, onClose }: { live: Live; at: DOMRect; onClose: () =
   </div></Pop>
 }
 
-const Meter = ({ v }: { v: number }) => <span className="meter" aria-hidden="true"><i style={{ width: `${Math.round(meter(v) * 100)}%` }} /></span>
+function again(app: App, live: Live, source?: 'app' | 'system' | 'tab'): void {
+  const want = source ?? (live.source === 'none' ? 'app' : live.source)
+  void live.shareAgain(want).catch(e => { if (!(e instanceof CaptureError && e.kind === 'cancelled')) app.fail(e) })
+}
+
+const loud = (live: Live, t: Track): number => { const l = live.lane(t); return l.muted || live.paused || !live.has(t) ? 0 : 0.96 * meter(l.level) ** 2 }
 
 function LiveBar({ live }: { live: Live }) {
   const app = useApp()
-  const [mic, setMic] = useState<DOMRect>()
-  const [, tick] = useState(0)
-  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 120); return () => clearInterval(t) }, [])
-  const again = (source?: 'app' | 'system' | 'tab') => { const want = source ?? (live.source === 'none' ? 'app' : live.source); void live.shareAgain(want).catch(e => { if (!(e instanceof CaptureError && e.kind === 'cancelled')) app.fail(e) }) }
-  const r = live.lane('remote')
-  const m = live.lane('mic')
+  const [, second] = useState(0)
+  useEffect(() => { const t = setInterval(() => second(Math.floor(live.time)), 200); return () => clearInterval(t) }, [live])
   return (
-    <div className="bar live-bar">
-      {live.lost.has('remote') && <div className="notice"><p>共享已停止，现在听不到对方的声音。</p><button type="button" className="primary" onClick={() => again()}>重新共享</button></div>}
+    <div className="live-bar">
+      <div className={`now ${live.paused ? 'paused' : ''}`}>
+        <img src="./icon-512.png" alt="" width="512" height="512" />
+        <span className={`state ${live.paused ? '' : 'on'}`}><span className="lab"><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : '正在听'}</span><b><Roll text={clock(live.time)} /></b></span>
+        <Wave read={() => Math.max(loud(live, 'remote'), loud(live, 'mic'))} />
+        <button type="button" className="round" aria-label={live.paused ? '继续' : '暂停'} title={live.paused ? '继续' : '暂停'} onClick={() => live.pause()} disabled={live.stopping}><Icon name={live.paused ? 'play' : 'pause'} size={20} fill={live.paused} /></button>
+        <button type="button" className="round end" onClick={() => void live.stop().catch(app.fail)} disabled={live.stopping}><Icon name="stop" size={18} fill />结束</button>
+      </div>
+      {live.lost.has('remote') && <div className="notice"><p>共享已停止，现在听不到对方的声音。</p><button type="button" className="primary" onClick={() => again(app, live)}>重新共享</button></div>}
       {live.lost.has('mic') && <div className="notice"><p>麦克风断开了，现在录不到你的声音。</p><button type="button" className="primary" onClick={() => void live.useMic(app.settings.micId).catch(app.fail)}>重新连接</button></div>}
-      {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。请确认会议里有人说话，并且分享时打开了音频开关。</p><button type="button" onClick={() => again()}>重新选择</button></div>}
+      {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。请确认会议里有人说话，并且分享时打开了音频开关。</p><button type="button" onClick={() => again(app, live)}>重新选择</button></div>}
       {live.silent('mic') && <div className="notice"><p>麦克风一直没有声音，请检查是不是选错了设备或被系统静音。</p></div>}
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
       {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button></div>}
       {live.model === 'ready' && live.away && <div className="notice"><p>识别服务连不上，录音照常，连上后会补上文字。</p></div>}
       {live.model === 'ready' && !live.away && live.behind > 8 && <div className="notice"><p>{live.server ? '识别服务' : '电脑'}有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
-      <div className="controls">
-        <span className={`state ${live.paused ? '' : 'on'}`}><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : '正在听'}<b>{clock(live.time)}</b></span>
-        <span className="grow" />
-        {(live.has('remote') || live.session.web?.tracks?.includes('remote')) ? <span className="source"><IconButton icon={r.muted ? 'speakeroff' : 'speaker'} label={r.muted ? '恢复录对方的声音' : '不录对方的声音'} on={r.muted} disabled={!live.has('remote')} onClick={() => live.mute('remote')} /><span title={live.remoteLabel}>对方</span><Meter v={r.muted || live.paused ? 0 : r.level} /></span>
-          : !live.session.room && <button type="button" className="link" onClick={() => again('app')}>加上对方的声音</button>}
-        <span className="source"><IconButton icon={m.muted || !live.has('mic') ? 'micoff' : 'mic'} label="麦克风" on={m.muted} onClick={e => setMic(e.currentTarget.getBoundingClientRect())} /><span title={live.micLabel}>{live.session.room ? '现场' : '我'}</span><Meter v={m.muted || live.paused ? 0 : m.level} /></span>
-        <span className="grow" />
-        <button type="button" onClick={() => live.pause()} disabled={live.stopping}><Icon name={live.paused ? 'play' : 'pause'} size={14} />{live.paused ? '继续' : '暂停'}</button>
-        <button type="button" className="end" onClick={() => void live.stop().catch(app.fail)} disabled={live.stopping}><Icon name="stop" size={14} fill />结束</button>
-      </div>
+    </div>
+  )
+}
+
+function LiveSide({ live, hot, onSettings }: { live: Live; hot: string[]; onSettings: () => void }) {
+  const app = useApp()
+  const [mic, setMic] = useState<DOMRect>()
+  const heard = heardWords(live.session.lines, hot)
+  const remote = live.has('remote')
+  const mine = live.session.room ? '现场' : '我'
+  return (
+    <div className="live-side">
+      <section className="card lanes">
+        {(remote || live.session.web?.tracks?.includes('remote')) ? <div className="lane"><b title={live.remoteLabel}>对方</b><Wave read={() => loud(live, 'remote')} /><Toggle label="录对方的声音" on={remote && !live.lane('remote').muted} disabled={!remote} onChange={() => live.mute('remote')} /></div>
+          : !live.session.room && <button type="button" className="link" onClick={() => again(app, live, 'app')}>加上对方的声音</button>}
+        <div className="lane"><button type="button" className="pick" aria-label="选择麦克风" title={live.micLabel || '选择麦克风'} onClick={e => setMic(e.currentTarget.getBoundingClientRect())}><b>{mine}</b><Icon name="down" size={12} /></button><Wave read={() => loud(live, 'mic')} /><Toggle label="录我的麦克风" on={live.has('mic') && !live.lane('mic').muted} onChange={() => { if (live.has('mic')) live.mute('mic'); else void live.useMic(app.settings.micId).catch(app.fail) }} /></div>
+      </section>
+      <section className="card line wide-only"><b>边听边翻译</b><span className="grow" /><Toggle label="边听边翻译" on={app.settings.translate && app.canTranslate} onChange={v => { if (app.canTranslate) void app.setTranslate(v); else onSettings() }} /></section>
+      {hot.length > 0 && <section className="card heard"><h3>听到的热词</h3>{heard.length ? <div className="chips">{heard.map(w => <span className="chip hit" key={w}>{w}</span>)}</div> : <p className="help">还没有听到</p>}</section>}
       {mic && <MicMenu live={live} at={mic} onClose={() => setMic(undefined)} />}
     </div>
   )
+}
+
+function speech(s: Session, total: number): (n: number) => Float32Array {
+  return n => {
+    const out = new Float32Array(n)
+    if (!total) return out
+    s.lines.forEach((l, i) => {
+      const said = [...shown(l)]
+      const end = Math.min(s.lines[i + 1]?.t ?? total, l.t + said.length * 0.3 + 1)
+      said.forEach((c, k) => { if (/[\p{L}\p{N}]/u.test(c)) out[Math.min(n - 1, Math.max(0, Math.floor((l.t + (end - l.t) * k / said.length) / total * n)))]++ })
+    })
+    const top = Math.max(1, ...out)
+    return out.map(v => 0.1 + 0.85 * Math.sqrt(v / top))
+  }
 }
 
 function PlayBar({ s }: { s: Session }) {
@@ -132,7 +167,15 @@ function PlayBar({ s }: { s: Session }) {
   const mine = player.id === s.id
   const total = mine && player.duration ? player.duration : s.web?.seconds ?? 0
   const t = mine ? player.time : 0
-  return <div className="bar play-bar"><IconButton icon={mine && player.playing ? 'pause' : 'play'} label={mine && player.playing ? '暂停' : '播放录音'} onClick={() => player.toggle(s.id)} disabled={mine && player.loading} /><span>{clock(t)}</span><input type="range" min={0} max={Math.max(1, total)} step={0.1} value={t} aria-label="播放位置" onChange={e => { const v = Number(e.target.value); if (mine) player.seek(v); else void player.play(s.id, v) }} /><span>{clock(total)}</span><button type="button" className="link" onClick={() => player.speed()}>{player.rate}×</button></div>
+  const heights = useMemo(() => speech(s, total), [s.lines, total])
+  return <div className="play-bar"><button type="button" className="round" aria-label={mine && player.playing ? '暂停' : '播放录音'} title={mine && player.playing ? '暂停' : '播放录音'} onClick={() => player.toggle(s.id)} disabled={mine && player.loading}><Icon name={mine && player.playing ? 'pause' : 'play'} size={18} fill={!(mine && player.playing)} /></button><span>{clock(t)}</span><span className="scrub"><Scrub heights={heights} at={total ? t / total : 0} /><input type="range" min={0} max={Math.max(1, total)} step={0.1} value={t} aria-label="播放位置" aria-valuetext={clock(t)} onChange={e => { const v = Number(e.target.value); if (mine) player.seek(v); else void player.play(s.id, v) }} /></span><span>{clock(total)}</span><button type="button" className="rate" aria-label="播放速度" title="播放速度" onClick={() => player.speed()}>{player.rate}×</button></div>
+}
+
+function CopyNotes({ s }: { s: Session }) {
+  const app = useApp()
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1700); return () => clearTimeout(t) }, [done])
+  return <button type="button" className="primary" aria-label={done ? '已复制' : '复制纪要'} title="复制纪要" onClick={() => void navigator.clipboard.writeText(markdown(s, 'notes')).then(() => setDone(true)).catch(() => app.say('复制不了，请用导出'))}><Icon name={done ? 'check' : 'copy'} /><span>{done ? '已复制' : '复制纪要'}</span></button>
 }
 
 export function Meeting({ s, query, onSettings }: { s: Session; query: string; onSettings: (page?: string) => void }) {
@@ -147,6 +190,9 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
   const job = app.jobs.get(s.id)
   const d = new Date(s.startedAt)
   const who = labels(s)
+  const terms = app.vocabulary.terms
+  const own = s.web?.context?.words
+  const hot = useMemo(() => [...(own ?? []), ...terms.filter(active).map(t => t.word)], [terms, own])
   const [ask, setAsk] = useState(false)
   const asking = !live && !job && s.hasAudio && who.any && (ask || s.web?.confirmed === false)
   const go = (t: number) => { setTab('text'); setTimeout(() => setJump({ t, n: Date.now() }), 0) }
@@ -154,30 +200,35 @@ export function Meeting({ s, query, onSettings }: { s: Session; query: string; o
   const open = (kind: 'export' | 'more' | 'view') => (e: React.MouseEvent) => setMenu({ kind, at: e.currentTarget.getBoundingClientRect() })
   const act = (f: () => void) => () => { setMenu(undefined); f() }
   return (
-    <div className={`meeting ${app.settings.hiddenNotes ? 'no-notes' : ''}`} data-tab={tab}>
-      <div className="page">
-        <header className="top">
-          <div className="meta">{d.getMonth() + 1}月{d.getDate()}日 {pad(d.getHours())}:{pad(d.getMinutes())}{!live && ` · ${lengthText(s)}`}{s.sourceFile && ` · ${s.sourceFile}`}</div>
-          <Title s={s} />
-          <div className="tabs">
-            <div className="tab-set" role="tablist"><button type="button" role="tab" aria-selected={tab === 'notes'} onClick={() => setTab('notes')}>纪要</button><button type="button" role="tab" aria-selected={tab === 'text'} onClick={() => setTab('text')}>文字记录 <small>{s.lines.length || ''}</small></button></div>
-            <span className="grow" />
-            {(anyDst || (live && app.settings.translate)) && <Segmented label="显示" value={app.settings.display} options={[['both', '双语'], ['source', '原文'], ['target', '译文']]} onChange={v => app.set({ display: v })} />}
-            <button type="button" className="quiet" onClick={open('view')} aria-label="字幕和显示" title="字幕和显示"><Icon name="text" /></button>
-            <button type="button" className="quiet" onClick={open('export')} disabled={!s.lines.length && !s.hasAudio}>导出</button>
-            <button type="button" className="quiet" onClick={open('more')} aria-label="更多" title="更多"><Icon name="more" /></button>
-          </div>
-        </header>
-        <div className="scroll"><div className="body-pane">
-          {job && <div className="job" role="status"><p>{job.text}{job.done > 0 && ` ${Math.round(job.done * 100)}%`}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button><progress value={job.done} max={1} /></div>}
-          {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
-          {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
-          <div className="text-pane"><Transcript key={s.id} s={s} query={query} jump={jump} /></div>
-          <div className="notes-inline"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></div>
-        </div></div>
-        {live ? <LiveBar live={live} /> : s.hasAudio && <PlayBar s={s} />}
+    <div className={`meeting ${app.settings.hiddenNotes ? 'no-notes' : ''} ${live ? 'live' : ''}`} data-tab={tab}>
+      {live && <LiveBar live={live} />}
+      <header className="top">
+        <div className="name-of"><Title s={s} /><div className="meta">{d.getMonth() + 1}月{d.getDate()}日 {pad(d.getHours())}:{pad(d.getMinutes())}{!live && ` · ${lengthText(s)}`}{s.sourceFile && ` · ${s.sourceFile}`}</div></div>
+        <div className="tab-set" role="tablist"><button type="button" role="tab" aria-selected={tab === 'notes'} onClick={() => setTab('notes')}>纪要</button><button type="button" role="tab" aria-selected={tab === 'text'} onClick={() => setTab('text')}>文字记录 <small>{s.lines.length || ''}</small></button></div>
+        <div className="acts">
+          {(anyDst || (live && app.settings.translate)) && <Segmented label="显示" value={app.settings.display} options={[['both', '双语'], ['source', '原文'], ['target', '译文']]} onChange={v => app.set({ display: v })} />}
+          <button type="button" className="quiet" onClick={open('view')} aria-label="字幕和显示" title="字幕和显示"><Icon name="text" /></button>
+          <button type="button" className="quiet" onClick={open('export')} disabled={!s.lines.length && !s.hasAudio}>导出</button>
+          <button type="button" className="quiet" onClick={open('more')} aria-label="更多" title="更多"><Icon name="more" /></button>
+          {!live && !notesEmpty(s.notes) && <CopyNotes s={s} />}
+        </div>
+      </header>
+      <div className="cols">
+        <div className="page">
+          {!live && s.hasAudio && <PlayBar s={s} />}
+          <div className="card sheet"><div className="scroll"><div className="body-pane">
+            {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
+            {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
+            {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
+            <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} /></div>
+            <div className="notes-inline"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></div>
+          </div></div></div>
+        </div>
+        {(live || !app.settings.hiddenNotes) && <div className="rail">
+          {live && <LiveSide live={live} hot={hot} onSettings={() => onSettings('ai')} />}
+          {!app.settings.hiddenNotes && <aside className="notes-side card scroll" aria-label="纪要"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></aside>}
+        </div>}
       </div>
-      {!app.settings.hiddenNotes && <aside className="notes-side scroll" aria-label="纪要"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></aside>}
 
       {menu?.kind === 'export' && <ExportMenu s={s} at={menu.at} onClose={() => setMenu(undefined)} />}
       {menu?.kind === 'view' && <Pop at={menu.at} label="字幕和显示" onClose={() => setMenu(undefined)}>

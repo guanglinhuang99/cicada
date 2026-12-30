@@ -3,6 +3,7 @@ import { app, useApp } from '../app/app.ts'
 import { clock, type Line, type LineFix, type Session, type Track } from '../core/models.ts'
 import { apply, applied, core, label as fixLabel, shown } from '../core/correction.ts'
 import { labels } from '../core/speakers.ts'
+import { lineHits } from '../core/heard.ts'
 import { spans, terms } from '../core/search.ts'
 import { Icon, IconButton, Pop } from './bits.tsx'
 import { player } from './player.ts'
@@ -11,16 +12,17 @@ import { hue, VoiceEditor } from './VoiceEditor.tsx'
 interface Asked { voice?: number; lineId?: string; at: DOMRect }
 type Show = 'both' | 'source' | 'target'
 
-function Text({ line, find, onFix }: { line: Line; find: string[]; onFix: (f: LineFix, at: DOMRect) => void }) {
+function Text({ line, find, hot, onFix }: { line: Line; find: string[]; hot: string[]; onFix: (f: LineFix, at: DOMRect) => void }) {
   const { text, marks } = apply(line.fixes, line.src)
   const hits = find.length ? spans(text, find) : []
-  const cuts = [...new Set([0, text.length, ...marks.flat(), ...hits.flat()])].sort((a, b) => a - b)
+  const heard = lineHits(line, hot)
+  const cuts = [...new Set([0, text.length, ...marks.flat(), ...hits.flat(), ...heard.flatMap(h => [h.start, h.end])])].sort((a, b) => a - b)
   return <>{cuts.slice(1).map((end, i) => {
     const start = cuts[i]
     const part = text.slice(start, end)
     const fixed = marks.find(m => m[0] <= start && end <= m[1])
     const hit = hits.some(h => h[0] <= start && end <= h[1])
-    const body = hit ? <mark>{part}</mark> : part
+    const body = hit ? <mark>{part}</mark> : heard.some(h => h.start <= start && end <= h.end) ? <span className="hot">{part}</span> : part
     if (!fixed) return <span key={start}>{body}</span>
     const f = line.fixes!.find(x => applied(x) && x.to === text.slice(...fixed)) ?? line.fixes!.find(applied)!
     return <button type="button" className="fixed" key={start} title={`原来识别成：${f.from}`} onClick={e => { e.stopPropagation(); onFix(f, e.currentTarget.getBoundingClientRect()) }}>{body}</button>
@@ -47,30 +49,34 @@ function Editor({ sid, line, onDone }: { sid: string; line: Line; onDone: () => 
   )
 }
 
-const LineView = memo(function LineView({ sid, line, name, number, head, says, show, find, playing, editing, canPlay, onWho, onFix, onEdit }: {
-  sid: string; line: Line; name: string; number?: number; head: boolean; says: boolean; show: Show; find: string[]; playing: boolean; editing: boolean; canPlay: boolean
+const LineView = memo(function LineView({ sid, line, name, number, head, says, show, find, hot, playing, editing, canPlay, onWho, onFix, onEdit }: {
+  sid: string; line: Line; name: string; number?: number; head: boolean; says: boolean; show: Show; find: string[]; hot: string[]; playing: boolean; editing: boolean; canPlay: boolean
   onWho: (a: Asked) => void; onFix: (l: Line, f: LineFix, at: DOMRect) => void; onEdit: (id: string | null) => void
 }) {
   const source = show !== 'target' || !line.dst
   const text = shown(line)
+  const named = head && says
+  const tone = line.speaker === 'me' ? 'me' : number ? `c${(number - 1) % 6}` : ''
+  const time = <button type="button" className="time" disabled={!canPlay} title={canPlay ? '从这里播放' : undefined} onClick={() => void player.play(sid, line.t)}>{clock(line.t)}</button>
   return (
-    <div id={`l-${line.id}`} className={`line-view ${head ? 'head' : ''} ${playing ? 'playing' : ''}`}>
-      <button type="button" className="time" disabled={!canPlay} title={canPlay ? '从这里播放' : undefined} onClick={() => void player.play(sid, line.t)}>{clock(line.t)}</button>
+    <div id={`l-${line.id}`} className={`line-view ${named ? 'head' : ''} ${playing ? 'playing' : ''}`}>
+      {named ? <span className={`face ${tone}`} aria-hidden="true">{initial(name)}</span> : time}
       <div className="said">
-        {head && says && <button type="button" className={line.speaker === 'me' ? 'who me' : hue(number)} onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })}><i />{name}</button>}
+        {named && <button type="button" className={line.speaker === 'me' ? 'who me' : hue(number)} onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })}>{name}</button>}{named && time}
         {editing ? <Editor sid={sid} line={line} onDone={() => onEdit(null)} /> : <div className={canPlay ? 'text can' : 'text'} onClick={() => { if (canPlay && !getSelection()?.toString()) void player.play(sid, line.t) }}>
-          {source && <p className={line.dst && show === 'both' ? 'src' : ''}><Text line={line} find={find} onFix={(f, at) => onFix(line, f, at)} /></p>}
+          {source && <p className={line.dst && show === 'both' ? 'src' : ''}><Text line={line} find={find} hot={hot} onFix={(f, at) => onFix(line, f, at)} /></p>}
           {show !== 'source' && line.dst && line.dst !== text && <p className="dst">{line.dst}</p>}
         </div>}
       </div>
-      {!editing && <span className="line-acts">{!(head && says) && <IconButton icon="person" label="这段是谁说的" onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })} />}<IconButton icon="edit" label="修改文字" onClick={() => onEdit(line.id)} /></span>}
+      {!editing && <span className="line-acts">{!named && <IconButton icon="person" label="这段是谁说的" onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })} />}<IconButton icon="edit" label="修改文字" onClick={() => onEdit(line.id)} /></span>}
     </div>
   )
 })
 
 const GAP = 20
+const initial = (name: string): string => name.match(/^说话人\s*(\d+)$/)?.[1] ?? [...name.trim()][0] ?? ''
 
-export function Transcript({ s, query, jump }: { s: Session; query: string; jump?: { t: number; n: number } }) {
+export function Transcript({ s, query, hot, jump }: { s: Session; query: string; hot: string[]; jump?: { t: number; n: number } }) {
   const app = useApp()
   useSyncExternalStore(player.subscribe, player.snapshot)
   const live = app.live?.id === s.id ? app.live : undefined
@@ -123,9 +129,9 @@ export function Transcript({ s, query, jump }: { s: Session; query: string; jump
       {s.lines.map((l, i) => {
         const p = s.lines[i - 1]
         const head = !p || p.speaker !== l.speaker || p.voice !== l.voice || l.t - p.t > GAP
-        return <LineView key={l.id} sid={s.id} line={l} name={who.name(l)} number={who.number(l)} head={head} says={says} show={app.settings.display} find={find} playing={i === at} editing={editing === l.id} canPlay={s.hasAudio && !live} {...stable.current} />
+        return <LineView key={l.id} sid={s.id} line={l} name={who.name(l)} number={who.number(l)} head={head} says={says} show={app.settings.display} find={find} hot={hot} playing={i === at} editing={editing === l.id} canPlay={s.hasAudio && !live} {...stable.current} />
       })}
-      {partials.map(p => <div className="line-view head partial" key={p.t}><span className="time">{clock(p.start)}</span><div className="said">{s.web?.tracks?.length === 2 && <span className="who none"><i />{p.t === 'mic' ? s.voiceNames?.me || '我' : '对方'}</span>}<div className="text"><p>{p.text}</p></div></div></div>)}
+      {partials.map(p => <div className="line-view head partial" key={p.t}>{s.web?.tracks?.length === 2 ? <span className={`face ${p.t === 'mic' ? 'me' : ''}`} aria-hidden="true">{p.t === 'mic' ? initial(s.voiceNames?.me || '我') : '对'}</span> : <span className="time">{clock(p.start)}</span>}<div className="said">{s.web?.tracks?.length === 2 && <><span className="who none">{p.t === 'mic' ? s.voiceNames?.me || '我' : '对方'}</span><span className="time">{clock(p.start)}</span></>}<div className="text"><p>{p.text}</p></div></div></div>)}
       {!s.lines.length && !partials.length && <p className="empty">{live ? live.paused ? '已暂停' : live.model === 'loading' ? '正在准备识别，录音已经开始' : live.model === 'failed' ? '' : '正在听…' : app.jobs.has(s.id) ? '' : '没有文字记录'}</p>}
       {live && away && <button type="button" className="latest" onClick={() => { const el = scroller(); if (el) el.scrollTop = el.scrollHeight }}><Icon name="down" size={14} />回到最新</button>}
       {asked && <VoiceEditor s={s} {...asked} onClose={() => setAsked(undefined)} />}

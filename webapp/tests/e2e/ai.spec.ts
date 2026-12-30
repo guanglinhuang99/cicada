@@ -23,7 +23,7 @@ async function configure(page: Page, url: string, key: string, model: string): P
   await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
   await page.locator('.settings nav').getByRole('button', { name: 'AI 服务' }).click()
   await page.getByLabel('接口地址').fill(url)
-  await page.locator('input[type=password]').fill(key)
+  await page.getByPlaceholder('接口不要求就不填').fill(key)
   await page.getByLabel('模型', { exact: true }).fill(model)
 }
 const check = async (page: Page) => { await page.getByRole('button', { name: '测试连接' }).click(); const s = page.locator('.tag[role=status]'); await expect(s).not.toHaveText('正在连接…', { timeout: 60000 }); return s.innerText() }

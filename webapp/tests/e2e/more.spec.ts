@@ -6,7 +6,7 @@ import { chromium, expect, test } from '@playwright/test'
 import { audio, browser, importAudio, needs, open, profile, said, shot } from './kit.ts'
 
 const DIST = process.env.DIST ?? 'dist'
-const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' }
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' }
 
 test('放在子目录、服务器不加响应头也能用；拦掉离线程序时退回单线程', async () => {
   needs('a1.wav')
@@ -25,6 +25,7 @@ test('放在子目录、服务器不加响应头也能用；拦掉离线程序�
     await page.goto('./')
     if (serviceWorkers === 'allow') await page.waitForFunction(() => self.crossOriginIsolated, undefined, { timeout: 60000 })
     await expect(page.locator('.shell')).toBeVisible()
+    await page.evaluate(() => (globalThis as unknown as { cicada: { set(c: { engine: string }): void } }).cicada.set({ engine: 'local' }))
     await importAudio(page, audio('a1.wav'))
     const text = await said(page)
     console.log(serviceWorkers, await page.evaluate(() => self.crossOriginIsolated), text)
@@ -38,7 +39,7 @@ test('放在子目录、服务器不加响应头也能用；拦掉离线程序�
 test('网站更新后，再打开就是新版本', async () => {
   let version = 'old'
   const server = createServer((q, r) => {
-    const path = q.url!.split('?')[0].slice(1) || 'index.html'
+    const path = decodeURIComponent(q.url!.split('?')[0].slice(1)) || 'index.html'
     const file = join(DIST, path)
     if (!existsSync(file) || !statSync(file).isFile()) { r.writeHead(404).end(); return }
     r.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })

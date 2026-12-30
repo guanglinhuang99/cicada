@@ -47,9 +47,9 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, settings }: { onS
   }
   return (
     <nav className="side" aria-label="会议">
-      <div className="brand"><img src="./icon-64.png" alt="" width="32" height="32" /><b>喵记</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
-      <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索会议" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索会议" /></label>
-      <button type="button" className="new" onClick={onNew} disabled={!!app.live}><Icon name="plus" size={15} />新建会议</button>
+      <div className="brand"><img src="./icon-192.png" alt="" width="46" height="46" /><b>喵记</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
+      <label className="search"><Icon name="search" /><input type="search" placeholder="搜索会议" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索会议" /></label>
+      <button type="button" className="new" onClick={onNew} disabled={!!app.live}><Icon name="plus" />新建会议</button>
       <div className="records">
         {app.live && !q && <button type="button" className="record live" aria-current={!settings && app.selected === app.live.id} onClick={() => onPick(app.live!.id)}><b><i className="dot" />{displayTitle(app.live.session)}</b><span>正在进行 · {clock(app.live.time)}</span></button>}
         {found ? (found.length ? found.map(f => item(f.s, f.line ? `${f.count} 处 · ${shown(f.line).slice(0, 24)}` : undefined)) : <p className="empty">没有找到</p>)

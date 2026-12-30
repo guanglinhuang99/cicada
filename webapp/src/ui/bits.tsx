@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Thumb } from './motion.tsx'
 
 const PATHS: Record<string, string> = {
   plus: 'M12 5v14M5 12h14', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4', import: 'M12 3v12m0 0 4-4m-4 4-4-4M5 20h14', gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8.500 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
   mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm-6-4a6 6 0 0 0 12 0M12 17v4', micoff: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm-6-4a6 6 0 0 0 12 0M12 17v4M4 4l16 16',
   speaker: 'M4 10v4h4l5 4V6L8 10H4Zm12-1a4 4 0 0 1 0 6m2.500-8.500a8 8 0 0 1 0 11', speakeroff: 'M4 10v4h4l5 4V6L8 10H4Zm12 0 5 5m0-5-5 5', pause: 'M8 5v14M16 5v14', play: 'M7 4.500v15l12-7.500-12-7.500Z', stop: 'M7 7h10v10H7z',
   close: 'M6 6l12 12M18 6 6 18', more: 'M5 12h.01M12 12h.01M19 12h.01', export: 'M12 15V3m0 0 4 4m-4-4L8 7M5 13v6h14v-6', edit: 'M4 20h4L19 9l-4-4L4 16v4Z', check: 'M5 12.500l4.500 4.500L19 7.500', trash: 'M5 7h14M10 7V4h4v3m-7 0 1 13h8l1-13', redo: 'M19 12a7 7 0 1 1-2-5l2 2m0-4v4h-4',
-  left: 'M4 5h16v14H4zM10 5v14', right: 'M4 5h16v14H4zM14 5v14', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', pip: 'M4 5h16v14H4zM12 12h6v5h-6z', back: 'M15 5l-7 7 7 7', down: 'M6 9l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z', undo: 'M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', text: 'M4 6h16M4 12h16M4 18h10', chat: 'M4 5h16v11H9l-5 4V5Z', person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
+  left: 'M4 5h16v14H4zM10 5v14', right: 'M4 5h16v14H4zM14 5v14', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', pip: 'M4 5h16v14H4zM12 12h6v5h-6z', back: 'M15 5l-7 7 7 7', down: 'M6 9l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z', undo: 'M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', text: 'M4 6h16M4 12h16M4 18h10', chat: 'M4 5h16v11H9l-5 4V5Z', copy: 'M12 9h5a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-5a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3ZM5 15V7a3 3 0 0 1 3-3h7', window: 'M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM3 10h18', globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c3.500 3 3.500 15 0 18M12 3c-3.500 3-3.500 15 0 18',
+  shield: 'M12 3 5 6v6c0 4.500 3 7.500 7 9 4-1.500 7-4.500 7-9V6z', pie: 'M12 3a9 9 0 1 0 9 9h-9zM16 3.500A9 9 0 0 1 20.500 8H16z', bank: 'M4 10 12 4l8 6zM6 10v8m4-8v8m4-8v8m4-8v8M4 20h16', trend: 'M4 17 9.500 11l4 4L20 7m-5 0h5v5', paper: 'M7 4h10v16H7zM10 8h4m-4 4h4', seed: 'M12 20v-8M12 12c0-4 3-6 7-6 0 4-3 6-7 6zM12 14c0-3-2.500-5-6-5 0 3 2.500 5 6 5z', none: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM6 6l12 12',
+  person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
 }
 export const Icon = ({ name, size = 16, fill }: { name: string; size?: number; fill?: boolean }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={name === 'more' ? 3 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>
@@ -16,7 +19,7 @@ export const IconButton = ({ icon, label, onClick, on, disabled, className = '' 
 )
 
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
-  return <div className="seg" role="group" aria-label={label}>{options.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{t}</button>)}</div>
+  return <div className="seg" role="group" aria-label={label}><Thumb />{options.map(([v, t]) => <button type="button" key={v} aria-pressed={v === value} onClick={() => onChange(v)}>{t}</button>)}</div>
 }
 
 export const Toggle = ({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) => (

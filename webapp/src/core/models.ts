@@ -18,7 +18,7 @@ export interface Notes {
   sections?: NoteSection[]; template?: string; covered: number; final: boolean; updatedAt?: string
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
-export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number }
+export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[] }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes

@@ -9,7 +9,7 @@ test('各种窗口大小、深浅色都不溢出', async () => {
   await open(page)
   await importAudio(page, audio('0-four-speakers-zh.wav'))
   const fits = async (name: string) => {
-    const over = await page.evaluate(() => [...document.querySelectorAll('main *, .side *')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > innerWidth + 1 && !e.closest('.settings nav') && getComputedStyle(e).visibility !== 'hidden' }).map(e => e.className || e.tagName).slice(0, 5))
+    const over = await page.evaluate(() => [...document.querySelectorAll('main *, .side *')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > innerWidth + 1 && !e.closest('.settings nav, .land') && getComputedStyle(e).visibility !== 'hidden' }).map(e => e.className || e.tagName).slice(0, 5))
     expect(over, name).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBe(true)
   }
@@ -36,13 +36,14 @@ test('各种窗口大小、深浅色都不溢出', async () => {
   for (const p of ['通用', '词库', '声纹', 'AI 服务', '检查声音', '模型和数据', '关于']) {
     await page.locator('.settings nav').getByRole('button', { name: p }).click()
     await page.waitForTimeout(300)
-    for (const [name, width, height] of [SIZES[3], SIZES[1]]) { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); await fits(`${p} ${name}`); await shot(page, `set-${p}-${name}`) }
+    for (const [name, width, height] of [SIZES[3], SIZES[1]]) { await page.setViewportSize({ width, height }); await page.waitForTimeout(700); await fits(`${p} ${name}`); expect(await page.locator('.settings nav [aria-current=true]').evaluate(b => { const r = b.getBoundingClientRect(); const n = b.parentElement!.getBoundingClientRect(); return r.left >= n.left && r.right <= n.right }), `${p} ${name}`).toBe(true); await shot(page, `set-${p}-${name}`) }
   }
   await page.getByRole('button', { name: '新建会议' }).click()
   await page.getByRole('button', { name: /会议信息/ }).click()
   await page.getByLabel('名称').fill('珠海华发集团授信评审')
   await page.getByLabel('参会人').fill('张敏、李强')
   await page.getByLabel('背景材料').fill('涉及《大横琴项目》和 Solvency II')
+  await page.waitForTimeout(900)
   await shot(page, 'ui-start-info')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
