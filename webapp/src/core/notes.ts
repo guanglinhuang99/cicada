@@ -335,8 +335,7 @@ async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?
   let next = mode !== 'live' ? await inParts(chat, lines, who, ask, times, start, opts, draft) : undefined
   for (let attempt = 0; !next && attempt < (mode === 'live' ? 1 : 2); attempt++) {
     const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.`, draft ? { ...opts, onText: t => draft(() => parse(t, times, start, sections, layout, known(), true)) } : opts), times, start, sections, layout, known())
-    if (!parsed) break
-    if (written(parsed, ask.language)) next = parsed
+    if (parsed && written(parsed, ask.language)) next = parsed
   }
   if (!next) return undefined
   if (mode === 'live') next.topics = merge(base.topics, frozen, next.topics)
@@ -383,7 +382,7 @@ async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: 
   for (let attempt = 0; attempt < 2; attempt++) {
     const merged = parse(await chat(mergePrompt(rest, lines, ask, who.any), `Merge the notes. Write them in ${ask.language}.`,
       draft ? { ...opts, onText: t => draft(() => { const n = parse(t, times, start, sections, layout, known, true); return n && { ...n, topics } }) } : opts), times, start, sections, layout, known)
-    if (!merged) return undefined
+    if (!merged) continue
     merged.topics = topics
     if (written(merged, ask.language)) return merged
   }

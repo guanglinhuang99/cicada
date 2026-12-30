@@ -73,8 +73,10 @@ test('自己填的英文：换行业、重复添加都不丢，导出再导入�
   v.pack('信托', parseText('刚兑'), industry)
   expect(v.terms.map(t => [t.word, t.english])).toEqual([['两融', 'margin financing'], ['甲系统', 'System A'], ['刚兑', undefined]])
   v.update('两融', { english: '' })
-  const all = v.terms.map(t => [t.word, t.english || undefined, t.heard])
-  for (const back of [parseFile('a.txt', writeTxt(v.terms)), parseFile('a.csv', writeCsv(v.terms))]) expect(back.map(t => [t.word, t.english, t.heard])).toEqual(all)
+  const all = v.terms.map(t => [t.word, t.english, t.heard])
+  expect(parseFile('a.txt', writeTxt(v.terms)).map(t => [t.word, t.english, t.heard]), '清空过的英文也要带走').toEqual(all)
+  expect(parseFile('a.csv', writeCsv(v.terms)).map(t => [t.word, t.english, t.heard])).toEqual(all.map(([w, en, h]) => [w, en ?? '', h]))
+  expect(parseFile('a.csv', '词,误听写法\n两融,').map(t => t.english)).toEqual([undefined])
   expect(readTerms(JSON.parse(writeTerms(v.terms))).map(t => t.english)).toEqual(['', 'System A', undefined])
 })
 

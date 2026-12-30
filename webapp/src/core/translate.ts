@@ -56,25 +56,47 @@ export function keptWords(text: string, pairs: Pair[], target: string): Kept[] {
   return hits(text, [...to.keys()]).filter(h => /[ -]|\p{Script=Han}/u.test(h.word) || text.slice(h.start, h.end) === h.word).map(h => ({ ...h, to: to.get(h.word)! }))
 }
 
+// Edge 的英文译文里会混进全角标点，还会把逗号、问号写成部首字符 ⼌ ⼟；中文译文里会用半角标点
+const WIDE: Record<string, string> = { '，': ',', '、': ',', '⼌': ',', '？': '?', '⼟': '?', '！': '!', '。': '.', '；': ';', '：': ':' }
+const HALF: Record<string, string> = { ',': '，', '?': '？', '!': '！', ';': '；', ':': '：' }
+
+const PLAIN_START = /^\p{Ll}(?=\p{Ll}*(?![\p{L}\d]))/u
+
 function tidy(text: string, target: string): string {
-  return target.startsWith('en') ? text.replace(/ +(?=[,.;:?!])/g, '').replace(/^\p{Ll}/u, c => c.toUpperCase()) : text.replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})| +(?=[，。；：？！、])/gu, '')
+  if (!target.startsWith('en')) return text.replace(/(?<=\p{Script=Han}) *([,?!;:])(?=\s*(?:\p{Script=Han}|$)) */gu, (_, c: string) => HALF[c]).replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})| +(?=[，。；：？！、])/gu, '')
+  return text.replace(/ *([，、⼌？⼟！。；：]) */g, (_, c: string) => `${WIDE[c]} `).replace(/ +(?=[,.;:?!])/g, '').trim().replace(PLAIN_START, c => c.toUpperCase())
+}
+
+function respell(text: string, to: string): string {
+  for (const h of hits(text, [to]).reverse()) {
+    const opens = /[.?!]\s+$/.test(text.slice(0, h.start)) && /\p{Lu}/u.test(text[h.start])
+    text = text.slice(0, h.start) + (opens ? to.replace(PLAIN_START, c => c.toUpperCase()) : to) + text.slice(h.end)
+  }
+  return text
 }
 
 export async function keepingWords(text: string, pairs: Pair[], target: string, translate: (text: string) => Promise<string>): Promise<string> {
   const kept = keptWords(text, pairs, target)
   let plain = await translate(text)
-  if (!kept.length || text.includes('Q7')) return plain
-  const lost = kept.filter(({ word, to }) => {
-    if (plain.includes(to)) return false
-    const same = hits(plain, [to])
-    if (word === to) for (const h of same.reverse()) plain = plain.slice(0, h.start) + to + plain.slice(h.end)
-    return !same.length
-  })
-  if (!lost.length) return plain
-  let from = 0
-  const marked = kept.map((h, i) => { const s = `${text.slice(from, h.start).trimEnd()} Q7${i} `; from = h.end + (text[h.end] === ' ' ? 1 : 0); return s }).join('').trimStart() + text.slice(from)
-  const reply = await translate(marked)
-  const found = [...reply.matchAll(/Q7(\d+)/gi)].map(m => Number(m[1])).sort((a, b) => a - b)
-  if (found.length !== kept.length || !found.every((n, i) => n === i)) return plain
-  return tidy(reply.replace(/(?<=[A-Za-z0-9])(?=Q7\d)/gi, ' ').replace(/(Q7\d+)(?=[A-Za-z])/gi, '$1 ').replace(/Q7(\d+)/gi, (_, n: string) => kept[Number(n)].to), target)
+  for (const { word, to } of kept) if (word === to) plain = respell(plain, to)
+  const has = (reply: string, to: string) => reply.includes(to) || hits(reply, [to]).length > 0
+  if (text.includes('Q7') || kept.every(({ to }) => has(plain, to))) return tidy(plain, target)
+
+  const swapped = (put: (i: number) => string) => {
+    let from = 0
+    return kept.map((h, i) => { const s = `${text.slice(from, h.start).trimEnd()} ${put(i)} `; from = h.end + (text[h.end] === ' ' ? 1 : 0); return s }).join('').trimStart() + text.slice(from)
+  }
+  const inPlace = async () => {
+    const reply = await translate(swapped(i => kept[i].to))
+    return kept.every(({ to }) => has(reply, to)) ? kept.reduce((r, { to }) => respell(r, to), reply) : undefined
+  }
+  const byMark = async () => {
+    const reply = await translate(swapped(i => `Q7${i}`))
+    const found = [...reply.matchAll(/Q7(\d+)/gi)].map(m => Number(m[1])).sort((a, b) => a - b)
+    if (found.length !== kept.length || !found.every((n, i) => n === i)) return undefined
+    return reply.replace(/(?<=[A-Za-z0-9])(?=Q7\d)/gi, ' ').replace(/(Q7\d+)(?=[A-Za-z])/gi, '$1 ').replace(/Q7(\d+)/gi, (_, n: string) => kept[Number(n)].to)
+  }
+  // 中文句子里夹英文术语，浏览器译得通顺；英文句子里夹中文，Chrome 会译乱，所以先用记号
+  const [first, second] = target.startsWith('en') ? [inPlace, byMark] : [byMark, inPlace]
+  return tidy(await first() ?? await second() ?? plain, target)
 }

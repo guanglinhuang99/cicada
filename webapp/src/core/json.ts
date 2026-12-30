@@ -37,15 +37,52 @@ export function num(v: unknown): number | undefined {
   return undefined
 }
 
+// 模型常在文字里直接写英文双引号，例如 "每条以"会议认为"开头"。后面接不上 JSON 结构的引号都算文字
+const AFTER_KEY = /\s*(?:$|:)/y
+const AFTER_VALUE = /\s*(?:$|,\s*(?:$|"[^"]*(?:$|"\s*(?:$|:)))|\}\s*(?:$|[,\]}]))/y
+const AFTER_ITEM = /\s*(?:$|,\s*(?:$|["{[\d\-tfn])|\]\s*(?:$|[,\]}]))/y
+
+function mend(t: string): string {
+  const open: string[] = []
+  let out = ''
+  let end: RegExp | undefined
+  let key = false
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (end) {
+      if (c === '\\') { out += c + (t[++i] ?? ''); continue }
+      if (c === '"') {
+        end.lastIndex = i + 1
+        if (end.test(t)) end = undefined
+        else out += '\\'
+      }
+    } else if (c === '"') end = open[0] === '[' ? AFTER_ITEM : key ? AFTER_KEY : AFTER_VALUE
+    else if (c === '{' || c === '[') { open.unshift(c); key = c === '{' }
+    else if (c === '}' && open.length === 1 && out.endsWith(']') && /^\s*,\s*\{/.test(t.slice(i + 1, i + 20))) {
+      // 模型多写了一组 ]}，后面还有同一列的内容：去掉它，接着读
+      out = out.slice(0, -1)
+      open.unshift('[')
+      continue
+    }
+    else if (c === '}' || c === ']') open.shift()
+    else if (c === ',') key = open[0] === '{'
+    else if (c === ':') key = false
+    out += c
+  }
+  return out
+}
+
 export function parseObject(text: string): Obj | undefined {
   const a = text.indexOf('{')
   const b = text.lastIndexOf('}')
   if (a < 0 || b <= a) return undefined
-  try { return obj(JSON.parse(text.slice(a, b + 1).replace(/([{,]\s*")\.(?=\w+"\s*:)/g, '$1'))) } catch { return undefined }
+  const t = text.slice(a, b + 1).replace(/([{,]\s*")\.(?=\w+"\s*:)/g, '$1')
+  for (const x of [() => t, () => mend(t)]) try { return obj(JSON.parse(x())) } catch { /* 换下一种读法 */ }
+  return undefined
 }
 
 export function parsePartial(text: string): Obj | undefined {
-  const t = text.slice(Math.max(0, text.indexOf('{')))
+  const t = mend(text.slice(Math.max(0, text.indexOf('{'))))
   if (!t.startsWith('{')) return undefined
   const close: string[] = []
   const cuts: string[] = []

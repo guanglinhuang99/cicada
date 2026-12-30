@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { parsePartial } from '../../src/core/json.ts'
+import { parseObject, parsePartial } from '../../src/core/json.ts'
 import { AiError, chat } from '../../src/core/llm.ts'
 import { emptyNotes, type Line, type Notes, type Session } from '../../src/core/models.ts'
 import { parse, parts, templateOf, writeNotes } from '../../src/core/notes.ts'
@@ -18,6 +18,27 @@ test('没写完的 JSON 在任何位置断开都能读', () => {
   expect(parsePartial('{"summary":"讨论了敞')).toEqual({ summary: '讨论了敞' })
   expect(parsePartial(full)).toEqual(JSON.parse(full.slice(2)))
   expect(parsePartial('还没开始')).toBeUndefined()
+})
+
+test('模型在文字里直接写英文双引号也读得出来，写到一半时也一样', () => {
+  const raw = '{"title":"纪要","parts":[{"title":"听取","cn":true,"guide":"每条以"会议听取了{部门}的汇报"开头，再以"会议认为"或"会议指出"引出"},{"title":"议定","guide":"常用"原则同意""会议要求""}],"foot":["记录人"甲"","抄送"],"rules":""会议"开头，时间写为"下午X:00"。写到"为止", 不展开"}'
+  const want = { title: '纪要', parts: [{ title: '听取', cn: true, guide: '每条以"会议听取了{部门}的汇报"开头，再以"会议认为"或"会议指出"引出' }, { title: '议定', guide: '常用"原则同意""会议要求"' }], foot: ['记录人"甲"', '抄送'], rules: '"会议"开头，时间写为"下午X:00"。写到"为止", 不展开' }
+  expect(parseObject(raw)).toEqual(want)
+  expect(parsePartial(raw)).toEqual(want)
+  for (let i = 1; i <= raw.length; i++) expect(parsePartial(raw.slice(0, i)), raw.slice(0, i)).toBeDefined()
+  expect(parsePartial(raw.slice(0, raw.indexOf('"会议指出')))).toEqual({ title: '纪要', parts: [{ title: '听取', cn: true, guide: '每条以"会议听取了{部门}的汇报"开头，再以"会议认为"或' }] })
+  const good = { a: '他说"好", "b": 1', b: ['x"y', 'c, "d"'], c: { d: '"}' } }
+  expect(parseObject(JSON.stringify(good))).toEqual(good)
+  expect(parsePartial(JSON.stringify(good))).toEqual(good)
+})
+
+test('模型多写了一组右括号，后面的栏目也读得到', () => {
+  const part = (title: string) => `{"title":"${title}","items":[{"text":"甲","evidence":["L1"]}]}`
+  const want = { title: '纪要', sections: ['一', '二', '三'].map(title => ({ title, items: [{ text: '甲', evidence: ['L1'] }] })) }
+  const raw = `{"title":"纪要","sections":[${part('一')}]},${part('二')}]}, ${part('三')}]}`
+  expect(parseObject(raw)).toEqual(want)
+  expect(parsePartial(raw)).toEqual(want)
+  expect(parsePartial(raw.slice(0, raw.indexOf(',{"title":"二') + 14))?.sections).toHaveLength(2)
 })
 
 test('边收边给，思考过程不给出来；接口不支持时照旧', async () => {

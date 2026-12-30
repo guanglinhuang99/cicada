@@ -54,7 +54,7 @@ test('网站更新后，再打开就是新版本', async () => {
     await page.goto('./')
     await page.waitForFunction(() => self.crossOriginIsolated, undefined, { timeout: 60000 })
     await expect(page.locator('.shell')).toBeVisible()
-    await page.waitForFunction(async () => { const r = await navigator.serviceWorker.getRegistration(); return r?.active && !r.installing })
+    await expect.poll(() => page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return !!r?.active && !r.installing })).toBe(true)
     await page.waitForTimeout(3000)
     const v = await page.locator('meta[name=edition]').getAttribute('content')
     await page.close()

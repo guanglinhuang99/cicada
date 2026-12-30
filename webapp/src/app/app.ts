@@ -713,12 +713,14 @@ export class App {
   private waiting: Translating[] = []
   translateProblem?: string
   private paused = 0
+  private toldDownload = false
 
   get canTranslate(): boolean { return this.ai || localTranslation }
 
   async setTranslate(on: boolean): Promise<void> {
     if (!on) { this.set({ translate: false }); return }
     this.translateProblem = undefined
+    this.toldDownload = false
     if (await this.prepareTranslation()) this.set({ translate: true })
   }
 
@@ -730,8 +732,15 @@ export class App {
   // 浏览器每次点击只放行一个方向的组件，另一个方向等下一次点击再准备
   private async warmTranslation(): Promise<boolean> {
     if (!localTranslation) return true
-    let told = false
-    const get = (from: string, to: string) => translator(from, to, done => { if (!told && done < 1) { told = true; this.say('正在下载翻译组件，只需要下载一次') } })
+    // 已经下载过的组件也会报告下载进度，所以按等了多久来判断是不是真的在下载
+    const get = (from: string, to: string) => {
+      const slow = setTimeout(() => {
+        if (this.toldDownload) return
+        this.toldDownload = true
+        this.say(`正在下载翻译组件，可能要几分钟，只需要下载一次。${this.ai ? '下载好之前先由 AI 翻译' : '下载好后自动开始翻译'}`)
+      }, 2000)
+      return translator(from, to).finally(() => clearTimeout(slow))
+    }
     const [first, second] = this.settings.target.startsWith('zh') ? [['en', 'zh'], ['zh', 'en']] : [['zh', 'en'], ['en', 'zh']]
     await get(first[0], first[1])
     return get(second[0], second[1]).then(() => true, () => false)

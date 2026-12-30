@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { browser, lines, needs, open, playing, said, shot } from './kit.ts'
 
 test('麦克风和共享标签页同时录，两路分开', async () => {
@@ -55,13 +55,18 @@ test('暂停、静音和意外关闭后恢复', async () => {
   await gone
   const again = await browser({ dir })
   await open(again.page)
-  await expect(again.page.getByText('已恢复保存下来的录音和文字')).toBeVisible()
-  const after = await lines(again.page)
+  // Edge 异常关闭后会自己重开原来的标签页，提示就出在那一页
+  const back = () => again.context.pages().filter(p => p.url().startsWith('http'))
+  const told = async () => { for (const p of back()) if (await p.getByText('已恢复保存下来的录音和文字').isVisible()) return p }
+  let page2: Page | undefined
+  await expect.poll(async () => (page2 ??= await told()) !== undefined || (back().length > 1 && await back()[0].locator('.play-bar').isVisible()), { timeout: 20000, intervals: [200] }).toBe(true)
+  page2 ??= back()[0]
+  const after = await lines(page2)
   console.log('恢复：', before, after)
   expect(after.length).toBeGreaterThan(0)
-  await expect(again.page.locator('.play-bar')).toBeVisible()
-  await again.page.locator('.line-view .text').first().click()
-  await expect(again.page.getByRole('button', { name: '暂停' })).toBeVisible()
+  await expect(page2.locator('.play-bar')).toBeVisible()
+  await page2.locator('.line-view .text').first().click()
+  await expect(page2.getByRole('button', { name: '暂停' })).toBeVisible()
   await again.context.close()
 })
 

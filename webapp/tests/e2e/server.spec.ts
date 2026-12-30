@@ -73,7 +73,7 @@ test('开会时在服务器上识别和翻译，断线后补上', async () => {
   await context.close()
 })
 
-for (const drafts of [true, false]) test(drafts ? '本机出临时文字，每句只发给识别服务一次' : '本机模型下载不了时，临时文字由识别服务出', async () => {
+for (const drafts of [true, false]) test(drafts ? '本机出临时文字后，每句只发给识别服务一次' : '本机模型下载不了时，临时文字由识别服务出', async () => {
   needs('meeting-full.wav')
   const { context, page } = await browser({ mic: 'meeting-full.wav' })
   let sent = 0
@@ -83,10 +83,15 @@ for (const drafts of [true, false]) test(drafts ? '本机出临时文字，每�
   await open(page)
   await page.getByText('现场会议').click()
   await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.locator('.live-bar')).toBeVisible({ timeout: 30000 })
   const seen = new Set<string>()
   const t = Date.now()
   let first = 0
-  while (Date.now() - t < 60000) {
+  // 本机的临时文字要先加载模型，加载好之前由识别服务代出，加载好以后才是每句只发一次
+  let from: { at: number; sent: number } | undefined
+  const now = () => page.evaluate(() => { const l = (globalThis as unknown as { cicada: { live: { time: number; drafter?: object } } }).cicada.live; return { at: l.time, own: !!l.drafter } })
+  while (Date.now() - t < (from ? 60000 : 100000)) {
+    if (!from) { const n = await now(); if (n.own || !drafts) from = { at: n.at, sent } }
     const p = await page.locator('.line-view.partial .text').allTextContents()
     for (const x of p) { if (x && !first) first = Date.now() - t; seen.add(x) }
     await page.waitForTimeout(100)
@@ -96,13 +101,13 @@ for (const drafts of [true, false]) test(drafts ? '本机出临时文字，每�
   await page.getByRole('button', { name: '结束' }).click()
   await expect(page.locator('.job')).toHaveCount(0, { timeout: 120000 })
   const text = await said(page)
-  console.log(JSON.stringify({ drafts, 录了秒: spoken, 发了几次: count, 发了秒: sent, 临时文字变化: seen.size, 第一次出字毫秒: first }), '\n' + text)
+  console.log(JSON.stringify({ drafts, 录了秒: spoken, 发了几次: count, 发了秒: sent, 临时文字变化: seen.size, 本机接手: from, 第一次出字毫秒: first }), '\n' + text)
   console.log([...seen].slice(0, 40).join('\n'))
   for (const w of ['珠海华发', '覆盖率']) expect(text).toContain(w)
   expect(new Set(text.split('\n')).size).toBe(text.split('\n').length)
   expect(count).toBeGreaterThan(0)
   expect(seen.size).toBeGreaterThan(5)
-  if (drafts) expect(sent).toBeLessThan(spoken * 1.8)
+  if (drafts) { expect(from, '本机的临时文字一直没有加载好').toBeDefined(); expect(spoken - from!.at).toBeGreaterThan(15); expect(sent - from!.sent).toBeLessThan((spoken - from!.at) * 1.3 + 12) }
   const early = [...seen].slice(0, 12)
   for (const x of early.filter(x => x.includes('信用'))) expect(x).toContain('今天我们讨论')
   await context.close()
@@ -188,7 +193,9 @@ test('开会时用浏览器自带的翻译，会后翻译全文由 AI 重译（R
   await settings(page, '词库')
   await page.getByLabel('新词').fill('珠海华发 | Huafa Zhuhai Group')
   await page.getByRole('button', { name: '添加', exact: true }).click()
-  await page.waitForFunction(() => (globalThis as unknown as { Translator: { availability(o: object): Promise<string> } }).Translator.availability({ sourceLanguage: 'zh', targetLanguage: 'en' }).then(x => x === 'available'), undefined, { timeout: 600000, polling: 2000 })
+  // 新资料夹第一次要下载几分钟，下载好之前由 AI 翻译
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { Translator: { availability(o: object): Promise<string> } }).Translator.availability({ sourceLanguage: 'zh', targetLanguage: 'en' })), { timeout: 600000, intervals: [2000] }).toBe('available')
+  await page.waitForTimeout(3000)
   await remote(page)
   await page.locator('.side').getByRole('button', { name: /新建|新会议/ }).first().click()
   await page.getByText('现场会议').click()

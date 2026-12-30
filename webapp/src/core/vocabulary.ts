@@ -43,10 +43,10 @@ export function parseText(text: string): Term[] {
   })
 }
 
-function make(word: string, heard: string[], category?: string, enabled?: boolean, english = ''): Term[] {
+function make(word: string, heard: string[], category?: string, enabled?: boolean, english?: string): Term[] {
   const w = word.trim()
-  const en = english.trim()
-  return w && w.length <= 40 ? [{ word: w, english: chinese(w) && goodEnglish(en) ? en : undefined, heard, source: 'user', fixes: 0, category: category || undefined, enabled }] : []
+  const en = english?.trim()
+  return w && w.length <= 40 ? [{ word: w, english: chinese(w) && (en === '' || (en && goodEnglish(en))) ? en : undefined, heard, source: 'user', fixes: 0, category: category || undefined, enabled }] : []
 }
 
 function csvRows(text: string): string[][] {
@@ -74,7 +74,7 @@ export function parseFile(name: string, text: string): Term[] {
   if (/\.csv$/i.test(name)) {
     const rows = csvRows(t)
     if (/^(词语?|热词|word)$/i.test(rows[0]?.[0]?.trim() ?? '')) rows.shift()
-    return rows.flatMap(([w, heard = '', category = '', on = '', english = '']) => make(w, heardList(heard), category.trim(), /^(否|停用|0|false|no)$/i.test(on.trim()) ? false : undefined, english))
+    return rows.flatMap(([w, heard = '', category = '', on = '', english]) => make(w, heardList(heard), category.trim(), /^(否|停用|0|false|no)$/i.test(on.trim()) ? false : undefined, english))
   }
   return parseText(t)
 }
@@ -84,7 +84,7 @@ export function writeCsv(terms: Term[]): string {
   return '\ufeff' + ['词,误听写法,分类,启用,英文', ...terms.map(t => [t.word, t.heard.join('、'), t.category ?? '', active(t) ? '是' : '否', t.english ?? ''].map(q).join(','))].join('\r\n') + '\r\n'
 }
 
-export const writeTxt = (terms: Term[]): string => terms.map(t => t.word + (t.english ? ` | ${t.english}` : '') + (t.heard.length ? ` = ${t.heard.join('、')}` : '')).join('\n') + '\n'
+export const writeTxt = (terms: Term[]): string => terms.map(t => t.word + (t.english === undefined ? '' : ` | ${t.english}`.trimEnd()) + (t.heard.length ? ` = ${t.heard.join('、')}` : '')).join('\n') + '\n'
 
 export class Vocabulary {
   terms: Term[]
