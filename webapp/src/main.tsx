@@ -6,7 +6,7 @@ import './ui/style.css'
 const offline = import.meta.env.PROD && 'serviceWorker' in navigator
 
 async function updated(): Promise<boolean> {
-  const reg = await navigator.serviceWorker.getRegistration()
+  const reg = await Promise.race([navigator.serviceWorker.getRegistration(), new Promise<undefined>(ok => setTimeout(ok, 1000))])
   if (!reg?.waiting || !navigator.serviceWorker.controller) return false
   const held = await navigator.locks.query()
   if (held.held?.some(l => l.name?.startsWith('cicada-'))) return false
@@ -21,7 +21,7 @@ async function updated(): Promise<boolean> {
 
 const idle = (): boolean => !app.live && !app.jobs.size && !app.translatingCount && !app.selected && !document.querySelector('input:focus,textarea:focus,dialog[open]')
 
-async function install(started: Promise<void>): Promise<void> {
+async function install(): Promise<void> {
   const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
   const renew = () => { if (reg.waiting && idle() && (performance.now() < 60000 || document.hidden)) void updated().catch(() => {}) }
   const watch = () => reg.installing?.addEventListener('statechange', renew)
@@ -30,7 +30,6 @@ async function install(started: Promise<void>): Promise<void> {
   document.addEventListener('visibilitychange', () => { if (document.hidden) renew(); else void reg.update().catch(() => {}) })
   if (self.crossOriginIsolated || sessionStorage.isolated) return
   await navigator.serviceWorker.ready
-  await started
   const go = () => { if (idle()) { sessionStorage.isolated = '1'; location.reload() } }
   if (navigator.serviceWorker.controller) go()
   else navigator.serviceWorker.addEventListener('controllerchange', go, { once: true })
@@ -39,7 +38,7 @@ async function install(started: Promise<void>): Promise<void> {
 createRoot(document.getElementById('root')!).render(<Guard><App /></Guard>)
 void (async () => {
   if (offline && await updated().catch(() => false)) return
-  const started = app.start()
-  if (offline) void install(started).catch(() => {})
+  await app.start()
+  if (offline) void install().catch(() => {})
 })()
 if (navigator.webdriver) (globalThis as Record<string, unknown>).cicada = app

@@ -65,10 +65,29 @@ test('暂停、静音和意外关闭后恢复', async () => {
   await again.context.close()
 })
 
-test('离线程序登记一直没有回应时，网页照样打开', async () => {
+test('电脑慢时，点开始后马上说的话也不丢', async () => {
+  needs('meeting-full.wav')
+  const { context, page } = await browser({ mic: 'meeting-full.wav' })
+  await page.addInitScript(() => {
+    const wait = () => new Promise(r => setTimeout(r, 2500))
+    const add = AudioWorklet.prototype.addModule
+    AudioWorklet.prototype.addModule = async function (...a) { await wait(); return add.apply(this, a) }
+    addEventListener('load', () => { const t = setInterval(() => { const db = (globalThis as unknown as { cicada?: { db?: { putSession: (s: unknown) => Promise<void> } } }).cicada?.db; if (!db) return; clearInterval(t); const put = db.putSession.bind(db); db.putSession = async s => { await wait(); return put(s) } }, 50) })
+  })
+  await open(page)
+  await page.waitForTimeout(300)
+  await page.getByRole('radio', { name: /不采集/ }).click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.locator('.live-bar')).toBeVisible({ timeout: 30000 })
+  await expect.poll(() => said(page), { timeout: 60000 }).toContain('信用风险')
+  expect(await said(page)).toContain('张敏')
+  await context.close()
+})
+
+for (const ask of ['register', 'getRegistration'] as const) test(`离线程序一直没有回应时，网页照样打开：${ask}`, async () => {
   const { context, page } = await browser()
   await open(page)
-  await page.addInitScript(() => { navigator.serviceWorker.register = () => new Promise(() => {}) })
+  await page.addInitScript(k => { Object.defineProperty(navigator.serviceWorker, k, { value: () => new Promise(() => {}) }) }, ask)
   await page.reload()
   await expect(page.locator('.shell')).toBeVisible({ timeout: 5000 })
   await context.close()

@@ -33,10 +33,13 @@ export function soundSwitch(source: Source): string {
   return `打开下方的「${{ app: '同时分享窗口音频', system: '同时分享系统音频', tab: '同时分享标签页音频' }[source]}」开关`
 }
 
+// 只要声音，但每秒 1 帧时 Chrome 常等不到第一帧画面，报“Timeout starting video source”，共享就开不了
+const FPS = 5
+
 function shareOptions(source: Source): DisplayMediaStreamOptions {
   const surface = { app: 'window', system: 'monitor', tab: 'browser' }[source]
   const options: object = {
-    video: { displaySurface: surface, frameRate: { max: 1 }, width: { max: 320 }, height: { max: 240 } },
+    video: { displaySurface: surface, frameRate: { max: FPS }, width: { max: 320 }, height: { max: 240 } },
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
     selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude',
     ...(source === 'app' ? { windowAudio: 'window', systemAudio: 'exclude', monitorTypeSurfaces: 'exclude' } : source === 'system' ? { windowAudio: 'system', systemAudio: 'include', monitorTypeSurfaces: 'include' } : { systemAudio: 'exclude', monitorTypeSurfaces: 'exclude' }),

@@ -124,14 +124,17 @@ export class Live {
     if (app.live) throw new Error('已经有一场会议在进行')
     let remote: MediaStream | undefined
     let mic: MediaStream | undefined
-    let capture: Capture | undefined
+    let capture: Capture
+    // 先备好采集再开麦克风，开了就收，慢电脑也不丢开头的话
+    const making = Capture.create()
+    making.catch(() => {})
     try {
       if (o.remote !== 'none') remote = await share(o.remote)
+      capture = await making
       if (o.mic) mic = await openMic({ deviceId: app.settings.micId, echo: app.settings.echo && !o.room, noise: app.settings.noise })
-      capture = await Capture.create()
       if (remote) capture.attach('remote', remote)
       if (mic) capture.attach('mic', mic)
-    } catch (e) { stopAll(remote); stopAll(mic); await capture?.stop(); throw e }
+    } catch (e) { stopAll(remote); stopAll(mic); void making.then(c => c.stop(), () => {}); throw e }
     let at = new Date()
     at.setMilliseconds(0)
     while (app.get(sessionId(at))) at = new Date(at.getTime() + 1000)
@@ -145,11 +148,11 @@ export class Live {
     app.failures = 0
     app.fixes.started()
     void navigator.locks.request(`cicada-${s.id}`, () => new Promise<void>(ok => { live.release = ok }))
-    await app.db.putSession(s)
     live.micLabel = describe(mic)?.label ?? ''
     live.remoteLabel = describe(remote)?.label ?? ''
     capture.onBlock = b => live.block(b.mic, b.remote)
     capture.onEnded = t => live.ended(t)
+    await app.db.putSession(s)
     live.ticker = setInterval(() => live.tick(), 1000)
     void live.keepAwake()
     document.addEventListener('visibilitychange', live.keepAwake)

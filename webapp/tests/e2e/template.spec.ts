@@ -149,6 +149,7 @@ for (const kind of ['docx', 'pdf'] as const) test(`真实模型：学一份 ${ki
   await shot(page, `real-${kind}-edit`)
   await dialog.getByRole('button', { name: '保存并写这场纪要' }).click()
   await expect(side.locator('.paper')).toBeVisible({ timeout: 600000 })
+  await expect(side.locator('.busy')).toHaveCount(0, { timeout: 600000 })
   console.log('写完用时', (Date.now() - t) / 1000)
   await shot(page, `real-${kind}-notes`)
   const template = await page.evaluate(() => (globalThis as unknown as { cicada: { settings: { templates: unknown[] } } }).cicada.settings.templates[0])

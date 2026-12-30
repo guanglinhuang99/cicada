@@ -130,9 +130,9 @@ function Enroll({ into, onClose }: { into?: { id: string; name: string }; onClos
   useEffect(() => () => { void cap.current?.stop() }, [])
   const start = async () => {
     try {
-      const s = await openMic({ deviceId: app.settings.micId, echo: false, noise: app.settings.noise })
       const c = await Capture.create()
       cap.current = c
+      const s = await openMic({ deviceId: app.settings.micId, echo: false, noise: app.settings.noise }).catch(e => { void c.stop(); throw e })
       parts.current = []
       loud.current = 0
       c.onBlock = b => { let e = 0; for (const x of b.mic) e += x * x; if (Math.sqrt(e / b.mic.length) > 0.008) { loud.current += b.mic.length / 16000; parts.current.push(b.mic) } setHeard(loud.current) }
