@@ -61,9 +61,11 @@ test('长会议按字数分段，一段一段写；中途出错会再试', async
   let busy = 0
   let most = 0
   const reply = JSON.stringify({ title: '数据核对', summary: '会议核对了数据口径。', topics: [{ title: '数据核对', summary: '统一口径。', points: ['核对数据'], evidence: ['L1'] }], conclusions: [], todos: [], terms: [] })
-  const n = await writeNotes(async () => { most = Math.max(most, ++busy); await new Promise(r => setTimeout(r, 5)); busy--; return reply }, { id: 's', title: '会议', startedAt: '2026-12-30T01:00:00Z', lines, hasAudio: false }, { template: templateOf('cicada'), language: 'Simplified Chinese' }, 'final')
+  const asked: string[] = []
+  const n = await writeNotes(async system => { asked.push(system); most = Math.max(most, ++busy); await new Promise(r => setTimeout(r, 5)); busy--; return reply }, { id: 's', title: '会议', startedAt: '2026-12-30T01:00:00Z', lines, hasAudio: false }, { template: templateOf('cicada'), language: 'Simplified Chinese' }, 'final')
   expect(most).toBe(1)
   expect(n?.topics).toHaveLength(2)
+  expect(asked.map(a => /At most (\d+) conclusions/.exec(a)?.[1])).toEqual(['5', '5', '10'])
 })
 
 test('写到一半接口报错，会后写纪要时自动重试', async () => {

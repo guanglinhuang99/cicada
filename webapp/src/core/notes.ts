@@ -202,7 +202,7 @@ export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, a
   return p + '\n\n' + format(ask, who.any, final, frozen)
 }
 
-function format(ask: Ask, voices: boolean, final: boolean, frozen: number): string {
+function format(ask: Ask, voices: boolean, final: boolean, frozen: number, conclusions = 5): string {
   const { template: t, language, extra } = ask
   if (t.layout) return layoutFormat(t.layout, t.rules, language, extra)
   const sections = t.sections.length ? `,\n "sections": [${t.sections.map(s => `{"title": ${JSON.stringify(s)}, "items": [{"text": "...", "owner": null, "evidence": ["L6"]}]}`).join(', ')}]` : ''
@@ -220,7 +220,7 @@ Rules (be brief: these notes are read at a glance during the meeting):
 - Topics in time order, ${frozen ? 'returning only the topics in the current notes and at most one new one after them' : `at most ${MAX_TOPICS} in total`}. A topic is a stretch of the meeting, usually 3-10 minutes, not a single remark: start a new one only when the subject clearly changes and the current topic started at least 2 minutes before the newest line${final ? '' : '; add at most one new topic per update'}. Otherwise add to the current one, and merge small neighbouring topics. Keep earlier topics as they are unless new lines correct them. The last topic is the one being discussed now.
 - A topic's summary is one sentence on the whole topic, at most 40 Chinese characters or 25 words: as the topic grows, rewrite it; never append to it or narrate what came next ("最新", "又", "补充", "then", "later").
 - At most 4 points per topic, each one short phrase. Merge rather than repeat.
-- At most 5 conclusions across the whole meeting (keep important earlier takeaways rather than replacing them with minor remarks from the last lines) and only real to-dos (often none).
+- At most ${conclusions} conclusions across the whole meeting (keep important earlier takeaways rather than replacing them with minor remarks from the last lines) and only real to-dos (often none).
 - Keep a person's view, a suggestion and a formal decision apart: write "某人认为…" for a view, "某人建议…" for a suggestion, and call something decided only when the meeting said it was.
 - Add a fishbone (with a clear non-empty question and 3-5 branches) only to a topic that genuinely analyses multiple causes, reasons or factors of a problem; leave it null on introductions, narratives and most topics.
 - Every topic, point, branch, conclusion, to-do${sections ? ' and section item' : ''} needs evidence: the exact bracketed ids (e.g. L12) of the lines that say it. Never state anything the transcript does not say. Never write raw labels like "未识别" or "未识别者" in the notes.
@@ -301,7 +301,7 @@ function mergePrompt(all: string[], lines: Line[], ask: Ask, voices: boolean): s
   let p = `You keep notes for a meeting that has just ended. It was long, so each part was noted on its own; below are those notes, in time order (JSON; evidence ids are transcript lines, L1 the first). Merge them into the notes for the whole meeting.\nWrite the notes in ${ask.language}. Return JSON only.\n\n`
   all.forEach((x, i) => { p += `Part ${i + 1} of ${all.length}:\n${x}\n\n` })
   p += `This meeting ran ${clock(lines.at(-1)!.t - lines[0].t)}. ${ask.template.layout ? '' : `Return "topics": []: the parts' topics are kept as they are. `}Name and summarise the whole meeting, every part of it; keep each conclusion, to-do${ask.template.sections.length || ask.template.layout ? ', section item' : ''} and term once, with the evidence ids it had (joined when you merge two).\n\n`
-  return p + format(ask, voices, true, 0)
+  return p + format(ask, voices, true, 0, Math.min(15, 5 * all.length))
 }
 
 export type Chat = (system: string, user: string, o: ChatOptions) => Promise<string>
