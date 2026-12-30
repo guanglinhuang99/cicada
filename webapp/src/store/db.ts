@@ -24,7 +24,7 @@ export class Db {
       }
       r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(new Db(r.result)) }
       r.onerror = () => no(r.error)
-      r.onblocked = () => no(new Error('另一个知了页面占用着数据，请先关闭它'))
+      r.onblocked = () => no(new Error('另一个喵记页面占用着数据，请先关闭它'))
     })
   }
 

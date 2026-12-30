@@ -47,7 +47,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, settings }: { onS
   }
   return (
     <nav className="side" aria-label="会议">
-      <div className="brand"><img src="./icon.svg" alt="" width="22" height="22" /><b>知了</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
+      <div className="brand"><img src="./icon-64.png" alt="" width="32" height="32" /><b>喵记</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
       <label className="search"><Icon name="search" size={14} /><input type="search" placeholder="搜索会议" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索会议" /></label>
       <button type="button" className="new" onClick={onNew} disabled={!!app.live}><Icon name="plus" size={15} />新建会议</button>
       <div className="records">

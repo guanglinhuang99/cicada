@@ -4,7 +4,6 @@ public/models/
 public/ort/
 public/voiceprint.onnx
 public/sample.m4a
-public/icon.svg
 test-results/
 playwright-report/
 tmp/

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const text = p => readFile(join(root, p), 'utf8')
-let out = `知了网页版。源码：Cicada 仓库的 webapp/ 目录。
+let out = `喵记（Miuji）。源码：Cicada 仓库的 webapp/ 目录。
 
 组件
 - Cicada（知了）：Apache-2.0，界面、提示词、数据格式和部分算法移植自原项目，已为浏览器修改。

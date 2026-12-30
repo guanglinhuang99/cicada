@@ -40,7 +40,7 @@ function ExportMenu({ s, at, onClose }: { s: Session; at: DOMRect; onClose: () =
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('html', html(s, scope), 'text/html')}>网页文件<small>发给别人，用浏览器打开</small></button>
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('txt', txt(s, scope), 'text/plain')}>纯文本 TXT</button>
         <button type="button" onClick={() => go('srt', srt(s), 'application/x-subrip')}>字幕 SRT</button>
-        <button type="button" onClick={() => { save('session.json', writeSession(s), 'application/json'); onClose() }}>完整记录 JSON<small>可导回知了</small></button>
+        <button type="button" onClick={() => { save('session.json', writeSession(s), 'application/json'); onClose() }}>完整记录 JSON<small>可导回喵记</small></button>
         {s.hasAudio && <button type="button" onClick={() => void audio(tracks)}>录音 WAV</button>}
         {tracks.length > 1 && <><button type="button" onClick={() => void audio(['remote'], ' 对方')}>只要对方的录音</button><button type="button" onClick={() => void audio(['mic'], ' 我')}>只要我的录音</button></>}
       </div>

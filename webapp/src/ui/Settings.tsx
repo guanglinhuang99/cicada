@@ -278,7 +278,7 @@ function Data() {
       <Row title={use ? `已用 ${megabytes(use.usage)}` : '已用空间'} help={use?.quota ? `浏览器最多允许约 ${megabytes(use.quota)}` : undefined}><button type="button" disabled={!!app.live} onClick={() => setWipe(true)}>删除已下载的模型</button></Row>
       {sizes.map(([s, n]) => <div className="word" key={s.id}><span className="grow"><b>{displayTitle(s)}</b><small>录音 {megabytes(n)}</small></span><button type="button" disabled={app.live?.id === s.id || app.jobs.has(s.id)} onClick={() => setDrop(s)}>删除录音</button></div>)}
     </section>
-    <h3>从原版知了导入</h3>
+    <h3>导入会议记录</h3>
     <section className="card"><Row title="会议记录" help="选单个 session.json，或整个会议记录文件夹。"><button type="button" onClick={() => pick('.json', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { multiple: true })}>选文件</button><button type="button" onClick={() => pick('', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { folder: true })}>选文件夹</button></Row></section>
     {drop && <Confirm title="只删录音？" text="文字和纪要保留。删掉后不能回放，也不能重新转写。" action="删除录音" onClose={() => setDrop(undefined)} onYes={() => void app.dropAudio(drop.id).then(look)} />}
     {wipe && <Confirm title="删除已下载的模型？" text="已保存的会议不受影响。下次识别前需要重新下载模型。" action="清理" onClose={() => setWipe(false)} onYes={() => void models.removeAll().then(look)} />}
@@ -286,7 +286,7 @@ function Data() {
 }
 
 const About = () => { const app = useApp(); return <section className="card about">
-  <p><b>知了网页版</b> {__VERSION__}</p>
+  <p><b>喵记（Miuji）</b> {__VERSION__}</p>
   <p>改自开源的知了（Cicada），感谢原作者。{app.asrServer ? `录音和声纹存在这个浏览器里，转成文字由你设置的识别服务完成` : '录音、转写和声纹都在这个浏览器里完成'}，没有统计和跟踪。</p>
   <p>用到的开源组件：</p>
   <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>X-ASR 识别模型：Apache-2.0</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>pyannote segmentation-3.0、Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>

@@ -12,7 +12,7 @@ export async function openWindow(): Promise<Window | null> {
   const pip = (globalThis as unknown as { documentPictureInPicture?: Pip }).documentPictureInPicture
   const w = pip ? await pip.requestWindow({ width: 720, height: 200 }) : window.open('', 'cicada-subtitles', 'popup,width=720,height=240')
   if (!w) return null
-  w.document.title = '知了字幕'
+  w.document.title = '喵记字幕'
   w.document.documentElement.lang = document.documentElement.lang
   for (const n of document.querySelectorAll('style,link[rel=stylesheet]')) { const c = n.cloneNode(true) as HTMLElement; if (c instanceof HTMLLinkElement) c.href = (n as HTMLLinkElement).href; w.document.head.append(c) }
   w.document.documentElement.dataset.theme = 'dark'

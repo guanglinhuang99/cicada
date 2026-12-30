@@ -25,7 +25,7 @@ export function App() {
   const s = app.current
   const theme = app.settings.theme
   useEffect(() => { if (theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme }, [theme])
-  useEffect(() => { document.title = (app.live ? '● ' : '') + (page ? '设置 · 知了' : s ? `${displayTitle(s)} · 知了` : '知了') })
+  useEffect(() => { document.title = (app.live ? '● ' : '') + (page ? '设置 · 喵记' : s ? `${displayTitle(s)} · 喵记` : '喵记') })
   const show = (id: string | null, q = '') => { setPage(null); setSide(false); setQuery(q); if (id !== app.selected) { app.select(id); player.release() } }
   const take = async (files: File[]) => {
     const json = files.filter(f => /\.json$/i.test(f.name))

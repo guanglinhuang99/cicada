@@ -18,7 +18,7 @@ const PART_MINUTES = 60
 export interface Template { id: string; name: string; sections: string[]; rules: string; order?: string[]; custom?: boolean }
 
 export const TEMPLATES: Template[] = [
-  { id: 'cicada', name: 'Cicada 原版', sections: [], rules: '' },
+  { id: 'cicada', name: '标准纪要', sections: [], rules: '' },
   {
     id: 'brief', name: '简洁纪要', sections: [],
     rules: '- This user wants short notes: at most 3 topics, at most 2 points per topic, no fishbone, at most 3 conclusions, only the to-dos that were clearly given to someone, at most 4 terms.',

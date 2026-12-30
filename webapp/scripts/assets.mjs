@@ -8,7 +8,6 @@ const ort = join(dirname(createRequire(import.meta.url).resolve('onnxruntime-web
 const files = [
   [join(root, '../windows/src/Cicada/Assets/voiceprint.onnx'), 'voiceprint.onnx'],
   [join(root, '../Resources/sample/sample.m4a'), 'sample.m4a'],
-  [join(root, '../site/icon.svg'), 'icon.svg'],
   [join(ort, 'ort-wasm-simd-threaded.wasm'), 'ort/ort-wasm-simd-threaded.wasm'],
   [join(ort, 'ort-wasm-simd-threaded.mjs'), 'ort/ort-wasm-simd-threaded.mjs'],
 ]

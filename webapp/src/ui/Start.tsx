@@ -72,7 +72,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
           {remote === 'app' && <p className="hint">点「开始听」后，在浏览器弹出的窗口里选中会议软件，并{soundSwitch('app')}。{platform() === 'windows' ? '需要 Windows 11。' : platform() === 'mac' ? '需要 macOS 14.2 以上。' : ''}{!can.windowAudio && <strong> 当前浏览器版本可能不支持，建议用 141 以上的 Chrome 或 Edge。</strong>}</p>}
           {remote === 'system' && <p className="hint">选中整个屏幕，并{soundSwitch('system')}。通知音、音乐等其他声音也会录进去。</p>}
           {remote === 'tab' && <p className="hint">选中会议所在的标签页，并{soundSwitch('tab')}。</p>}
-          {remote !== 'none' && <p className="hint">浏览器会同时请求画面，知了不保存画面。</p>}
+          {remote !== 'none' && <p className="hint">浏览器会同时请求画面，喵记不保存画面。</p>}
         </>}
         <div className="line">
           <span>{mode === 'room' ? '麦克风' : '我的麦克风'}</span>
