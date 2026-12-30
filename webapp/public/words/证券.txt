@@ -1,97 +1,97 @@
-两融
-券结
+两融 | margin trading
+券结 | broker settlement
 FICC
-固收自营
+固收自营 | fixed-income proprietary trading
 做市
-保荐
-投行
-研究所
-强赎
-下修
-贴水
-升水
-移仓换月
-转债打新
-融券卖出
-券源
-锁券
-询价簿记
-路演
-承销团
-转融通
-融券余量
-融资余额
-维持担保比例
-折算率
-强制平仓
-担保品划转
-约定购回
-股票质押式回购
-大宗交易
-集合竞价
-连续竞价
-做市报价
-双边报价
-询价转让
-网下询价
-战略配售
-绿鞋机制
-竞价撮合
-价格笼子
-除权除息
-前复权
-后复权
-北交所
-上交所
-深交所
-中证登
-中金所
-股转系统
-科创板
-创业板
-港股通
-沪股通
-深股通
-存托凭证
+保荐 | sponsorship
+投行 | investment bank
+研究所 | research institute
+强赎 | forced redemption
+下修 | downward revision
+贴水 | discount
+升水 | premium
+移仓换月 | roll over contracts
+转债打新 | convertible bond subscription
+融券卖出 | short selling
+券源 | securities available to borrow
+锁券 | lock up bonds
+询价簿记 | bookbuilding
+路演 | roadshow
+承销团 | underwriting syndicate
+转融通 | securities refinancing
+融券余量 | short interest
+融资余额 | margin loan balance
+维持担保比例 | maintenance margin ratio
+折算率 | conversion rate
+强制平仓 | forced liquidation
+担保品划转 | collateral transfer
+约定购回 | agreed repurchase
+股票质押式回购 | stock pledged repo
+大宗交易 | block trade
+集合竞价 | call auction
+连续竞价 | continuous auction
+做市报价 | market-making quote
+双边报价 | two-way quote
+询价转让 | inquiry-based share transfer
+网下询价 | offline price inquiry
+战略配售 | strategic placement
+绿鞋机制 | greenshoe mechanism
+竞价撮合 | auction matching
+价格笼子 | price cage
+除权除息 | ex-rights and ex-dividend
+前复权 | forward-adjusted
+后复权 | backward-adjusted
+北交所 | Beijing Stock Exchange
+上交所 | Shanghai Stock Exchange
+深交所 | Shenzhen Stock Exchange
+中证登 | ChinaClear
+中金所 | CFFEX
+股转系统 | NEEQ
+科创板 | STAR Market
+创业板 | ChiNext
+港股通 | Southbound Stock Connect
+沪股通 | Shanghai Northbound Connect
+深股通 | Shenzhen Northbound Connect
+存托凭证 | depositary receipt
 CDR
 GDR
 IPO
-类REITs
-可交换债
-可转债
-转股溢价率
-转股价下修
-强赎条款
-回售条款
-纯债价值
-到期收益率
-行权收益率
-净价交易
-全价结算
-应计利息
-券款对付
+类REITs | quasi-REITs
+可交换债 | exchangeable bond
+可转债 | convertible bond
+转股溢价率 | conversion premium
+转股价下修 | downward revision of the conversion price
+强赎条款 | forced redemption clause
+回售条款 | put provision
+纯债价值 | bond floor
+到期收益率 | yield to maturity
+行权收益率 | yield to exercise
+净价交易 | clean price trading
+全价结算 | dirty price settlement
+应计利息 | accrued interest
+券款对付 | delivery versus payment
 DVP
-多边净额结算
-逐笔全额结算
-结算备付金
-交收违约
-标准券
-入库折算率
-报价回购
-国债期货
-基差
-基差收敛
-跨期价差
-最便宜可交割券
+多边净额结算 | multilateral netting
+逐笔全额结算 | trade-by-trade gross settlement
+结算备付金 | settlement reserve
+交收违约 | settlement default
+标准券 | standard bond
+入库折算率 | collateral conversion rate
+报价回购 | quoted repo
+国债期货 | treasury bond futures
+基差 | basis
+基差收敛 | basis convergence
+跨期价差 | calendar spread
+最便宜可交割券 | cheapest-to-deliver bond
 CTD
 DV01
-隐含波动率
-波动率微笑
+隐含波动率 | implied volatility
+波动率微笑 | volatility smile
 Delta
 Gamma
 Vega
 Theta
-场外期权
-收益互换
-净资本
-风险覆盖率
+场外期权 | OTC option
+收益互换 | total return swap
+净资本 | net capital
+风险覆盖率 | risk coverage ratio

@@ -115,12 +115,24 @@ test('没填 AI 接口时，翻译全文也用浏览器', async () => {
 })
 
 test('浏览器翻译也保住英文热词：没丢就不动，大小写改回来，丢了才换占位符重译', async () => {
-  const words = ['NAV', 'iRisk', 'Carry', 'SAFE', '恒生O32']
-  const run = async (text: string, replies: string[]) => { const sent: string[] = []; const got = await keepingWords(text, words, async t => { sent.push(t); return replies[sent.length - 1] }); return { sent, got } }
+  const words = ['NAV', 'iRisk', 'Carry', 'SAFE', '恒生O32'].map(word => ({ word }))
+  const run = async (text: string, replies: string[]) => { const sent: string[] = []; const got = await keepingWords(text, words, /[\u4e00-\u9fff]/.test(text) ? 'en' : 'zh-CN', async t => { sent.push(t); return replies[sent.length - 1] }); return { sent, got } }
   expect(await run('看 NAV', ['See the NAV'])).toEqual({ sent: ['看 NAV'], got: 'See the NAV' })
   expect((await run('iRisk 里没有', ['Not in IRISK'])).got).toBe('Not in iRisk')
-  expect(await run('We need the NAV from iRisk.', ['我们需要 IRISK 的导航。', '我们需要 Q71 的 Q70。'])).toEqual({ sent: ['We need the NAV from iRisk.', 'We need the Q70 from Q71.'], got: '我们需要 iRisk 的 NAV。' })
+  expect(await run('We need the NAV from iRisk.', ['我们需要 IRISK 的导航。', '我们需要 Q71 的 Q70 。'])).toEqual({ sent: ['We need the NAV from iRisk.', 'We need the Q70 from Q71 .'], got: '我们需要 iRisk 的 NAV。' })
   expect((await run('We need the NAV.', ['我们需要导航。', '我们需要。'])).got).toBe('我们需要导航。')
   expect((await run('We carry on, it is safe.', ['我们继续，很安全。'])).sent).toHaveLength(1)
   expect((await run('恒生O32 要升级', ['Hang Seng O32 needs an upgrade'])).got).toBe('Hang Seng O32 needs an upgrade')
+})
+
+test('中文术语按词库译成标准英文，反过来也一样', async () => {
+  const pairs = [{ word: '永续债', english: 'perpetual bond' }, { word: '久期缺口', english: 'duration gap' }, { word: '敞口', english: 'exposure' }, { word: '票息', english: 'coupon' }, { word: '压降', english: 'reduce' }, { word: '城投', english: 'LGFV' }, { word: '基差', english: 'basis' }, { word: '信评', english: 'credit rating' }, { word: '信用评级', english: 'credit rating' }]
+  const run = async (text: string, target: string, replies: string[]) => { const sent: string[] = []; const got = await keepingWords(text, pairs, target, async t => { sent.push(t); return replies[sent.length - 1] }); return { sent, got } }
+  expect(await run('这只永续债的久期缺口有点大', 'en', ['The duration gap of this perpetual debt is large', 'The Q71 of this Q70 is large'])).toEqual({ sent: ['这只永续债的久期缺口有点大', '这只 Q70 的 Q71 有点大'], got: 'The duration gap of this perpetual bond is large' })
+  expect((await run('敞口不大', 'en', ['The exposure is small'])).sent).toHaveLength(1)
+  expect(await run('票息3%', 'en', ['Ticket 3%', 'Q70 3%'])).toEqual({ sent: ['票息3%', 'Q70 3%'], got: 'Coupon 3%' })
+  expect((await run('压降敞口', 'en', ['Pressure', 'Q70Q71'])).got).toBe('Reduce exposure')
+  expect((await run('The perpetual bonds of LGFV issuers', 'zh-CN', ['永久债券的发行人', 'Q71 发行人的 Q70'])).got).toBe('城投发行人的永续债')
+  expect((await run('Its credit rating', 'zh-CN', ['它的信贷评分', '它的 Q70'])).got).toBe('它的信用评级')
+  expect((await run('On a monthly basis', 'zh-CN', ['每月'])).sent).toHaveLength(1)
 })

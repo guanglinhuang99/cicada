@@ -12,7 +12,7 @@ import { decode } from '../audio/decode.ts'
 import { LineBuilder, type Piece } from '../core/lines.ts'
 import { chat, configured, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
-import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, readTranslation, sameLanguage } from '../core/translate.ts'
+import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslation, sameLanguage, type Pair } from '../core/translate.ts'
 import { englishName, lineLang } from '../core/text.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
@@ -20,7 +20,7 @@ import { isEcho } from '../core/echo.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
 import { carry } from '../core/todos.ts'
-import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
+import { active, COMPANY, key as termKey, oldSample, own, parseFile, parsePack, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
@@ -61,6 +61,7 @@ export class App {
   unencodable = new Set<string>()
   packs: string[] = []
   companyWords: Term[] = []
+  private english = new Map<string, string>()
   ready = false
   problem?: string
 
@@ -114,7 +115,10 @@ export class App {
     const list = await this.packText('packs.json')
     if (!list) return
     this.packs = await list.json() as string[]
-    this.companyWords = parseText(await (await this.packText('company.txt'))?.text() ?? '')
+    const company = parsePack(await (await this.packText('company.txt'))?.text() ?? '')
+    this.companyWords = company.terms
+    for (const [k, en] of company.english) this.english.set(k, en)
+    void Promise.all(this.packs.map(p => this.packWords(p))).catch(() => {})
     this.changed()
     if (!first && !this.vocabulary.terms.some(oldSample)) return
     const words = this.packs.includes(SITE.industry) ? await this.packWords(SITE.industry) : []
@@ -125,7 +129,9 @@ export class App {
   private async packWords(name: string): Promise<Term[]> {
     const r = await this.packText(`${name}.txt`)
     if (!r) throw new Error(`没有读到「${name}」的热词，请刷新后再试`)
-    return parseText(await r.text())
+    const { terms, english } = parsePack(await r.text())
+    for (const [k, en] of english) this.english.set(k, en)
+    return terms
   }
 
   get industry(): string { return this.vocabulary.terms.find(t => !own(t) && this.packs.includes(t.category ?? ''))?.category ?? '' }
@@ -761,6 +767,10 @@ export class App {
     this.pump()
   }
 
+  private pairs(s: Session): Pair[] {
+    return [...(s.web?.context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)].map(word => ({ word, english: this.english.get(termKey(word)) }))
+  }
+
   private async translateInBrowser(job: Translating): Promise<void> {
     const s = this.get(job.id)
     const l = s?.lines.find(x => x.id === job.line)
@@ -769,7 +779,7 @@ export class App {
     const text = shown(l)
     if (sameLanguage(l.srcLang, target)) return
     try {
-      const dst = (await keepingWords(text, [...(s.web?.context?.words ?? []), ...this.vocabulary.terms.filter(active).map(t => t.word)], x => translateHere(x, l.srcLang, target))).trim()
+      const dst = (await keepingWords(text, this.pairs(s), target, x => translateHere(x, l.srcLang, target))).trim()
       this.translateProblem = undefined
       this.updateLine(job.id, job.line, x => (shown(x) === text && dst ? { ...x, dst, dstLang: target, rough: true } : x))
     } catch (e) {
@@ -791,7 +801,7 @@ export class App {
     const near = (a: number, b: number) => s.lines.slice(Math.max(0, a), b).map(x => `${who.name(x)}: ${shown(x)}`)
     try {
       const reply = await chat(this.settings.ai, fixingPrompt(text, l.srcLang, target, {
-        topic: s.renamed ? s.title : s.notes?.title, words: job.blank ? [] : [...(s.web?.context?.words ?? []).slice(0, 30), ...related(text, this.vocabulary.promptLines())], recent: near(i - 4, i), following: near(i + 1, i + 2), summary: s.notes?.summary,
+        topic: s.renamed ? s.title : s.notes?.title, words: job.blank ? [] : [...(s.web?.context?.words ?? []).slice(0, 30), ...related(text, this.vocabulary.promptLines())], terms: [...new Set(keptWords(text, this.pairs(s), target).filter(k => k.word !== k.to).map(k => `${k.word} = ${k.to}`))], recent: near(i - 4, i), following: near(i + 1, i + 2), summary: s.notes?.summary,
       }, (s.notes?.terms ?? []).map(t => t.name), this.settings.translateExtra), FIXING_INSTRUCTION, { json: true, maxTokens: 1200, timeout: 60 })
       const r = readTranslation(reply, text, target)
       if (!r.translation && job.blank < 2) { this.waiting.unshift({ ...job, blank: job.blank + 1 }); return }

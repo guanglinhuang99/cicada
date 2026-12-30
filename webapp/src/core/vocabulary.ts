@@ -38,6 +38,12 @@ export function parseText(text: string): Term[] {
   })
 }
 
+export function parsePack(text: string): { terms: Term[]; english: Map<string, string> } {
+  const english = new Map<string, string>()
+  const plain = text.replace(/^([^=|\r\n]*?)\s*\|\s*([^=\r\n]*?)\s*(?==|$)/gm, (_, word: string, en: string) => { english.set(key(word), en); return `${word} ` })
+  return { terms: parseText(plain), english }
+}
+
 function make(word: string, heard: string[], category?: string, enabled?: boolean): Term[] {
   const w = word.trim()
   return w && w.length <= 40 ? [{ word: w, heard, source: 'user', fixes: 0, category: category || undefined, enabled }] : []

@@ -1,99 +1,99 @@
-标品
-非标
-政信
+标品 | standardized products
+非标 | non-standard assets
+政信 | government-credit
 TOF
-家族办公室
-信托三分类
-中信登
-刚兑
+家族办公室 | family office
+信托三分类 | three-category trust classification
+中信登 | China Trust Registration Corporation
+刚兑 | implicit guarantee
 通道
-信保基金
-信托报酬
-受益权转让
-劣后级
+信保基金 | China Trust Protection Fund
+信托报酬 | trust fee
+受益权转让 | transfer of beneficial rights
+劣后级 | junior tranche
 优先级
-夹层
-增信措施
-非标转标业务
-政信项目
-资金信托
-双受托人
-指令权
-分配指令
+夹层 | mezzanine
+增信措施 | credit enhancement
+非标转标业务 | non-standard-to-standard conversion business
+政信项目 | government-credit project
+资金信托 | fund trust
+双受托人 | dual trustees
+指令权 | right of instruction
+分配指令 | distribution instruction
 保护人
-受托服务
-标品信托
-非标信托
-阳光私募
-通道业务
-净值化管理
-服务信托
-主动管理信托
-信托单位
-信托专户
-净资本约束
-偿债信托
-资产服务信托
-资产管理信托
-公益慈善信托
-家族信托
-家庭服务信托
-保险金信托
-遗嘱信托
-特殊需要信托
-财富管理服务信托
-行政管理服务信托
-资产证券化服务信托
-风险处置服务信托
-新型资产服务信托
-破产重整信托
-预付类资金服务信托
-担保品服务信托
-年金服务信托
-资管产品服务信托
-固定收益类信托计划
-权益类信托计划
-混合类信托计划
-集合资金信托计划
-单一资金信托
-财产权信托
-慈善信托
-信托监察人
-信托保护人
-委托人
-共同受托人
-后任受托人
-受益人大会
-受益人名册
-受益人代表
-信托受益权
-受益权登记
-受益权份额
-优先受益权
-次级受益权
-自益信托
-他益信托
-可撤销信托
-不可撤销信托
-信托财产独立
-破产隔离
-信托财产专户
-固有财产
-固有业务
-风险隔离
-信托利益分配
-原状分配
-分配顺序
-分配基准日
-浮动信托报酬
-信义义务
-信托清算报告
-信托登记
-信托业保障基金
-信托赔偿准备金
-风险资本
-净资本管理
+受托服务 | trustee services
+标品信托 | standardized-asset trust
+非标信托 | non-standard trust
+阳光私募 | sunshine private fund
+通道业务 | channel business
+净值化管理 | NAV-based management
+服务信托 | service trust
+主动管理信托 | actively managed trust
+信托单位 | trust unit
+信托专户 | trust account
+净资本约束 | net capital constraint
+偿债信托 | debt repayment trust
+资产服务信托 | asset service trust
+资产管理信托 | asset management trust
+公益慈善信托 | charitable trust
+家族信托 | family trust
+家庭服务信托 | household service trust
+保险金信托 | insurance trust
+遗嘱信托 | testamentary trust
+特殊需要信托 | special needs trust
+财富管理服务信托 | wealth management service trust
+行政管理服务信托 | administrative service trust
+资产证券化服务信托 | securitization service trust
+风险处置服务信托 | risk disposal service trust
+新型资产服务信托 | new-type asset service trust
+破产重整信托 | bankruptcy reorganization trust
+预付类资金服务信托 | prepaid funds service trust
+担保品服务信托 | collateral service trust
+年金服务信托 | annuity service trust
+资管产品服务信托 | asset management product service trust
+固定收益类信托计划 | fixed-income trust plan
+权益类信托计划 | equity trust plan
+混合类信托计划 | mixed trust plan
+集合资金信托计划 | collective fund trust plan
+单一资金信托 | single fund trust
+财产权信托 | property rights trust
+慈善信托 | charitable trust
+信托监察人 | trust supervisor
+信托保护人 | trust protector
+委托人 | settlor
+共同受托人 | co-trustee
+后任受托人 | successor trustee
+受益人大会 | beneficiaries' meeting
+受益人名册 | register of beneficiaries
+受益人代表 | beneficiary representative
+信托受益权 | trust beneficial rights
+受益权登记 | registration of beneficial rights
+受益权份额 | beneficial interest units
+优先受益权 | senior beneficial interest
+次级受益权 | subordinated beneficial interest
+自益信托 | self-benefit trust
+他益信托 | third-party-benefit trust
+可撤销信托 | revocable trust
+不可撤销信托 | irrevocable trust
+信托财产独立 | independence of trust property
+破产隔离 | bankruptcy remoteness
+信托财产专户 | trust property account
+固有财产 | proprietary assets
+固有业务 | proprietary business
+风险隔离 | risk isolation
+信托利益分配 | distribution of trust benefits
+原状分配 | in-kind distribution
+分配顺序 | distribution waterfall
+分配基准日 | distribution record date
+浮动信托报酬 | floating trust fee
+信义义务 | fiduciary duty
+信托清算报告 | trust liquidation report
+信托登记 | trust registration
+信托业保障基金 | China Trust Protection Fund
+信托赔偿准备金 | trust compensation reserve
+风险资本 | risk capital
+净资本管理 | net capital management
 SPV
 SPT
-过手摊还
-分层增信
+过手摊还 | pass-through amortization
+分层增信 | tranched credit enhancement

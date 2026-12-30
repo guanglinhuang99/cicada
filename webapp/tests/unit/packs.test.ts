@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { COMPANY, key, oldSample, own, parseText, Vocabulary, type Term } from '../../src/core/vocabulary.ts'
+import { COMPANY, key, oldSample, own, parsePack, parseText, Vocabulary, type Term } from '../../src/core/vocabulary.ts'
 
 const DIR = 'public/words/'
 const names = JSON.parse(readFileSync(`${DIR}packs.json`, 'utf8')) as string[]
@@ -36,7 +36,7 @@ test('旧的示例词换成行业词，停用过的仍停用，填过误听的�
 
 test('热词文件：不重复、写法合规、加上公司词不超过 200 个', () => {
   expect(readdirSync(DIR).filter(f => f.endsWith('.txt') && f !== 'company.txt').sort()).toEqual(names.map(n => `${n}.txt`).sort())
-  const read = (f: string) => (existsSync(DIR + f) ? parseText(readFileSync(DIR + f, 'utf8')) : [])
+  const read = (f: string) => (existsSync(DIR + f) ? parsePack(readFileSync(DIR + f, 'utf8')).terms : [])
   const company = read('company.txt')
   const all = [...names.flatMap(n => read(`${n}.txt`)), ...company]
   const right = new Set(all.map(t => key(t.word)))
@@ -47,4 +47,21 @@ test('热词文件：不重复、写法合规、加上公司词不超过 200 个
     expect(list.length).toBeGreaterThan(50)
     expect(list.length + company.length, `${n} 加上公司词超过识别服务的上限`).toBeLessThanOrEqual(200)
   }
+})
+
+test('热词文件里的英文：读得出来，不混进词里，同一个词各处译法一样', () => {
+  const pack = parsePack('永续债 | perpetual bond\n敞口 | exposure = 长口、场口\n规模\r\n减值 | impairment\r\n')
+  expect(pack.terms.map(t => [t.word, t.heard])).toEqual([['永续债', []], ['敞口', ['长口', '场口']], ['规模', []], ['减值', []]])
+  expect([...pack.english]).toEqual([['永续债', 'perpetual bond'], ['敞口', 'exposure'], ['减值', 'impairment']])
+  const all = new Map<string, string>()
+  for (const f of readdirSync(DIR).filter(f => f.endsWith('.txt'))) {
+    const { terms, english } = parsePack(readFileSync(DIR + f, 'utf8'))
+    for (const t of terms) expect(t.word, `${f} 里「${t.word}」的写法不对，应为“词 | 英文 = 误听写法”`).not.toContain('|')
+    for (const [word, en] of english) {
+      expect(en, `${f} 里「${word}」的英文写法不对`).toMatch(/^[A-Za-z0-9][\x20-\x7e]*$/)
+      expect(all.get(word) ?? en, `「${word}」在不同文件里的英文不一样`).toBe(en)
+      all.set(word, en)
+    }
+  }
+  expect(all.size).toBeGreaterThan(400)
 })

@@ -1,94 +1,94 @@
 申赎
-打新
-调仓
-渠道保有量
-ETF 做市
-信披
+打新 | IPO subscription
+调仓 | rebalance
+渠道保有量 | distributor AUM
+ETF 做市 | ETF market making
+信披 | disclosure
 ETF
 IOPV
-调样
-抱团
+调样 | index reconstitution
+抱团 | crowding
 规模
-宽基
-窄基
-红利低波
-指增
-量化中性
-限购
-溢价率
-清盘线
-帮忙资金
-ETF联接基金
+宽基 | broad-based index
+窄基 | narrow-based index
+红利低波 | low-volatility dividend
+指增 | enhanced index
+量化中性 | quant market-neutral
+限购 | purchase limit
+溢价率 | premium rate
+清盘线 | liquidation threshold
+帮忙资金 | temporary support money
+ETF联接基金 | ETF feeder fund
 LOF
 FOF
 QDII
-公募REITs
-申赎清单
+公募REITs | public REITs
+申赎清单 | creation and redemption list
 PCF
-场内申赎
-场外申购
-跨市场ETF
-指数增强
-跟踪误差
-跟踪偏离度
-主动权益基金
-偏股混合基金
-灵活配置型基金
-混合估值法
-交易型货币基金
-同业存单指数基金
-短债基金
-摊余成本法债基
-一级债基
-二级债基
-可转债基金
-持有期基金
-定开基金
-发起式基金
-目标日期基金
-目标风险基金
-养老目标基金
-基金转托管
-跨系统转托管
-实物申赎
-现金替代
-现金差额
-申购对价
-赎回对价
-场内折溢价
-巨额赎回
-延期赎回
-摆动定价
-侧袋机制
-主袋账户
-侧袋账户
-万份收益
-七日年化收益率
-复权净值
-基金份额折算
-红利再投资
-除息日
-权益登记日
-基金估值表
-托管复核
-销售服务费
-尾随佣金
-业绩比较基准
-信息比率
-夏普比率
-特雷诺比率
-阿尔法
-贝塔
-风格漂移
-行业偏离度
-成份股
-备选成份股
-自由流通市值
-抽样复制
-完全复制
-换手率
-打新底仓
-限售股估值
-基金业协会
-证监会
-TA系统
+场内申赎 | on-exchange creation and redemption
+场外申购 | off-exchange subscription
+跨市场ETF | cross-market ETF
+指数增强 | enhanced index
+跟踪误差 | tracking error
+跟踪偏离度 | tracking difference
+主动权益基金 | active equity fund
+偏股混合基金 | equity-oriented balanced fund
+灵活配置型基金 | flexible allocation fund
+混合估值法 | mixed valuation method
+交易型货币基金 | exchange-traded money market fund
+同业存单指数基金 | NCD index fund
+短债基金 | short-term bond fund
+摊余成本法债基 | amortized-cost bond fund
+一级债基 | primary-market bond fund
+二级债基 | secondary-market bond fund
+可转债基金 | convertible bond fund
+持有期基金 | minimum-holding-period fund
+定开基金 | periodically open fund
+发起式基金 | sponsor-funded fund
+目标日期基金 | target date fund
+目标风险基金 | target risk fund
+养老目标基金 | retirement target fund
+基金转托管 | fund custody transfer
+跨系统转托管 | cross-system custody transfer
+实物申赎 | in-kind creation and redemption
+现金替代 | cash substitution
+现金差额 | cash balance component
+申购对价 | subscription consideration
+赎回对价 | redemption consideration
+场内折溢价 | on-exchange premium or discount
+巨额赎回 | large redemption
+延期赎回 | deferred redemption
+摆动定价 | swing pricing
+侧袋机制 | side pocket mechanism
+主袋账户 | main pocket account
+侧袋账户 | side pocket account
+万份收益 | income per 10,000 units
+七日年化收益率 | 7-day annualized yield
+复权净值 | adjusted NAV
+基金份额折算 | fund unit conversion
+红利再投资 | dividend reinvestment
+除息日 | ex-dividend date
+权益登记日 | record date
+基金估值表 | fund valuation sheet
+托管复核 | custodian review
+销售服务费 | sales service fee
+尾随佣金 | trailer fee
+业绩比较基准 | performance benchmark
+信息比率 | information ratio
+夏普比率 | Sharpe ratio
+特雷诺比率 | Treynor ratio
+阿尔法 | alpha
+贝塔 | beta
+风格漂移 | style drift
+行业偏离度 | sector deviation
+成份股 | constituent stock
+备选成份股 | reserve constituent stock
+自由流通市值 | free-float market cap
+抽样复制 | sampling replication
+完全复制 | full replication
+换手率 | turnover rate
+打新底仓 | base holdings for IPO subscription
+限售股估值 | restricted share valuation
+基金业协会 | AMAC
+证监会 | CSRC
+TA系统 | TA system

@@ -1,43 +1,43 @@
-敞口
-压降
-偿二代
-偿付能力
-久期缺口
-信评
-投委会
-城投
-展期
-拨备覆盖率
-质押式回购
-二级资本债
-永续债
-穿透
-限额
-授信
-集中度
-止损
-回撤
-减值
+敞口 | exposure
+压降 | reduce
+偿二代 | C-ROSS
+偿付能力 | solvency
+久期缺口 | duration gap
+信评 | credit rating
+投委会 | investment committee
+城投 | LGFV
+展期 | extension
+拨备覆盖率 | provision coverage ratio
+质押式回购 | pledged repo
+二级资本债 | Tier 2 capital bond
+永续债 | perpetual bond
+穿透 | look-through
+限额 | limit
+授信 | credit line
+集中度 | concentration
+止损 | stop-loss
+回撤 | drawdown
+减值 | impairment
 REITs
 ABS
 CMBS
 Solvency II
-组合类保险资产管理产品
-投资监督
-公平交易
-异常交易
-债权投资计划
-股权投资计划
-资产支持计划
-组合类产品
-偿二代二期
-核心偿付能力充足率
-综合偿付能力充足率
-资产负债匹配
-委托投资
-大类资产配置
-穿透管理
-关联交易
+组合类保险资产管理产品 | portfolio-type insurance asset management product
+投资监督 | investment supervision
+公平交易 | fair trading
+异常交易 | abnormal trading
+债权投资计划 | debt investment plan
+股权投资计划 | equity investment plan
+资产支持计划 | asset-backed plan
+组合类产品 | portfolio-type product
+偿二代二期 | C-ROSS Phase II
+核心偿付能力充足率 | core solvency ratio
+综合偿付能力充足率 | comprehensive solvency ratio
+资产负债匹配 | asset-liability matching
+委托投资 | entrusted investment
+大类资产配置 | asset allocation
+穿透管理 | look-through management
+关联交易 | related-party transaction
 IFRS 9
 IFRS 17
 OCI
@@ -45,56 +45,56 @@ FVOCI
 FVTPL
 SPPI
 ECL
-信用利差
-利差损
-保险资管产品
-投资指引
-委外专户
-独立监督人
-增信主体
-偿债主体
-投后管理
-信用评级
-内部评级
-主体评级
-债项评级
-负面观察名单
-剩余期限
-修正久期
-凸性
-关键利率久期
-现金流匹配
-再投资风险
-战略资产配置
-战术资产配置
+信用利差 | credit spread
+利差损 | negative spread
+保险资管产品 | insurance asset management product
+投资指引 | investment guideline
+委外专户 | outsourced mandate
+独立监督人 | independent supervisor
+增信主体 | credit enhancement provider
+偿债主体 | obligor
+投后管理 | post-investment management
+信用评级 | credit rating
+内部评级 | internal rating
+主体评级 | issuer rating
+债项评级 | issue rating
+负面观察名单 | negative watch list
+剩余期限 | remaining maturity
+修正久期 | modified duration
+凸性 | convexity
+关键利率久期 | key rate duration
+现金流匹配 | cash flow matching
+再投资风险 | reinvestment risk
+战略资产配置 | strategic asset allocation
+战术资产配置 | tactical asset allocation
 SAA
 TAA
 ALM
-核心资本
-实际资本
-最低资本
-附属资本
-风险综合评级
-偿付能力压力测试
-信用风险最低资本
-利率风险敞口
-非标债权
-不动产债权投资计划
-基础设施债权投资计划
-偿债保障措施
-差额补足
-交叉违约
-加速到期
-重大关联交易
-关联方识别
-底层资产
-穿透核查
-摊余成本
-预期信用损失
-信用减值损失
-其他综合收益
-合同服务边际
+核心资本 | core capital
+实际资本 | actual capital
+最低资本 | minimum capital
+附属资本 | supplementary capital
+风险综合评级 | integrated risk rating
+偿付能力压力测试 | solvency stress test
+信用风险最低资本 | minimum capital for credit risk
+利率风险敞口 | interest rate risk exposure
+非标债权 | non-standard debt
+不动产债权投资计划 | real estate debt investment plan
+基础设施债权投资计划 | infrastructure debt investment plan
+偿债保障措施 | debt service safeguards
+差额补足 | shortfall make-up
+交叉违约 | cross-default
+加速到期 | acceleration
+重大关联交易 | material related-party transaction
+关联方识别 | related-party identification
+底层资产 | underlying assets
+穿透核查 | look-through review
+摊余成本 | amortized cost
+预期信用损失 | expected credit loss
+信用减值损失 | credit impairment loss
+其他综合收益 | other comprehensive income
+合同服务边际 | contractual service margin
 CSM
-金融监管总局
-中保登
-保险资管业协会
+金融监管总局 | NFRA
+中保登 | China Insurance Asset Registration and Trading System
+保险资管业协会 | IAMAC

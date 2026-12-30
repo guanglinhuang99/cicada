@@ -2,7 +2,7 @@ import { englishName, inScript } from './text.ts'
 import { parseFixing, type Edit } from './correction.ts'
 import { hits } from './heard.ts'
 
-export interface FixContext { topic?: string; words: string[]; recent: string[]; following: string[]; summary?: string }
+export interface FixContext { topic?: string; words: string[]; terms?: string[]; recent: string[]; following: string[]; summary?: string }
 
 export function fixingPrompt(text: string, source: string, target: string, ctx: FixContext, names: string[], extra = ''): string {
   let p = `You translate live meeting subtitles from ${englishName(source)} into ${englishName(target)}, and point out words the speech recognizer got wrong.
@@ -13,6 +13,7 @@ Reply with only this JSON object, starting with {, no analysis: {"translation": 
   if (extra.trim()) p += '\nThe user asks: ' + extra.trim()
   if (ctx.topic) p += '\nMeeting: ' + ctx.topic
   if (ctx.words.length) p += "\nThe user's word list (spellings to use): " + ctx.words.join('; ')
+  if (ctx.terms?.length) p += '\nTranslate these terms exactly so: ' + ctx.terms.join('; ')
   if (names.length) p += '\nNames the notes guessed (not confirmed): ' + names.join('; ')
   if (ctx.summary) p += '\nThe meeting so far: ' + ctx.summary
   if (ctx.recent.length) p += '\nLines just before:\n' + ctx.recent.join('\n')
@@ -34,22 +35,46 @@ export const sameLanguage = (a: string, b: string): boolean => {
   return base(a) === base(b)
 }
 
-const latinWord = (w: string): boolean => /[A-Za-z]/.test(w) && !/\p{Script=Han}/u.test(w)
+const HAN = /\p{Script=Han}/u
+const latinWord = (w: string): boolean => /[A-Za-z]/.test(w) && !HAN.test(w)
+export interface Pair { word: string; english?: string }
+interface Kept { start: number; end: number; word: string; to: string }
 
-export async function keepingWords(text: string, words: string[], translate: (text: string) => Promise<string>): Promise<string> {
-  const kept = hits(text, words.filter(latinWord)).filter(h => text.slice(h.start, h.end) === h.word)
+// 英文里的单个普通词（basis、limit）多半不是术语，只认词组和缩写
+const distinct = (english: string): boolean => /[ -]|[A-Z].*[A-Z]/.test(english)
+
+export function keptWords(text: string, pairs: Pair[], target: string): Kept[] {
+  const to = new Map<string, string>()
+  for (const { word } of pairs) if (latinWord(word)) to.set(word, word)
+  const toEnglish = target.startsWith('en')
+  for (const { word, english } of pairs) {
+    if (!english || !HAN.test(word)) continue
+    if (toEnglish) { to.set(word, english); continue }
+    if (!distinct(english)) continue
+    for (const form of english.endsWith('s') ? [english] : [english, english + 's']) if ((to.get(form)?.length ?? 0) < word.length || to.get(form) === form) to.set(form, word)
+  }
+  return hits(text, [...to.keys()]).filter(h => /[ -]|\p{Script=Han}/u.test(h.word) || text.slice(h.start, h.end) === h.word).map(h => ({ ...h, to: to.get(h.word)! }))
+}
+
+function tidy(text: string, target: string): string {
+  return target.startsWith('en') ? text.replace(/ +(?=[,.;:?!])/g, '').replace(/^\p{Ll}/u, c => c.toUpperCase()) : text.replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})| +(?=[，。；：？！、])/gu, '')
+}
+
+export async function keepingWords(text: string, pairs: Pair[], target: string, translate: (text: string) => Promise<string>): Promise<string> {
+  const kept = keptWords(text, pairs, target)
   let plain = await translate(text)
   if (!kept.length || text.includes('Q7')) return plain
-  const lost = kept.filter(({ word }) => {
-    if (plain.includes(word)) return false
-    const same = hits(plain, [word])
-    for (const h of same.reverse()) plain = plain.slice(0, h.start) + word + plain.slice(h.end)
+  const lost = kept.filter(({ word, to }) => {
+    if (plain.includes(to)) return false
+    const same = hits(plain, [to])
+    if (word === to) for (const h of same.reverse()) plain = plain.slice(0, h.start) + to + plain.slice(h.end)
     return !same.length
   })
   if (!lost.length) return plain
   let from = 0
-  const marked = kept.map((h, i) => { const s = text.slice(from, h.start) + `Q7${i}`; from = h.end; return s }).join('') + text.slice(from)
+  const marked = kept.map((h, i) => { const s = `${text.slice(from, h.start).trimEnd()} Q7${i} `; from = h.end + (text[h.end] === ' ' ? 1 : 0); return s }).join('').trimStart() + text.slice(from)
   const reply = await translate(marked)
   const found = [...reply.matchAll(/Q7(\d+)/gi)].map(m => Number(m[1])).sort((a, b) => a - b)
-  return found.length === kept.length && found.every((n, i) => n === i) ? reply.replace(/Q7(\d+)/gi, (_, n: string) => kept[Number(n)].word) : plain
+  if (found.length !== kept.length || !found.every((n, i) => n === i)) return plain
+  return tidy(reply.replace(/(?<=[A-Za-z0-9])(?=Q7\d)/gi, ' ').replace(/(Q7\d+)(?=[A-Za-z])/gi, '$1 ').replace(/Q7(\d+)/gi, (_, n: string) => kept[Number(n)].to), target)
 }

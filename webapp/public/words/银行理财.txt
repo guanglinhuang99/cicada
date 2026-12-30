@@ -1,96 +1,96 @@
-理财子
-破净
-委外
-固收+
-现管
-理财登
-赎回潮
-净值回撤
-含权
-理财直融
-非标压降
-负债端
-资产荒
-票息
-静态收益
-资本利得
-久期中枢
-拉久期
-加杠杆
-降久期
+理财子 | wealth management subsidiary
+破净 | fall below par value
+委外 | outsourced investment
+固收+ | fixed income plus
+现管 | cash management products
+理财登 | China Banking Wealth Management Registration & Depository Center
+赎回潮 | wave of redemptions
+净值回撤 | NAV drawdown
+含权 | equity-linked
+理财直融 | wealth management direct financing
+非标压降 | reduction of non-standard assets
+负债端 | liability side
+资产荒 | asset shortage
+票息 | coupon
+静态收益 | static yield
+资本利得 | capital gains
+久期中枢 | average duration
+拉久期 | extend duration
+加杠杆 | add leverage
+降久期 | shorten duration
 跨季
-存单提价
-净值平滑
-现金头寸
-滚续
-理财登记编码
-净值型理财
-现金管理类理财
-最小持有期理财
-开放式理财
-封闭式理财
-非保本浮动收益
-同业理财
-代销理财
-理财直销
-标准化债权类资产
-非标准化债权类资产
-非标限额
-非标转标
-期限匹配
-期限错配
-资金池运作
-多层嵌套
-净值化转型
-资管新规
-理财新规
-业绩比较基准区间
-超额业绩报酬
-份额净值披露
-赎回负反馈
-赎回开放日
-预约赎回
-快速赎回
-单日赎回上限
-滚动持有
-到期兑付
-提前终止条款
-第三方存管
-产品风险评级
-适当性匹配
-双录
-投资者集中度
-大额赎回限制
-流动性受限资产
-高流动性资产
-杠杆水平
-资产组合剩余期限
-平均剩余存续期限
-影子定价
-偏离度控制
-正偏离
-负偏离
-摊余成本计量
-市值法估值
-第三方估值
-中债估值
-中证估值
-估值平滑
-票息策略
-骑乘策略
-哑铃策略
-子弹策略
-杠铃策略
-短端利率
-存单曲线
-同业存单
-大额存单
-协议存款
-买断式回购
-逆回购
-融出资金
-跨季资金
-T+0赎回
-同业拆借
-买入返售
+存单提价 | rise in NCD rates
+净值平滑 | NAV smoothing
+现金头寸 | cash position
+滚续 | roll over
+理财登记编码 | product registration code
+净值型理财 | NAV-based wealth management product
+现金管理类理财 | cash management wealth product
+最小持有期理财 | minimum-holding-period wealth product
+开放式理财 | open-ended wealth management product
+封闭式理财 | closed-ended wealth management product
+非保本浮动收益 | non-principal-guaranteed floating return
+同业理财 | interbank wealth management product
+代销理财 | third-party-distributed wealth product
+理财直销 | direct sales of wealth products
+标准化债权类资产 | standardized debt assets
+非标准化债权类资产 | non-standard debt assets
+非标限额 | non-standard asset limit
+非标转标 | non-standard-to-standard conversion
+期限匹配 | maturity matching
+期限错配 | maturity mismatch
+资金池运作 | cash pooling
+多层嵌套 | multi-layer nesting
+净值化转型 | transition to NAV-based products
+资管新规 | New Asset Management Rules
+理财新规 | New Wealth Management Rules
+业绩比较基准区间 | performance benchmark range
+超额业绩报酬 | performance fee
+份额净值披露 | unit NAV disclosure
+赎回负反馈 | redemption spiral
+赎回开放日 | redemption date
+预约赎回 | scheduled redemption
+快速赎回 | fast redemption
+单日赎回上限 | daily redemption cap
+滚动持有 | rolling holding
+到期兑付 | repayment at maturity
+提前终止条款 | early termination clause
+第三方存管 | third-party custody
+产品风险评级 | product risk rating
+适当性匹配 | suitability matching
+双录 | audio and video recording
+投资者集中度 | investor concentration
+大额赎回限制 | large redemption restriction
+流动性受限资产 | illiquid assets
+高流动性资产 | highly liquid assets
+杠杆水平 | leverage level
+资产组合剩余期限 | remaining maturity of the portfolio
+平均剩余存续期限 | weighted average life
+影子定价 | shadow pricing
+偏离度控制 | deviation control
+正偏离 | positive deviation
+负偏离 | negative deviation
+摊余成本计量 | amortized cost measurement
+市值法估值 | mark-to-market valuation
+第三方估值 | third-party valuation
+中债估值 | ChinaBond valuation
+中证估值 | CSI valuation
+估值平滑 | valuation smoothing
+票息策略 | carry strategy
+骑乘策略 | roll-down strategy
+哑铃策略 | barbell strategy
+子弹策略 | bullet strategy
+杠铃策略 | barbell strategy
+短端利率 | short-end rates
+存单曲线 | NCD curve
+同业存单 | NCD
+大额存单 | large-denomination CD
+协议存款 | negotiated deposit
+买断式回购 | outright repo
+逆回购 | reverse repo
+融出资金 | funds lent
+跨季资金 | quarter-end funding
+T+0赎回 | T+0 redemption
+同业拆借 | interbank lending
+买入返售 | purchase under resale
 NAV
