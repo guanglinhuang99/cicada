@@ -4,7 +4,8 @@ import { clock, type Notes, type NoteItem, type NoteTopic, type Session } from '
 import { orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
 import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
 import { isDone, tick } from '../core/todos.ts'
-import { Icon, IconButton } from './bits.tsx'
+import { Confirm, Icon, IconButton } from './bits.tsx'
+import { EditNotes } from './EditNotes.tsx'
 import { Dial } from './motion.tsx'
 import { LearnTemplate } from './Templates.tsx'
 
@@ -32,62 +33,70 @@ const Said = ({ t, onJump, children, weak }: { t?: number; onJump: (t: number) =
 
 const Tick = ({ text, on, onChange }: { text: string; on: boolean; onChange: (on: boolean) => void }) => <button type="button" role="checkbox" aria-checked={on} aria-label={`做完了：${text}`} className="tick" onClick={() => onChange(!on)}><Icon name="check" size={14} /></button>
 
-const Facts = ({ n, labels, box }: { n: Notes; labels: string[]; box?: boolean }) => (labels.length ? <dl className={`facts ${box ? 'boxed' : ''}`}>{factsOf(n, labels).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className={v === BLANK ? 'blank' : ''}>{v}</dd></div>)}</dl> : null)
+const Facts = ({ n, labels, box, draft, onFill }: { n: Notes; labels: string[]; box?: boolean; draft?: boolean; onFill?: (field: string) => void }) => (labels.length ? <dl className={`facts ${box ? 'boxed' : ''}`}>{factsOf(n, labels).filter(([, v]) => !draft || v !== BLANK).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className={v === BLANK ? 'blank' : ''}>{v === BLANK && onFill ? <button type="button" className="fill" aria-label={`填写${k}`} onClick={() => onFill(k)}>{v}</button> : v}</dd></div>)}</dl> : null)
 
-function Paper({ n, onJump, done, onDone }: { n: Notes; onJump: (t: number) => void; done: (n: number) => boolean; onDone: (n: number, on: boolean) => void }) {
+function Paper({ n, onJump, done, onDone, draft, onFill }: { n: Notes; onJump: (t: number) => void; done: (n: number) => boolean; onDone?: (n: number, on: boolean) => void; draft?: boolean; onFill?: (field: string) => void }) {
   const l = n.layout!
   return <article className="paper">
-    {n.heading && <h2>{n.heading}</h2>}
-    <Facts n={n} labels={l.head} box={l.table} />
-    {outline(n).filter(p => p.title || p.items.length).map((p, x) => <section key={x + p.title}>{p.title && <h4>{p.title}</h4>}
-      {!p.items.length ? <p className="help">会上没有提到</p> : p.columns ? <div className="grid"><table><thead><tr>{p.todo && <th aria-label="做完了" />}{p.columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{p.items.map((i, k) => <tr key={k} className={p.todo && done(k) ? 'done' : ''}>{p.todo && <td><Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} /></td>}{i.cells!.map((c, j) => <td key={j} className={i.t === undefined ? '' : 'can'} title={i.t === undefined ? undefined : `回到 ${clock(i.t)} 的原话`} onClick={() => { if (i.t !== undefined && !getSelection()?.toString()) onJump(i.t) }}><span className="what">{c}</span></td>)}</tr>)}</tbody></table></div>
-        : <ul className={p.style === 'bullets' && !p.todo ? 'dots' : ''}>{p.items.map((i, k) => <li key={k} className={p.todo ? `todo ${done(k) ? 'done' : ''}` : ''}>{p.todo && <Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support} onJump={onJump}><span className="what">{!p.todo && bullet(p.style, k)}{i.head && <b>{i.head}{!i.text || /[：:。]$/.test(i.head) ? '' : '：'}</b>}<Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul>}
+    {n.heading && <h2>{onFill && n.heading.includes(BLANK) ? <button type="button" className="fill" title="填写标题" onClick={() => onFill('#heading')}>{n.heading}</button> : n.heading}</h2>}
+    <Facts n={n} labels={l.head} box={l.table} draft={draft} onFill={onFill} />
+    {outline(n).filter(p => p.items.length || (p.title && !draft)).map((p, x) => <section key={x + p.title}>{p.title && <h4>{p.title}</h4>}
+      {!p.items.length ? <p className="help">会上没有提到</p> : p.columns ? <div className="grid"><table><thead><tr>{p.todo && <th aria-label="做完了" />}{p.columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{p.items.map((i, k) => <tr key={k} className={p.todo && done(k) ? 'done' : ''}>{p.todo && <td>{onDone && <Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} />}</td>}{i.cells!.map((c, j) => <td key={j} className={i.t === undefined ? '' : 'can'} title={i.t === undefined ? undefined : `回到 ${clock(i.t)} 的原话`} onClick={() => { if (i.t !== undefined && !getSelection()?.toString()) onJump(i.t) }}><span className="what">{c}</span></td>)}</tr>)}</tbody></table></div>
+        : <ul className={p.style === 'bullets' && !p.todo ? 'dots' : ''}>{p.items.map((i, k) => <li key={k} className={p.todo && onDone ? `todo ${done(k) ? 'done' : ''}` : ''}>{p.todo && onDone && <Tick text={i.text} on={done(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support && !draft} onJump={onJump}><span className="what">{!p.todo && bullet(p.style, k)}{i.head && <b>{i.head}{!i.text || /[：:。]$/.test(i.head) ? '' : '：'}</b>}<Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul>}
     </section>)}
-    <Facts n={n} labels={l.foot} />
+    <Facts n={n} labels={l.foot} draft={draft} onFill={onFill} />
   </article>
 }
 
-const Items = ({ title, items, onJump, box, done, onDone }: { title: string; items: NoteItem[]; onJump: (t: number) => void; box?: boolean; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void }) => (
-  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
+const Items = ({ title, items, onJump, box, done, onDone, draft }: { draft?: boolean; title: string; items: NoteItem[]; onJump: (t: number) => void; box?: boolean; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void }) => (
+  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support && !draft} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
 )
 
 export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: number) => void; onSettings: () => void }) {
   const app = useApp()
-  const n = shownNotes(s)
+  const st = app.notesState.get(s.id)
+  const draft = st?.state === 'updating' ? st.draft : undefined
+  const n = shownNotes(draft ? { ...s, notes: draft } : s)
   const live = app.live?.id === s.id
   const [learning, setLearning] = useState(false)
+  const [editing, setEditing] = useState<{ focus?: string }>()
+  const [again, setAgain] = useState<string>()
   const mark = (i: number, on: boolean) => { app.mutate(s.id, x => tick(x, i, on)); void app.saveNow(s.id) }
-  const st = app.notesState.get(s.id)
   const busy = st?.state === 'updating'
   const templates = [...TEMPLATES, ...app.settings.templates]
   const current = templateOf(s.notes?.template ?? app.settings.template, app.settings.templates)
-  const go = (id: string) => { app.set({ template: id }); void app.makeNotes(s.id, live ? 'fresh' : 'final', id) }
+  const write = (id: string) => { app.set({ template: id }); void app.makeNotes(s.id, live ? 'fresh' : 'final', id) }
+  const go = (id: string) => (s.notes?.edited ? setAgain(id) : write(id))
+  const fill = live || busy ? undefined : (focus: string) => setEditing({ focus })
+  if (editing && !live && s.notes) return <EditNotes s={s} focus={editing.focus} onClose={() => setEditing(undefined)} />
   return (
     <div className="notes">
       <div className="notes-top">
         <h3>纪要</h3><span className="grow" />
         {(app.ai || n) && <><select aria-label="纪要模板" value={current.id} disabled={busy} onChange={e => { if (e.target.value === '+') setLearning(true); else if (n) go(e.target.value); else app.set({ template: e.target.value }) }}>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}{app.ai && <option value="+">＋ 用以前的纪要新建</option>}</select>
+        {n && !live && <IconButton icon="edit" label="改纪要" disabled={busy} onClick={() => setEditing({})} />}
         {n && <IconButton icon="redo" label="重新生成纪要" disabled={busy || !s.lines.length} onClick={() => go(current.id)} />}</>}
       </div>
-      {busy && (n ? <p className="busy"><i className="spin" />正在更新纪要</p> : <div className="busy big"><Dial />正在写纪要</div>)}
+      {busy && (n ? <p className="busy"><i className="spin" />{draft ? '正在写纪要' : '正在更新纪要'}</p> : <div className="busy big"><Dial />正在写纪要</div>)}
       {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}</div>}
       {!n && !busy && !st && <div className="notes-empty">
         {!app.ai ? <><p>填好 AI 接口后，这里会自动写出摘要、议题、结论和待办。不填也可以照常录音和转写。</p><button type="button" onClick={onSettings}>设置 AI 接口</button></>
           : live ? <p>{{ live: '说上几句后，这里会开始写纪要。', after: '会议结束后，这里会自动写出纪要。', off: '会议结束后可以生成纪要。' }[app.settings.notesWhen]}</p>
             : s.lines.length ? <button type="button" className="primary" onClick={() => go(current.id)}>生成纪要</button> : null}
       </div>}
-      {n && n.layout && <Paper n={n} onJump={onJump} done={i => isDone(s, i)} onDone={mark} />}
+      {n && n.layout && <Paper n={n} onJump={onJump} done={i => !draft && isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} onFill={fill} />}
       {n && !n.layout && <>
         {n.summary && <p className="summary"><Rich text={n.summary} /></p>}
         {orderOf(n).map(part => {
-          if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={i + t.title} t={t} n={i + 1} last={i === n.topics.length - 1} onJump={onJump} />)}</ol></section> : null
-          if (part === '#conclusions') return n.conclusions.length ? <Items key={part} title="结论" items={n.conclusions} onJump={onJump} box /> : null
-          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={mark} /> : null
+          if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={`${i}${draft ? '' : t.title}`} t={t} n={i + 1} last={!!draft || i === n.topics.length - 1} onJump={onJump} />)}</ol></section> : null
+          if (part === '#conclusions') return n.conclusions.length ? <Items key={part} title="结论" items={n.conclusions} onJump={onJump} box draft={!!draft} /> : null
+          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} /> : null
           if (part === '#terms') return n.terms.length ? <section key={part}><h4>人名和术语</h4><dl>{n.terms.map(t => <div key={t.name}><dt>{t.name}</dt><dd>{t.note}{!app.vocabulary.find(t.name) && <button type="button" className="link" onClick={() => { app.vocabulary.add([{ word: t.name, heard: t.heard, source: 'notes', fixes: 0 }]); app.say(`已把「${t.name}」加进词库`) }}>加进词库</button>}</dd></div>)}</dl></section> : null
           const sec = n.sections?.find(x => x.title === part)
-          return sec ? <Items key={part} title={part} items={sec.items} onJump={onJump} /> : null
+          return sec && (sec.items.length || !draft) ? <Items key={part} title={part} items={sec.items} onJump={onJump} draft={!!draft} /> : null
         })}
       </>}
+      {again && <Confirm title="重新生成这份纪要？" text="你改过的内容会被新写的纪要替换，不能恢复。" action="重新生成" onClose={() => setAgain(undefined)} onYes={() => write(again)} />}
       {learning && <LearnTemplate onClose={() => setLearning(false)} onUse={live || !s.lines.length ? undefined : go} />}
     </div>
   )

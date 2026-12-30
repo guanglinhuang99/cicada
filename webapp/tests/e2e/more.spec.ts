@@ -74,6 +74,7 @@ test('全屏字幕、字幕小窗、自动存到文件夹', async () => {
   const { context, page } = await browser()
   await page.addInitScript(() => { (globalThis as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('会议', { create: true }) })
   await open(page)
+  await page.evaluate(() => (globalThis as unknown as { cicada: { set(c: { notesWhen: string }): void } }).cicada.set({ notesWhen: 'off' }))
   await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
   await page.getByRole('button', { name: '选择文件夹' }).click()
   await expect(page.getByText('会议有改动时会自动更新文件')).toBeVisible()

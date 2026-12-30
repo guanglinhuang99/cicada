@@ -1,0 +1,55 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { parsePartial } from '../../src/core/json.ts'
+import { AiError, chat } from '../../src/core/llm.ts'
+import { emptyNotes, type Notes, type Session } from '../../src/core/models.ts'
+import { templateOf, writeNotes } from '../../src/core/notes.ts'
+
+const cfg = { baseUrl: 'https://ai.example.com/v1', key: 'k', model: 'm' }
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+const events = (parts: string[], end = 'data: [DONE]\n\n') => {
+  const bytes = new TextEncoder().encode(parts.map(content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\r\n\r\n`).join('') + end)
+  return new Response(new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7)); c.close() } }), { headers: { 'content-type': 'text/event-stream' } })
+}
+
+test('没写完的 JSON 在任何位置断开都能读', () => {
+  const full = '前言{"title":"敞口\\n\\"讨论\\"","n":-1.5,"topics":[{"title":"一","points":[{"text":"三千万\\u4e07"}],"ok":true},{"title":"二"}],"none":null}'
+  for (let i = 3; i <= full.length; i++) expect(parsePartial(full.slice(0, i)), full.slice(0, i)).toBeDefined()
+  expect(parsePartial('{"summary":"讨论了敞')).toEqual({ summary: '讨论了敞' })
+  expect(parsePartial(full)).toEqual(JSON.parse(full.slice(2)))
+  expect(parsePartial('还没开始')).toBeUndefined()
+})
+
+test('边收边给，思考过程不给出来；接口不支持时照旧', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(events(['想一想</think>', '{"a":', '"敞口"}'])))
+  const seen: string[] = []
+  expect(await chat(cfg, 's', 'u', { onText: t => seen.push(t) })).toBe('{"a":"敞口"}')
+  expect(seen).toEqual(['', '{"a":', '{"a":"敞口"}'])
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"choices":[{"message":{"content":"整段"}}]}', { headers: { 'content-type': 'application/json' } })))
+  expect(await chat(cfg, 's', 'u', { onText: () => {} })).toBe('整段')
+})
+
+test('中途断开要报错，不能当成写完了', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(events(['{"a":'], '')))
+  const e = await chat(cfg, 's', 'u', { onText: () => {} }).catch(x => x) as AiError
+  expect(e.kind).toBe('unreachable')
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new ReadableStream({ pull(c) { c.error(new TypeError('network error')) } }), { headers: { 'content-type': 'text/event-stream' } })))
+  expect((await chat(cfg, 's', 'u', { onText: () => {} }).catch(x => x)).message).toContain('中途断开')
+})
+
+const line = (i: number, t: number) => ({ id: String(i), t, src: `第${i}句`, speaker: 'them' as const, srcLang: 'zh-CN', dstLang: 'en' })
+test('写纪要时陆续给出草稿，长会议按各段拼起来', async () => {
+  vi.useFakeTimers()
+  const session: Session = { id: 's', title: '会议', startedAt: '2026-01-01T00:00:00Z', hasAudio: false, notes: emptyNotes(), lines: Array.from({ length: 121 }, (_, i) => line(i, i * 60)) }
+  const drafts: Notes[] = []
+  const n = await writeNotes(async (system, _, o) => {
+    const part = /part (\d) of 2 only/.exec(system)?.[1]
+    const all = JSON.stringify(part ? { summary: `第${part}段`, topics: [{ start: 0, title: `议题${part}`, summary: '讨论了事项', points: [], evidence: ['L1'] }], conclusions: [], todos: [], terms: [] } : { title: '全部', summary: '整场会议讨论了事项。', topics: [], conclusions: [{ text: '同意', evidence: ['L1'] }], todos: [], terms: [] })
+    for (let i = 10; i <= all.length; i += 10) { o.onText?.(all.slice(0, i)); vi.advanceTimersByTime(300); await Promise.resolve() }
+    return all
+  }, session, { template: templateOf('cicada'), language: 'Simplified Chinese' }, 'final', { onDraft: d => drafts.push(d) })
+  expect(n!.topics.map(t => t.title)).toEqual(['议题1', '议题2'])
+  expect(drafts.length).toBeGreaterThan(5)
+  expect(drafts.some(d => d.topics.length === 2 && d.summary === '第1段')).toBe(true)
+  expect(drafts.at(-1)!.topics.map(t => t.title)).toEqual(['议题1', '议题2'])
+})

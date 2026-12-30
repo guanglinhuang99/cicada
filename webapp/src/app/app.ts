@@ -14,15 +14,16 @@ import { chat, configured, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
 import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, readTranslation, sameLanguage } from '../core/translate.ts'
 import { englishName, lineLang } from '../core/text.ts'
-import { defaultTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Session, type Track } from '../core/models.ts'
+import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type LineFix, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
 import { carry } from '../core/todos.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
-import { blend, create, match, type Profile } from '../core/profiles.ts'
+import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
+import { readBackup, writeBackup } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
@@ -40,7 +41,7 @@ const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
 export type JobKind = 'decode' | 'transcribe' | 'voices' | 'model'
 export interface Job { kind: JobKind; done: number; text: string }
 interface Translating { id: string; line: string; ai: boolean; whole: boolean; tries: number; blank: number }
-export type NotesState = { state: 'updating' } | { state: 'failed'; message: string; kind?: string }
+export type NotesState = { state: 'updating'; draft?: Notes } | { state: 'failed'; message: string; kind?: string }
 export interface Toast { text: string; undo?: () => void; at: number; bad?: boolean }
 
 export class App {
@@ -93,6 +94,7 @@ export class App {
       await this.recover()
       this.ready = true
       this.warmOnClick()
+      void this.resume().catch(this.fail)
       void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
       this.problem = `打不开本地数据：${e instanceof Error ? e.message : e}。无痕窗口或禁止网站存数据时会这样。`
@@ -142,13 +144,25 @@ export class App {
       const chunks = Math.max(await this.db.chunks(s.id, 'mic'), await this.db.chunks(s.id, 'remote'))
       const seconds = Math.max(chunks * 5, (s.lines.at(-1)?.t ?? 0) + 1)
       if (!chunks && !s.lines.length) { await this.db.remove(s.id); this.sessions.delete(s.id); continue }
-      const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, seconds } }
+      const cut = !!s.importing && !s.endedAt
+      const pending: Pending = s.importing || !s.lines.length ? { step: 'text' } : { step: 'voices' }
+      const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, seconds, pending } }
       this.sessions.set(s.id, next)
       await this.db.putSession(next)
       this.selected = s.id
-      this.say(s.importing ? '上次导入没有完成，录音已保留，可以点「重新转写」继续' : '上次会议意外中断，已恢复保存下来的录音和文字')
+      this.say(cut ? `上次录音没有导完，只留下前 ${Math.max(1, Math.round(seconds / 60))} 分钟。需要完整内容，请重新导入` : s.importing ? '上次导入没有完成，正在接着转写' : '上次会议意外中断，已恢复保存下来的录音和文字', { bad: cut })
     }
   }
+
+  private async resume(): Promise<void> {
+    const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
+    const left = this.list.filter(s => s.web?.pending && (s.hasAudio || s.web.pending.step !== 'text') && !held.has(`cicada-${s.id}`) && !held.has(`cicada-notes-${s.id}`))
+    if (left.length && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
+    for (const s of left) await this.finish(s.id)
+  }
+
+  private step(id: string): Pending['step'] | undefined { return this.get(id)?.web?.pending?.step }
+  private plan(id: string, pending?: Pending): void { this.mutate(id, s => ({ ...s, web: { ...s.web, pending } })) }
 
   private async reload(id: string): Promise<void> {
     if (this.live?.id === id || this.saves.has(id)) return
@@ -228,6 +242,13 @@ export class App {
     await this.db.remove(id)
     this.channel.postMessage(id)
     this.changed()
+  }
+
+  private async replace(id: string, f: (s: Session) => Session, words: Words, voices?: Centroids): Promise<void> {
+    const s = this.get(id)
+    if (!s) return
+    await this.db.commit(f(s), words, voices)
+    this.mutate(id, f)
   }
 
   async dropAudio(id: string): Promise<void> { await this.db.clearAudio(id); this.mutate(id, s => ({ ...s, hasAudio: false })) }
@@ -314,17 +335,34 @@ export class App {
         this.fail(e)
       }
       const seconds = samples / 16000
-      this.mutate(id, x => ({ ...x, hasAudio: true, endedAt: iso(new Date(at.getTime() + seconds * 1000)), web: { ...x.web, seconds } }))
-      await this.transcribe(id, signal)
-      this.mutate(id, x => ({ ...x, importing: undefined }))
-    }).then(() => { if (this.sessions.has(id)) { this.mutate(id, x => ({ ...x, importing: undefined })); return this.settle(id) } })
+      this.mutate(id, x => ({ ...x, hasAudio: true, endedAt: iso(new Date(at.getTime() + seconds * 1000)), web: { ...x.web, seconds, pending: { step: 'text' } } }))
+      await this.saveNow(id)
+      await this.passes(id, signal)
+    }).then(() => { this.mutate(id, x => ({ ...x, importing: undefined })); return this.settle(id) })
     return id
   }
 
   retranscribe(id: string): Promise<void> {
     return this.run(id, async signal => {
-      await this.transcribe(id, signal)
+      const kept = !!this.get(id)?.lines.length
+      try { await this.transcribe(id, signal) } catch (e) { throw kept && !signal.aborted ? new Error(`重新转写没有完成，原来的文字没有改动。${(e as Error).message}`) : e }
+      await this.passes(id, signal)
     }).then(() => this.settle(id))
+  }
+
+  private async passes(id: string, signal: AbortSignal): Promise<void> {
+    if (this.step(id) === 'text') {
+      try { await this.transcribe(id, signal) } catch (e) {
+        if (signal.aborted) { this.plan(id); throw e }
+        throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，下次打开喵记会接着转写，也可以点「重新转写」。`)
+      }
+    }
+    if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
+  }
+
+  async finish(id: string): Promise<void> {
+    if (this.step(id) !== 'notes') await this.run(id, signal => this.passes(id, signal))
+    await this.settle(id)
   }
 
   private async transcribe(id: string, signal: AbortSignal): Promise<void> {
@@ -334,19 +372,21 @@ export class App {
     if (!tracks.length) throw new Error('这场会议没有录音，不能转写')
     this.job(id, 'model', '准备识别模型')
     const asr = await this.asrForFiles()
+    if (asr.server) signal.addEventListener('abort', () => asr.stop(), { once: true })
     if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const reader = new AudioReader(this.db, id)
     await asr.load('full')
     const phrases = this.phrases(s.web?.context)
     const words: Words = {}
     const made: { line: Line; track: Track }[] = []
-    let first = true
+    let first = !s.lines.length
+    const fresh = first
     const n = Math.max(...await Promise.all(tracks.map(t => this.db.chunks(id, t))))
     for (const [k, track] of tracks.entries()) {
       const builder = new LineBuilder()
       const take = (pieces: Piece[]) => {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
-        if (first || pieces.length) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
+        if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
       await asr.fileOpen(phrases, this.settings.boost)
       for (let i = 0; i < n; i++) {
@@ -363,11 +403,12 @@ export class App {
       const remote = made.filter(m => m.track === 'remote').map(heard)
       lines = made.filter(m => m.track !== 'mic' || !isEcho(heard(m), remote))
     }
-    await this.db.putWords(id, words)
-    this.mutate(id, x => ({ ...x, lines: lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t), notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined } }))
+    if (!lines.length && s.lines.length) throw new Error('这段录音里没有听到说话声。')
+    const settled = lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t)
+    await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, pending: { step: 'voices' } } }), words, {})
+    this.stopTranslating(id)
+    this.notesState.delete(id)
     if (!lines.length) this.say('这段录音里没有听到说话声')
-    await this.saveNow(id)
-    if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
   }
 
   lineOf(p: Piece, track: Track, room: boolean): Line {
@@ -417,9 +458,8 @@ export class App {
     const s = this.get(id)
     if (!s) return
     const r = applyVoices(s, words, d)
-    await this.db.putWords(id, r.words)
-    await this.db.putVoices(id, r.heard)
-    this.mutate(id, x => ({ ...x, lines: r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l)), web: { ...x.web, refined: true, confirmed: false } }))
+    const settled = r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l))
+    await this.replace(id, x => ({ ...x, lines: settled, web: { ...x.web, refined: true, confirmed: false } }), r.words, r.heard)
     this.matchVoices(id, r.heard)
     if (this.settings.translate) for (const l of r.lines) if (r.split.has(l.id)) this.translate(id, l.id)
   }
@@ -571,23 +611,28 @@ export class App {
     if (!this.ai) { if (mode !== 'live') this.notesState.set(id, { state: 'failed', message: '还没有设置 AI 接口，设置好后可以生成纪要。', kind: 'config' }); this.changed(); return Promise.resolve() }
     this.notesState.set(id, { state: 'updating' })
     this.changed()
-    const p = (async () => {
+    const p = navigator.locks.request(`cicada-notes-${id}`, async () => {
       const ask = this.ask(s)
       if (template) ask.template = templateOf(template, this.settings.templates)
       const old = s.notes
+      if (mode === 'final') { this.plan(id, { step: 'notes', template: ask.template.id }); void this.saveNow(id) }
+      const onDraft = (draft: Notes) => { this.notesState.set(id, { state: 'updating', draft }); this.changed() }
       try {
         const base = mode === 'live' ? s : { ...s, notes: s.notes ?? emptyNotes() }
-        const n = await writeNotes((system, user, o) => chat(this.settings.ai, system, user, { ...o, model: this.settings.ai.notesModel }), base, ask, mode)
+        const n = await writeNotes((system, user, o) => chat(this.settings.ai, system, user, { ...o, model: this.settings.ai.notesModel }), base, ask, mode, { onDraft })
         if (!n) throw new AiError('reply', 'AI 的回答不能用，已保留原来的纪要。')
-        if (this.get(id)?.notes !== old && mode === 'live') return
-        this.mutate(id, x => ({ ...x, notes: n, web: x.web && { ...x.web, done: carry(x.web.done, n.todos) } }))
+        const now = this.get(id)?.notes
+        if (now !== old && (mode === 'live' || now?.edited)) { this.notesState.delete(id); if (mode === 'final') this.plan(id); return }
+        this.mutate(id, x => ({ ...x, notes: n, web: { ...x.web, done: carry(x.web?.done, n.todos), pending: mode === 'final' ? undefined : x.web?.pending } }))
+        void this.saveNow(id)
         this.notesState.delete(id)
         this.failures = 0
       } catch (e) {
         this.failures++
         this.notesState.set(id, { state: 'failed', message: (e as Error).message, kind: e instanceof AiError ? e.kind : undefined })
+        if (mode === 'final' && (!(e instanceof AiError) || (e.kind === 'reply' && !e.status))) this.plan(id)
       }
-    })().finally(() => { this.noting.delete(id); this.lastNotes = Date.now(); this.changed() })
+    }).finally(() => { this.noting.delete(id); this.lastNotes = Date.now(); this.changed() })
     this.noting.set(id, p)
     return p
   }
@@ -612,17 +657,17 @@ export class App {
     } catch { return }
   }
 
-  async afterMeeting(id: string): Promise<void> {
-    if (this.settings.speakers !== 'off') await this.run(id, signal => this.voicesPass(id, signal))
-    await this.settle(id)
-  }
-
   async settle(id: string): Promise<void> {
+    const { step, template } = this.get(id)?.web?.pending ?? {}
+    if (!step || step === 'text') { await this.saveNow(id); return }
+    const s = this.get(id)!
+    if (this.ai && s.lines.length && !s.notes?.edited && (this.settings.notesWhen !== 'off' || step === 'notes')) {
+      this.plan(id, { step: 'notes', template })
+      await this.saveNow(id)
+      if (labels(s).any) await this.guessNames(id)
+      await this.makeNotes(id, 'final', template)
+    } else this.plan(id)
     await this.saveNow(id)
-    if (this.ai && this.settings.notesWhen !== 'off' && this.get(id)?.lines.length) {
-      if (labels(this.get(id)!).any) await this.guessNames(id)
-      await this.makeNotes(id, 'final')
-    }
     this.folder.note(id)
   }
 
@@ -811,6 +856,38 @@ export class App {
     }
     this.changed()
     return n
+  }
+
+  async backUp(write: (parts: BlobPart[]) => Promise<void> | void, audio: boolean, onDone: (done: number) => void): Promise<number> {
+    const { ai, asrApi, preset: _, ...rest } = this.settings
+    const settings = { ...rest, micId: '', ai: { ...ai, key: '' }, asrApi: { ...asrApi, key: '' } }
+    for (const id of [...this.saves.keys()]) await this.saveNow(id)
+    return writeBackup(this.db, { settings, vocabulary: this.vocabulary.terms, profiles: this.profiles }, this.list.filter(s => s.endedAt && s.id !== this.live?.id), write, audio, onDone)
+  }
+
+  async restoreBackup(file: File, onDone: (done: number) => void = () => {}): Promise<string> {
+    let added = 0
+    await readBackup(this.db, file, {
+      session: id => this.get(id),
+      add: s => { added++; this.sessions.set(s.id, s); this.changed() },
+      about: async a => {
+        const saved = a.settings as Partial<Settings>
+        const now = this.settings
+        const key = (k: 'ai' | 'asrApi') => ({ ...now[k], ...saved[k], key: saved[k]?.baseUrl === now[k].baseUrl ? now[k].key : '' })
+        const templates = [...now.templates, ...(saved.templates ?? []).filter(t => !now.templates.some(x => x.id === t.id))]
+        this.set({ ...restore({ ...now, ...saved, ai: key('ai'), asrApi: key('asrApi'), preset: undefined, micId: now.micId }), templates })
+        const terms = readTerms(a.vocabulary)
+        const pack = terms.some(t => !own(t) && t.category !== COMPANY)
+        const mine = this.vocabulary.terms.filter(t => own(t) || t.category === COMPANY || !pack)
+        const has = new Set(mine.map(t => termKey(t.word)))
+        this.vocabulary.restore([...mine, ...terms.filter(t => !has.has(termKey(t.word)))])
+        for (const p of readProfiles(a.profiles)) if (!this.profiles.some(x => x.id === p.id)) await this.db.putProfile(p)
+        this.profiles = await this.db.profiles()
+        this.channel.postMessage('*')
+      },
+    }, onDone)
+    this.changed()
+    return added ? `恢复了 ${added} 场会议，词库、模板和声纹也已补上` : '备份里的会议这里都有了，词库、模板和声纹已补上'
   }
 
   async importWords(file: File): Promise<void> {

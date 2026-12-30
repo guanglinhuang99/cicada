@@ -475,14 +475,13 @@ export class Live {
     this.asr.stop()
     const wall = (Date.now() - this.began) / 1000
     await this.app.db.putWords(this.id, this.words_)
-    this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, seconds: this.time } }))
+    this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, seconds: this.time, pending: { step: missed ? 'text' : 'voices' } } }))
     await this.app.saveNow(this.id)
     this.release?.()
     this.app.live = undefined
     this.app.changed()
     if (this.samples < RATE && !this.session.lines.length) { await this.app.remove(this.id); return }
     if (cut) this.app.say('最后一段话没有转成文字。录音已保留，可以稍后点「重新转写」。', { bad: true })
-    if (missed) { void this.app.retranscribe(this.id); return }
-    void this.app.afterMeeting(this.id)
+    void this.app.finish(this.id)
   }
 }

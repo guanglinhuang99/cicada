@@ -8,7 +8,7 @@ import { Settings } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { Start } from './Start.tsx'
 
-const AUDIO = 'audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.webm,.ogg,.opus,.mp4,.flac,.json'
+const AUDIO = 'audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.webm,.ogg,.opus,.mp4,.flac,.json,.miuji'
 
 export class Guard extends Component<{ children: ReactNode }, { problem?: string }> {
   state: { problem?: string } = {}
@@ -30,7 +30,9 @@ export function App() {
   const take = async (files: File[]) => {
     const json = files.filter(f => /\.json$/i.test(f.name))
     if (json.length) { const n = await app.importSessions(json); app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入') }
-    for (const f of files) if (!json.includes(f)) await app.importAudio(f)
+    const backups = files.filter(f => /\.miuji$/i.test(f.name))
+    for (const f of backups) app.say(await app.restoreBackup(f))
+    for (const f of files) if (!json.includes(f) && !backups.includes(f)) await app.importAudio(f)
     setPage(null)
     setSide(false)
   }

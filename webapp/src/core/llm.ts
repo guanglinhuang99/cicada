@@ -14,7 +14,7 @@ export function endpoint(base: string): string {
   return b.endsWith('/chat/completions') ? b : /\/(?:v\d+\w*|openai|compatible-mode\/v\d+)$/.test(b) ? `${b}/chat/completions` : `${b}/v1/chat/completions`
 }
 
-export interface ChatOptions { json?: boolean; maxTokens?: number; timeout?: number; signal?: AbortSignal; model?: string; patient?: boolean }
+export interface ChatOptions { json?: boolean; maxTokens?: number; timeout?: number; signal?: AbortSignal; model?: string; patient?: boolean; onText?: (text: string) => void }
 
 const noJson = new Set<string>()
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, no) => {
@@ -49,6 +49,37 @@ async function failure(r: Response, key: string): Promise<AiError> {
   return new AiError('reply', `接口返回错误 ${r.status}${tail}`, r.status)
 }
 
+const CUT = 'AI 接口中途断开了，请重试。'
+
+async function streamed(body: ReadableStream<Uint8Array>, onText: (text: string) => void, signal: AbortSignal): Promise<string> {
+  const reader = body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>).getReader()
+  let rest = ''
+  let text = ''
+  let ended = false
+  const read = (line: string) => {
+    if (!line.startsWith('data:')) return
+    const data = line.slice(5).trim()
+    if (data === '[DONE]') { ended = true; return }
+    let o: { error?: { message?: string }; choices?: { delta?: { content?: unknown }; finish_reason?: string | null }[] }
+    try { o = JSON.parse(data) } catch { return }
+    if (o.error) throw new AiError('reply', `接口返回错误${o.error.message ? `（${scrub(o.error.message, '')}）` : ''}`, 500)
+    const c = o.choices?.[0]
+    if (c?.finish_reason) ended = true
+    if (typeof c?.delta?.content === 'string' && c.delta.content) { text += c.delta.content; onText(answerOf(text)) }
+  }
+  for (;;) {
+    const { done, value } = await reader.read().catch(e => { if (signal.aborted) throw e; throw new AiError('unreachable', CUT) })
+    const lines = (rest + (value ?? '')).split(/\r?\n/)
+    rest = done ? '' : lines.pop()!
+    lines.forEach(read)
+    if (done) break
+  }
+  if (!ended) throw new AiError('unreachable', CUT)
+  return text
+}
+
+const answerOf = (text: string): string => text.split('</think>').at(-1)!.trim()
+
 export async function chat(c: AiConfig, system: string, user: string, o: ChatOptions = {}): Promise<string> {
   if (!configured(c)) throw new AiError('config', '还没有设置 AI 接口')
   const url = endpoint(c.baseUrl)
@@ -64,15 +95,16 @@ export async function chat(c: AiConfig, system: string, user: string, o: ChatOpt
         method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', signal,
         headers: { 'content-type': 'application/json', ...(c.key.trim() ? { authorization: `Bearer ${c.key.trim()}` } : {}) },
         body: JSON.stringify({
-          model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, stream: false,
+          model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, stream: !!o.onText,
           ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}), ...(json ? { response_format: { type: 'json_object' } } : {}),
         }),
       })
       if (r.ok) {
-        const body = await r.json().catch(() => undefined) as { choices?: { message?: { content?: unknown } }[] } | undefined
+        const live = o.onText && r.body && r.headers.get('content-type')?.includes('event-stream') ? await streamed(r.body, o.onText, signal) : undefined
+        const body = live !== undefined ? { choices: [{ message: { content: live } }] } : await r.json().catch(() => undefined) as { choices?: { message?: { content?: unknown } }[] } | undefined
         const content = body?.choices?.[0]?.message?.content
         const text = Array.isArray(content) ? content.map(x => (x as { text?: string }).text ?? '').join('') : typeof content === 'string' ? content : ''
-        const answer = text.split('</think>').at(-1)!.trim()
+        const answer = answerOf(text)
         if (!answer) throw new AiError('reply', '接口没有返回内容，可能不是 OpenAI 兼容接口')
         return answer
       }

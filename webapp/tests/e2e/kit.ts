@@ -15,7 +15,7 @@ export async function browser(o: { mic?: string; share?: boolean; dir?: string; 
   const dir = o.dir ?? profile()
   if (o.components && !o.dir && process.env.TRANSLATOR_PROFILE) cpSync(process.env.TRANSLATOR_PROFILE, dir, { recursive: true, filter: p => !/Singleton|RunningChromeVersion/.test(p) })
   const context = await chromium.launchPersistentContext(dir, {
-    channel: process.env.PW_CHANNEL ?? 'chrome', baseURL: 'http://localhost:4173', locale: 'zh-CN', timezoneId: 'Asia/Shanghai', acceptDownloads: true, colorScheme: o.dark ? 'dark' : 'light',
+    channel: process.env.PW_CHANNEL ?? 'chrome', baseURL: process.env.SITE ?? 'http://localhost:4173', locale: 'zh-CN', timezoneId: 'Asia/Shanghai', acceptDownloads: true, colorScheme: o.dark ? 'dark' : 'light',
     ignoreDefaultArgs: ['--mute-audio', ...(o.components ? ['--disable-component-update', '--disable-features', '--disable-background-networking'] : [])], viewport: { width: o.width ?? 1360, height: o.height ?? 860 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'],
     args: ['--autoplay-policy=no-user-gesture-required', ...(o.mic ? ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${audio(o.mic)}%noloop`] : []), ...(o.share ? ['--auto-select-tab-capture-source-by-title=PLAYING'] : []), ...(o.args ?? [])],
   })

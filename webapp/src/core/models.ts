@@ -22,10 +22,11 @@ export interface Layout {
 }
 export interface Notes {
   title?: string; summary: string; topics: NoteTopic[]; conclusions: NoteItem[]; todos: NoteItem[]; terms: NoteTerm[]
-  sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string
+  sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string; edited?: boolean
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
-export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[] }
+export interface Pending { step: 'text' | 'voices' | 'notes'; template?: string }
+export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes
@@ -35,7 +36,7 @@ export interface Session {
 }
 
 export const emptyNotes = (): Notes => ({ summary: '', topics: [], conclusions: [], todos: [], terms: [], covered: 0, final: false })
-export const notesEmpty = (n?: Notes): boolean => !n || (!n.summary && !n.topics.length)
+export const notesEmpty = (n?: Notes): boolean => !n || (!n.edited && !n.summary && !n.topics.length)
 export const iso = (d: Date): string => d.toISOString().replace(/\.\d+Z$/, 'Z')
 
 const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?? '', ask: bool(o.ask), off: bool(o.off), user: bool(o.user) })
@@ -81,7 +82,7 @@ export function readNotes(o: Obj): Notes {
     conclusions: objs(o.conclusions).map(readItem), todos: objs(o.todos).map(readItem),
     terms: objs(o.terms).map(t => ({ name: str(t.name) ?? '', note: str(t.note) ?? '', heard: strs(t.heard) })),
     sections: sections.length ? sections : undefined, layout: obj(o.layout) && readLayout(obj(o.layout)!), heading: str(o.heading), info: obj(o.info) as Record<string, string> | undefined, template: str(o.template),
-    covered: num(o.covered) ?? 0, final: bool(o.final) ?? false, updatedAt: str(o.updatedAt),
+    covered: num(o.covered) ?? 0, final: bool(o.final) ?? false, updatedAt: str(o.updatedAt), edited: bool(o.edited),
   }
 }
 

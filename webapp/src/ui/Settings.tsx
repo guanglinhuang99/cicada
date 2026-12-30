@@ -250,11 +250,43 @@ function Ai() {
   </>
 }
 
+type Saving = { createWritable(): Promise<{ write(x: Blob): Promise<void>; close(): Promise<void>; abort(): Promise<void> }> }
+const picker = (globalThis as unknown as { showSaveFilePicker?: (o: object) => Promise<Saving> }).showSaveFilePicker
+
+function Backup({ audio }: { audio: number }) {
+  const app = useApp()
+  const [full, setFull] = useState(true)
+  const [busy, setBusy] = useState<{ text: string; done: number }>()
+  const during = async (text: string, f: (on: (done: number) => void) => Promise<string | undefined>) => {
+    setBusy({ text, done: 0 })
+    try { const said = await f(done => setBusy({ text, done })); if (said) app.say(said) } catch (e) { app.fail(e) } finally { setBusy(undefined) }
+  }
+  const make = () => during('正在备份', async on => {
+    const d = new Date()
+    const name = `喵记备份 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.miuji`
+    const file = picker && await picker({ suggestedName: name, types: [{ description: '喵记备份', accept: { 'application/octet-stream': ['.miuji'] } }] })
+    const out = await file?.createWritable()
+    const parts: Blob[] = []
+    try {
+      const n = await app.backUp(async p => { if (out) await out.write(new Blob(p)); else parts.push(new Blob(p)) }, full, on)
+      if (out) await out.close()
+      else save(name, new Blob(parts, { type: 'application/octet-stream' }))
+      return `已备份 ${n} 场会议`
+    } catch (e) { await out?.abort().catch(() => {}); throw e }
+  })
+  return <section className="card">
+    <Row title="备份" help="会议、纪要、词库、模板、声纹和设置存成一个文件。不含 API Key。"><Segmented label="备份内容" value={full ? 'full' : 'text'} options={[['full', audio ? `含录音（${megabytes(audio)}）` : '含录音'], ['text', '不含录音']]} onChange={v => setFull(v === 'full')} /><button type="button" className="primary" disabled={!!busy || !!app.live} onClick={() => void make()}>备份</button></Row>
+    <Row title="恢复" help="现有的会议、词库、模板和声纹都会保留，设置会换成备份里的。"><button type="button" disabled={!!busy || !!app.live} onClick={() => pick('.miuji', f => void during('正在恢复', on => app.restoreBackup(f[0], on)))}>选择备份文件</button></Row>
+    {busy && <div className="line" role="status"><span>{busy.text}</span><progress value={busy.done} max={1} aria-label={busy.text} /></div>}
+  </section>
+}
+
 function Data() {
   const app = useApp()
   const [have, setHave] = useState<Set<string>>(new Set())
   const [use, setUse] = useState<{ usage: number; quota: number }>()
   const [sizes, setSizes] = useState<[Session, number][]>([])
+  const [audio, setAudio] = useState(0)
   const [drop, setDrop] = useState<Session>()
   const [wipe, setWipe] = useState(false)
   const look = async () => {
@@ -263,7 +295,9 @@ function Data() {
     setHave(got)
     const e = await navigator.storage?.estimate?.()
     if (e) setUse({ usage: e.usage ?? 0, quota: e.quota ?? 0 })
-    setSizes([...await app.db.audioSizes()].flatMap(([id, n]): [Session, number][] => { const s = app.get(id); return s ? [[s, n]] : [] }).sort((a, b) => b[1] - a[1]).slice(0, 20))
+    const all = await app.db.audioSizes()
+    setAudio([...all].reduce((n, [id, x]) => (app.get(id) ? n + x : n), 0))
+    setSizes([...all].flatMap(([id, n]): [Session, number][] => { const s = app.get(id); return s ? [[s, n]] : [] }).sort((a, b) => b[1] - a[1]).slice(0, 20))
   }
   useEffect(() => { void look() }, [app.downloads.size, app.sessions.size])
   const get = (f: string) => void app.ensure([f]).then(look).catch(app.fail)
@@ -279,6 +313,8 @@ function Data() {
       <Row title={use ? `已用 ${megabytes(use.usage)}` : '已用空间'} help={use?.quota ? `浏览器最多允许约 ${megabytes(use.quota)}` : undefined}><button type="button" disabled={!!app.live} onClick={() => setWipe(true)}>删除已下载的模型</button></Row>
       {sizes.map(([s, n]) => <div className="word" key={s.id}><span className="grow"><b>{displayTitle(s)}</b><small>录音 {megabytes(n)}</small></span><button type="button" disabled={app.live?.id === s.id || app.jobs.has(s.id)} onClick={() => setDrop(s)}>删除录音</button></div>)}
     </section>
+    <h3>备份和恢复</h3>
+    <Backup audio={audio} />
     <h3>导入会议记录</h3>
     <section className="card"><Row title="会议记录" help="选单个 session.json，或整个会议记录文件夹。"><button type="button" onClick={() => pick('.json', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { multiple: true })}>选文件</button><button type="button" onClick={() => pick('', f => void app.importSessions(f).then(n => app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入')).catch(app.fail), { folder: true })}>选文件夹</button></Row></section>
     {drop && <Confirm title="只删录音？" text="文字和纪要保留。删掉后不能回放，也不能重新转写。" action="删除录音" onClose={() => setDrop(undefined)} onYes={() => void app.dropAudio(drop.id).then(look)} />}

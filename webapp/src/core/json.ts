@@ -43,3 +43,24 @@ export function parseObject(text: string): Obj | undefined {
   if (a < 0 || b <= a) return undefined
   try { return obj(JSON.parse(text.slice(a, b + 1).replace(/([{,]\s*")\.(?=\w+"\s*:)/g, '$1'))) } catch { return undefined }
 }
+
+export function parsePartial(text: string): Obj | undefined {
+  const t = text.slice(Math.max(0, text.indexOf('{')))
+  if (!t.startsWith('{')) return undefined
+  const close: string[] = []
+  const cuts: string[] = []
+  let quoted = false
+  const cut = (x: string) => { cuts.push(x); if (cuts.length > 3) cuts.shift() }
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; continue }
+    if (c === '"') quoted = true
+    else if (c === '{' || c === '[') { cut(t.slice(0, i + 1) + (c === '{' ? '}' : ']') + close.join('')); close.unshift(c === '{' ? '}' : ']') }
+    else if (c === '}' || c === ']') close.shift()
+    else if (c === ',') cut(t.slice(0, i) + close.join(''))
+    if (!close.length) return parseObject(t.slice(0, i + 1))
+  }
+  const now = (quoted ? t.replace(/(?<!\\)((?:\\\\)*)\\(?:u[\da-fA-F]{0,3})?$/, '$1') + '"' : t) + close.join('')
+  for (const x of [now, ...cuts.reverse()]) { const o = parseObject(x); if (o) return o }
+  return undefined
+}

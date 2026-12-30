@@ -43,10 +43,14 @@ export function labels(s: Session): Labels {
   return { numbers, names: ns, name, number, any: numbers.size > 0 }
 }
 
+export function renamer(shownNames: Map<number, string>): (t: string) => string {
+  const list = [...shownNames].sort((a, b) => b[0] - a[0])
+  return t => list.reduce((x, [n, name]) => x.replace(new RegExp(`(?:说话人|Speaker) ?${n}(?!\\d)`, 'g'), () => name), t)
+}
+
 export function namedNotes(notes: Notes, shownNames: Map<number, string>): Notes {
   if (!shownNames.size) return notes
-  const list = [...shownNames].sort((a, b) => b[0] - a[0])
-  const swap = (t: string): string => list.reduce((x, [n, name]) => x.replace(new RegExp(`(?:说话人|Speaker) ?${n}(?!\\d)`, 'g'), () => name), t)
+  const swap = renamer(shownNames)
   const walk = (v: unknown): unknown => (typeof v === 'string' ? swap(v) : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v)
   return walk(notes) as Notes
 }

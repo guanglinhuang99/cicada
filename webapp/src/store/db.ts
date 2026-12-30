@@ -48,6 +48,13 @@ export class Db {
   words(sid: string): Promise<Words> { return wrap<Words | undefined>(this.store('words').get(sid)).then(x => x ?? {}) }
   putWords(sid: string, w: Words): Promise<void> { return this.put('words', w, sid) }
   voices(sid: string): Promise<Centroids> { return wrap<Centroids | undefined>(this.store('voices').get(sid)).then(x => x ?? {}) }
+  async commit(s: Session, words?: Words, voices?: Centroids): Promise<void> {
+    const t = this.db.transaction(['sessions', 'words', 'voices'], 'readwrite')
+    t.objectStore('sessions').put(s)
+    if (words) t.objectStore('words').put(words, s.id)
+    if (voices) t.objectStore('voices').put(voices, s.id)
+    await over(t)
+  }
   putVoices(sid: string, v: Centroids): Promise<void> { return this.put('voices', v, sid) }
 
   get<T>(key: string): Promise<T | undefined> { return wrap(this.store('kv').get(key)) }

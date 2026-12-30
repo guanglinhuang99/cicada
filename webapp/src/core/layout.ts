@@ -103,6 +103,7 @@ function titled(l: Layout, slots: Record<string, unknown> | undefined, said: str
 }
 
 const NUMBER = /^(序号|编号|no\.?|#)$/i
+export const counted = (column: string): boolean => NUMBER.test(column)
 
 export function readLayoutNotes(n: Notes, root: Record<string, unknown>, l: Layout, refs: (v: unknown) => number[], times: number[], known: string): void {
   const s = (v: unknown): string => (typeof v === 'number' ? String(v) : str(v)?.trim() ?? '')
