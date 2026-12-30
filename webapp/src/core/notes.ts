@@ -15,8 +15,7 @@ const TITLE_LIMIT = 48
 const SUMMARY_LIMIT = 160
 const SPLIT_MINUTES = 100
 const PART_MINUTES = 60
-const SPLIT_CHARS = 20000
-const PART_CHARS = 16000
+const PART_CHARS = 13500
 const LINE_HEAD = 20
 const DRAFT_EVERY = 200
 
@@ -276,7 +275,7 @@ export function parts(lines: Line[]): [number, number][] {
   const sizes = lines.map(l => shown(l).length + LINE_HEAD)
   const chars = sizes.reduce((n, x) => n + x, 0)
   const minutes = (lines.at(-1)!.t - lines[0].t) / 60
-  const count = Math.max(minutes > SPLIT_MINUTES ? Math.ceil(minutes / PART_MINUTES) : 1, chars > SPLIT_CHARS ? Math.ceil(chars / PART_CHARS) : 1)
+  const count = Math.max(minutes > SPLIT_MINUTES ? Math.ceil(minutes / PART_MINUTES) : 1, Math.ceil(chars / PART_CHARS))
   const bounds = [0]
   let seen = 0
   sizes.forEach((x, i) => { if (i > bounds.at(-1)! && bounds.length < count && seen >= (chars / count) * bounds.length) bounds.push(i); seen += x })
@@ -333,7 +332,7 @@ async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?
   const { sections, layout } = ask.template
   if (layout) ask = { ...ask, context: [ask.context, whenHeld(session)].filter(Boolean).join('\n') }
   const known = () => `${ask.context}\n${lines.map(shown).join('\n')}`
-  let next = final ? await inParts(chat, lines, who, ask, times, start, opts, draft) : undefined
+  let next = mode !== 'live' ? await inParts(chat, lines, who, ask, times, start, opts, draft) : undefined
   for (let attempt = 0; !next && attempt < (mode === 'live' ? 1 : 2); attempt++) {
     const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.`, draft ? { ...opts, onText: t => draft(() => parse(t, times, start, sections, layout, known(), true)) } : opts), times, start, sections, layout, known())
     if (!parsed) break

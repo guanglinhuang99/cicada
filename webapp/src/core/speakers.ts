@@ -71,7 +71,19 @@ export function suggestions(s: Session, voice: number): string[] {
 export const NAMING = `Who are the people labelled 说话人N? Name one only when the transcript makes it clear: they introduce themselves on a line labelled with their own 说话人N; someone addresses them by name just before or after they speak ("Thanks, George" right after 说话人1's answer: 说话人1 is George); or others name them as they speak. Greeting someone else at the start of their own turn ("Hi Sarah, I'm Tom" or "大家好，肖老师好，我是左屏") names the person greeted, not the speaker (the speaker is Tom / 左屏). Never invent or extrapolate a nickname from a common word (e.g. "庞杂" is an adjective, not a name "庞哥"). If two different people introduce themselves on lines with the same 说话人N, leave that 说话人N out. A name on a 对方 line, or far from any line of 说话人N (an advert, a clip, people introducing themselves on another show), is not theirs. Speech recognition writes names by ear and often misspells them: for a public figure (an official, an executive, a presenter) recognisable from the name and what is said, write the name as the news spells it ("Jensen Hwang" → "Jensen Huang"); otherwise as written. Leave out anyone you are unsure of. Reply as JSON: {"speakers": [{"speaker": 2, "name": "George", "evidence": "L12"}]}, the evidence being the line with the name; an empty list if none. Check each name's spelling before replying.`
 
 const REACH = 2
-const sample = (lines: Line[]): Line[] => (lines.length <= 400 ? lines : [...lines.slice(0, 120), ...lines.slice(-280)])
+const HEAD_CHARS = 4500
+const TAIL_CHARS = 9000
+const LINE_HEAD = 20
+function fitting(lines: Line[], chars: number): number {
+  let n = 0
+  for (const l of lines) { chars -= shown(l).length + LINE_HEAD; if (chars < 0) break; n++ }
+  return n
+}
+function sample(lines: Line[]): Line[] {
+  if (fitting(lines, HEAD_CHARS + TAIL_CHARS) === lines.length) return lines
+  const tail = fitting([...lines].reverse(), TAIL_CHARS)
+  return [...lines.slice(0, fitting(lines, HEAD_CHARS)), ...lines.slice(lines.length - tail)]
+}
 
 export function namingContent(s: Session): string | undefined {
   const { numbers, number } = labels(s)

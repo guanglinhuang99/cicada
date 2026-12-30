@@ -5,7 +5,7 @@ import { duration, pad, readLayout, type Layout, type LayoutPart, type Look, typ
 import type { Template } from './notes.ts'
 import { numeral } from './text.ts'
 
-const LIMIT = 24000
+const LIMIT = 14000
 export const BLANK = '（待填）'
 export const STYLE_NAMES: [PartStyle, string][] = [['text', '段落'], ['bullets', '圆点'], ['numbers', '1. 2. 3.'], ['cn', '（一）（二）'], ['table', '表格']]
 

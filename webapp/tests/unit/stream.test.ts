@@ -68,6 +68,18 @@ test('长会议按字数分段，一段一段写；中途出错会再试', async
   expect(asked.map(a => /At most (\d+) conclusions/.exec(a)?.[1])).toEqual(['5', '5', '10'])
 })
 
+test('话说得密、句子短的会议，每次发出去的内容都装得进模型，开会中途换模板也一样', async () => {
+  const lines = Array.from({ length: 1200 }, (_, i): Line => ({ id: String(i), t: i * 4, src: '北湖项目展期之前先补材料', speaker: 'them', srcLang: 'zh-CN', dstLang: 'en' }))
+  const reply = JSON.stringify({ title: '数据核对', summary: '会议核对了数据口径。', topics: [{ title: '数据核对', summary: '统一口径。', points: ['核对数据'], evidence: ['L1'] }], conclusions: [], todos: [], terms: [] })
+  for (const mode of ['final', 'fresh'] as const) {
+    const sizes: number[] = []
+    const n = await writeNotes(async system => { sizes.push(system.length); return reply }, { id: 's', title: '会议', startedAt: '2026-12-30T01:00:00Z', lines, hasAudio: false }, { template: templateOf('cicada'), language: 'Simplified Chinese' }, mode)
+    expect(Math.max(...sizes)).toBeLessThan(19000)
+    expect(n?.final).toBe(mode === 'final')
+    expect(n?.covered).toBe(1200)
+  }
+})
+
 test('写到一半接口报错，会后写纪要时自动重试', async () => {
   vi.useFakeTimers()
   const f = vi.fn().mockResolvedValueOnce(events(['{"a":'], 'data: {"error":{"message":"out of memory"}}\n\n')).mockResolvedValueOnce(events(['{"a":1}']))

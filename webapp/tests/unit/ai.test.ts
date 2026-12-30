@@ -1,8 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { learn } from '../../src/core/layout.ts'
 import { AiError, chat, endpoint } from '../../src/core/llm.ts'
 import { orderOf, parse, templateOf, TEMPLATES, writeNotes, merge } from '../../src/core/notes.ts'
-import type { Session } from '../../src/core/models.ts'
-import { readNaming } from '../../src/core/speakers.ts'
+import type { Line, Session } from '../../src/core/models.ts'
+import { namingContent, readNaming } from '../../src/core/speakers.ts'
 import { readTranslation } from '../../src/core/translate.ts'
 
 const cfg = { baseUrl: 'https://ai.example.com/v1', key: 'sk-secret-123456', model: 'm' }
@@ -65,4 +66,16 @@ test('猜名字要有原话依据', () => {
 test('本地模型把字段名写成 .translation 时，译文不会丢', () => {
   expect(readTranslation('{".translation": "So this matter has.", ".fixes": [{".from": "这个", "to": "那个", "confidence": 0.9}]}', '那这个事情有。', 'en')).toEqual({ translation: 'So this matter has.', edits: [{ from: '这个', to: '那个', confidence: 0.9 }] })
   expect(readTranslation('{"translation": "see \\".x\\": it", "fixes": []}', '看', 'en').translation).toBe('see ".x": it')
+})
+
+test('认名字和归纳模板时，太长的内容会截到模型装得下', async () => {
+  const lines = Array.from({ length: 390 }, (_, i): Line => ({ id: String(i), t: i * 20, src: i === 389 ? '我是张敏' : '这件事我们再对一下数据，看看能不能支持这个结论。'.repeat(4), voice: 0, speaker: 'them', srcLang: 'zh-CN', dstLang: 'en' }))
+  const s = { id: 's', title: '', startedAt: '2026-12-30T01:00:00Z', hasAudio: false, lines } as Session
+  const sent = namingContent(s)!
+  expect(sent.length).toBeLessThan(15000)
+  const last = /\[L(\d+) [^\n]*我是张敏/.exec(sent)![1]
+  expect(readNaming(JSON.stringify({ speakers: [{ speaker: 1, name: '张敏', evidence: `L${last}` }] }), s)).toMatchObject({ 0: { name: '张敏' } })
+  const sizes: number[] = []
+  await learn(async (_, text) => { sizes.push(text.length); return '{"minutes":true,"name":"例会","parts":[{"title":"议题","style":"text","guide":"写议题"}]}' }, { text: '字'.repeat(40000) }).catch(() => undefined)
+  expect(Math.max(...sizes)).toBeLessThan(14100)
 })
