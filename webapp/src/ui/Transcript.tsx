@@ -8,6 +8,7 @@ import { speakers, whoOf, type Who } from '../core/faces.ts'
 import { lineHits } from '../core/heard.ts'
 import { spans, terms } from '../core/search.ts'
 import { Icon, IconButton, Pop } from './bits.tsx'
+import { Suggested } from './Suggested.tsx'
 import { Face } from './Face.tsx'
 import { player } from './player.ts'
 import { SpreadList, useSpread } from './Spread.tsx'
@@ -147,6 +148,7 @@ export function Transcript({ s, query, hot, jump }: { s: Session; query: string;
         })}
       </div>}
       {asking && (() => { const [a, b] = asking.fix.review ? around(asking.line.src, asking.fix) : core(asking.fix.from, asking.fix.to); return <div className="asking"><p>「{a}」是不是「{b}」？{asking.count > 1 && <small>共 {asking.count} 处</small>}</p><button type="button" className="time" disabled={!s.hasAudio || !!live} title="从这里播放" onClick={() => void player.play(s.id, asking.line.t)}>{clock(asking.line.t)}</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, true))}>是，改掉</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, false))}>不是</button></div> })()}
+      {!asking && !live && !app.jobs.has(s.id) && <Suggested list={app.suggestions.filter(x => x.meetings.includes(s.id)).slice(0, 1)} />}
       {list.map((l, i) => {
         const p = list[i - 1]
         const head = !p || p.speaker !== l.speaker || p.voice !== l.voice || l.t - p.t > GAP

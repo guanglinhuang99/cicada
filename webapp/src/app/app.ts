@@ -21,6 +21,7 @@ import { isEcho } from '../core/echo.ts'
 import { agreed, reviewCount, reviewed, reviewNotes, slower, worth } from '../core/review.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
+import { keysOf, lost, suggest, type Suggestion } from '../core/suggest.ts'
 import { carry } from '../core/todos.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
@@ -63,12 +64,15 @@ export class App {
   downloads = new Map<string, number>()
   toast?: Toast
   unencodable = new Set<string>()
+  suggestions: Suggestion[] = []
   packs: string[] = []
   companyWords: Term[] = []
   private english = new Map<string, string>()
   ready = false
   problem?: string
 
+  private terms: Term[] = []
+  private thinking?: ReturnType<typeof setTimeout>
   private listeners = new Set<() => void>()
   private version = 0
   private timer?: ReturnType<typeof setTimeout>
@@ -91,13 +95,14 @@ export class App {
       this.db = await Db.open()
       this.settings = restore(await this.db.get<Partial<Settings>>('settings'))
       const terms = await this.db.get<Term[]>('vocabulary')
-      this.vocabulary.terms = terms ?? []
-      this.vocabulary.onChange = () => { void this.db.set('vocabulary', this.vocabulary.terms); this.live?.words(); this.changed() }
+      this.terms = this.vocabulary.terms = terms ?? []
+      this.vocabulary.onChange = () => { this.wordsChanged(); void this.db.set('vocabulary', this.vocabulary.terms); this.live?.words(); this.changed() }
       this.profiles = await this.db.profiles()
       for (const s of await this.db.sessions()) this.sessions.set(s.id, s)
       this.folder = await FolderExport.open(this)
       await this.recover()
       this.ready = true
+      this.suggest()
       this.warmOnClick()
       void this.resume().catch(this.fail)
       void this.loadPacks(!terms).catch(() => {})
@@ -108,6 +113,42 @@ export class App {
     addEventListener('pagehide', () => { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) })
     addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else void this.folder?.flush() })
     this.changed()
+  }
+
+  private wordsChanged(): void {
+    const { terms } = this.vocabulary
+    const now = new Set(terms.flatMap(keysOf))
+    const kept = this.settings.skippedWords.filter(k => !now.has(k))
+    const gone = lost(this.terms, terms).filter(k => !kept.includes(k))
+    this.terms = terms
+    if (gone.length || kept.length < this.settings.skippedWords.length) this.set({ skippedWords: [...kept, ...gone] })
+    this.think()
+  }
+
+  private think(): void {
+    this.suggestions = this.live ? [] : suggest(this.list.filter(s => s.endedAt), this.vocabulary.terms, this.settings.skippedWords)
+    this.changed()
+  }
+
+  private suggest(): void {
+    clearTimeout(this.thinking)
+    this.thinking = setTimeout(() => { if (this.live || this.jobs.size) this.suggest(); else this.think() }, 1500)
+  }
+
+  takeWord(x: Suggestion): void {
+    const old = this.vocabulary.terms
+    const { skippedWords } = this.settings
+    if (x.heard.length) for (const h of x.heard) this.vocabulary.confirm(h, x.word, 'user')
+    else this.addWords([{ word: x.word, heard: [], source: 'user', fixes: 0 }])
+    void this.checkWords([x.word]).catch(() => {})
+    this.say(`已把「${x.word}」加进词库`, { undo: () => { this.vocabulary.restore(old); this.set({ skippedWords }); this.think() } })
+  }
+
+  skipWord(x: Suggestion): void {
+    const old = this.settings.skippedWords
+    const put = (skippedWords: string[]) => { this.set({ skippedWords }); this.think() }
+    put([...old, ...x.keys])
+    this.say(`以后不再问「${x.word}」`, { undo: () => put(old) })
   }
 
   private async packText(file: string): Promise<Response | undefined> {
@@ -203,10 +244,11 @@ export class App {
 
   private async reload(id: string): Promise<void> {
     if (this.live?.id === id || this.saves.has(id)) return
-    if (id === '*') { this.profiles = await this.db.profiles(); this.vocabulary.terms = await this.db.get<Term[]>('vocabulary') ?? this.vocabulary.terms; this.changed(); return }
+    if (id === '*') { this.profiles = await this.db.profiles(); this.terms = this.vocabulary.terms = await this.db.get<Term[]>('vocabulary') ?? this.vocabulary.terms; this.suggest(); this.changed(); return }
     const s = await this.db.session(id)
     if (s) this.sessions.set(id, s)
     else this.sessions.delete(id)
+    this.suggest()
     this.changed()
   }
 
@@ -254,6 +296,7 @@ export class App {
     this.saves.delete(id)
     const s = this.sessions.get(id)
     if (!s) return
+    this.suggest()
     try { await this.db.putSession(s); this.channel.postMessage(id) } catch (e) { this.say(`没有保存成功：${(e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够了，请在设置里清理' : (e as Error).message}`, { bad: true }) }
     if (id !== this.live?.id && !this.jobs.has(id)) this.folder.note(id)
   }
@@ -275,6 +318,7 @@ export class App {
     this.saves.delete(id)
     this.sessions.delete(id)
     this.fixes.forget(id)
+    this.suggest()
     if (this.selected === id) this.selected = null
     await this.db.remove(id)
     this.channel.postMessage(id)
@@ -995,6 +1039,7 @@ export class App {
       this.selected = s.id
       n++
     }
+    this.suggest()
     this.changed()
     return n
   }
@@ -1016,13 +1061,14 @@ export class App {
         const now = this.settings
         const key = (k: 'ai' | 'asrApi') => ({ ...now[k], ...saved[k], key: saved[k]?.baseUrl === now[k].baseUrl ? now[k].key : '' })
         const templates = [...now.templates, ...(saved.templates ?? []).filter(t => !now.templates.some(x => x.id === t.id))]
-        this.set({ ...restore({ ...now, ...saved, ai: key('ai'), asrApi: key('asrApi'), preset: undefined, micId: now.micId }), templates })
+        this.set({ ...restore({ ...now, ...saved, ai: key('ai'), asrApi: key('asrApi'), preset: undefined, micId: now.micId }), templates, skippedWords: [...new Set([...now.skippedWords, ...(saved.skippedWords ?? [])])] })
         this.vocabulary.merge(readTerms(a.vocabulary))
         for (const p of readProfiles(a.profiles)) if (!this.profiles.some(x => x.id === p.id)) await this.db.putProfile(p)
         this.profiles = await this.db.profiles()
         this.channel.postMessage('*')
       },
     }, onDone)
+    this.suggest()
     this.changed()
     return added ? `恢复了 ${added} 场会议，词库、模板和声纹也已补上` : '备份里的会议这里都有了，词库、模板和声纹已补上'
   }

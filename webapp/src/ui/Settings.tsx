@@ -14,6 +14,7 @@ import { localTranslation } from '../app/localtranslate.ts'
 import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
+import { Suggested } from './Suggested.tsx'
 import { Roll, Thumb } from './motion.tsx'
 import { EditTemplate, LearnTemplate } from './Templates.tsx'
 
@@ -97,6 +98,7 @@ function Words() {
       <section className="card"><Row title="识别时优先听成这些词" help={app.asrServer && app.asrServer.baseUrl !== SITE.asr.baseUrl ? '识别服务不一定支持，本机识别一定有效' : '听的时候就优先听成这些词'}><Toggle label="识别时优先听成这些词" on={app.settings.bias} onChange={x => app.set({ bias: x })} /></Row></section>
       {app.settings.bias && !app.asrServer && <section className="card"><Row title="优先程度" help="调得太高，会把没说过的话也听成热词"><Segmented label="优先程度" value={String(app.settings.boost)} options={[['1.3', '低'], ['2', '适中'], ['2.5', '高']]} onChange={x => app.set({ boost: Number(x) })} /></Row></section>}
     </div>
+    {app.suggestions.length > 0 && <section className="card wall"><h4>建议加进词库</h4><Suggested list={app.suggestions} /></section>}
     <section className="card wall">
       <div className="tools">
         <span className="count"><b><Roll text={String(shown.length)} /></b>个词</span>
