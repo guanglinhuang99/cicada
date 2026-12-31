@@ -1,11 +1,11 @@
 import * as ort from 'onnxruntime-web/wasm'
 import { FULL, LIVE, unpack } from './catalog.ts'
-import { Level } from '../audio/level.ts'
+import { LATE, Level, Near } from '../audio/level.ts'
 import { Hotwords, plain, readTokens } from './hotwords.ts'
 import { read } from './modelstore.ts'
 import { FileSession, LiveSession } from './session.ts'
 import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
-import type { AsrEvent } from './types.ts'
+import type { AsrEvent, Word } from './types.ts'
 import { Vad } from './vad.ts'
 import type { Parts } from './xasr.ts'
 
@@ -14,12 +14,12 @@ export type Request =
   | { type: 'init'; base: string; threads: number; server?: AsrConfig }
   | { type: 'load'; id: number; kind: Kind }
   | { type: 'check'; id: number; phrases: string[] }
-  | { type: 'open'; name: string; phrases: string[]; score: number; offset: number }
+  | { type: 'open'; name: string; phrases: string[]; score: number; offset: number; hold?: boolean }
   | { type: 'phrases'; phrases: string[]; score: number }
   | { type: 'peek'; on: boolean }
   | { type: 'push'; name: string; pcm: Float32Array }
   | { type: 'close'; id: number; name: string }
-  | { type: 'file-open'; id: number; phrases: string[]; score: number }
+  | { type: 'file-open'; id: number; phrases: string[]; score: number; hold?: boolean }
   | { type: 'file-push'; id: number; pcm: Float32Array }
   | { type: 'file-finish'; id: number }
 export type Reply =
@@ -34,7 +34,7 @@ const loaded: { [K in Kind]?: Parts & { vad?: ort.InferenceSession } } = {}
 const live = new Map<string, { s: LiveSession; heard: number }>()
 const far = new Map<string, RemoteLive>()
 let file: FileSession | RemoteFile | undefined
-const levels = new Map<string, Level>()
+const levels = new Map<string, Level | Near>()
 const FILE = ''
 let remote: ReturnType<typeof server> | undefined
 let peek = true
@@ -78,10 +78,27 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
   }
 }
 
+const early = (words: Word[]): Word[] => words.map(w => ({ ...w, start: Math.max(0, w.start - LATE), end: Math.max(0, w.end - LATE) }))
+
 async function handle(m: Request): Promise<unknown> {
-  if (m.type === 'open') levels.set(m.name, new Level())
-  if (m.type === 'file-open') levels.set(FILE, new Level())
-  if (m.type === 'push' || m.type === 'file-push') m = { ...m, pcm: levels.get(m.type === 'push' ? m.name : FILE)?.push(m.pcm) ?? m.pcm }
+  const name = 'name' in m ? m.name : FILE
+  const had = levels.get(name)
+  switch (m.type) {
+    case 'open': levels.set(name, m.hold ? new Near() : new Level()); return serve(m.hold ? { ...m, offset: m.offset - LATE } : m)
+    case 'file-open': levels.set(name, m.hold ? new Near() : new Level()); return serve(m)
+    case 'push': return serve({ ...m, pcm: had?.push(m.pcm) ?? m.pcm })
+    case 'file-push': { const out = await serve({ ...m, pcm: had?.push(m.pcm) ?? m.pcm }) as Word[]; return had instanceof Near ? early(out) : out }
+    case 'close': if (had instanceof Near) await serve({ type: 'push', name, pcm: had.push(new Float32Array(LATE * 16000)) }); return serve(m)
+    case 'file-finish': {
+      const tail = had instanceof Near ? await serve({ ...m, type: 'file-push', pcm: had.push(new Float32Array(LATE * 16000)) }) as Word[] : []
+      const out = [...tail, ...await serve(m) as Word[]]
+      return had instanceof Near ? early(out) : out
+    }
+    default: return serve(m)
+  }
+}
+
+async function serve(m: Request): Promise<unknown> {
   if (remote && m.type !== 'init' && m.type !== 'file-push' && m.type !== 'file-finish') return ask(m, remote)
   switch (m.type) {
     case 'init': {

@@ -75,18 +75,27 @@ export class AudioReader {
   }
 }
 
-async function louder(db: Db, sid: string, t: Track, n: number): Promise<number> {
+export type Span = [number, number]
+
+async function louder(db: Db, sid: string, t: Track, n: number, spans?: Span[]): Promise<number> {
   const all: number[] = []
+  if (spans) {
+    const reader = new AudioReader(db, sid)
+    const step = Math.ceil(spans.length / 60)
+    for (const [i, [a, b]] of spans.entries()) if (i % step === 0) all.push(...volumes(await reader.slice(t, a, b)))
+    const own = all.sort((a, b) => a - b)[Math.floor(all.length * 0.95)]
+    return own ? lift(own) : 1
+  }
   for (let i = 0; i < n; i += Math.ceil(n / 60)) { const c = await db.audio(sid, t, i); if (c) all.push(...volumes(c, 32768)) }
   const loud = speechLevel(all)
   return loud ? lift(loud) : 1
 }
 
-export async function wav(db: Db, sid: string, tracks: Track[], loud = false): Promise<Blob | undefined> {
+export async function wav(db: Db, sid: string, tracks: Track[], loud = false, mine?: Span[]): Promise<Blob | undefined> {
   const counts = await Promise.all(tracks.map(t => db.chunks(sid, t)))
   const n = Math.max(0, ...counts)
   if (!n) return undefined
-  const gains = await Promise.all(tracks.map((t, k) => (loud ? louder(db, sid, t, counts[k]) : 1)))
+  const gains = await Promise.all(tracks.map((t, k) => (loud ? louder(db, sid, t, counts[k], t === 'mic' ? mine : undefined) : 1)))
   const parts: Blob[] = []
   let batch: ArrayBuffer[] = []
   let samples = 0

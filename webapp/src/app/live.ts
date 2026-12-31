@@ -4,6 +4,7 @@ import { Draft } from '../asr/draft.ts'
 import type { AsrEvent, Word } from '../asr/types.ts'
 import { LIVE } from '../asr/catalog.ts'
 import { AUDIBLE, Capture, describe, level, openMic, platform, share, stopAll, type Source } from '../audio/capture.ts'
+import { aside, ownLevel, said, type Said } from '../audio/level.ts'
 import { Recorder } from '../audio/record.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
@@ -44,6 +45,8 @@ export class Live {
   private drafter?: AsrClient
   private lanes: Record<Track, Lane>
   private words_: Words = {}
+  private loud = new Map<string, Said & { src: string }>()
+  private own?: number
   private voices = new LiveVoices()
   private unnamed: (Piece & { id: string })[] = []
   private listening = false
@@ -102,21 +105,23 @@ export class Live {
     const l = this.lanes[t]
     const now = this.time - l.batch.reduce((n, b) => n + b.length, 0) / RATE
     const from = Math.min(now, Math.max(l.draft.until, now - REPLAY, this.history[0]?.t ?? now))
-    d.open(t, this.phrases(), this.app.settings.boost, from)
+    d.open(t, this.phrases(), this.app.settings.boost, from, this.mine(t))
     const pcm = this.pcm(t, from, now)
     if (pcm.length) d.push(t, pcm)
   }
 
   private openDraft(t: Track, offset: number): void {
     this.lanes[t].draft = new Draft(offset)
-    this.drafter?.open(t, this.phrases(), this.app.settings.boost, offset)
+    this.drafter?.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t))
   }
 
   private show(l: Lane): void {
     const words = [...l.builder.pending, ...(this.drafter ? l.draft.words : l.tail)]
-    l.partial = wordsText(words)
+    l.partial = words.length && l === this.lanes.mic && this.mine('mic') && aside(this.volume(words), this.own) ? '' : wordsText(words)
     l.at = words[0]?.start ?? l.at
   }
+
+  private mine(t: Track): boolean { return t === 'mic' && this.app.onlyMe(this.session) }
 
   private storageFailed = (e: unknown): void => { this.app.say((e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够，录音没有存下来。请尽快结束会议并清理空间。' : `录音没有存下来：${(e as Error).message}`, { bad: true }) }
 
@@ -131,7 +136,7 @@ export class Live {
     try {
       if (o.remote !== 'none') remote = await share(o.remote)
       capture = await making
-      if (o.mic) mic = await openMic({ deviceId: app.settings.micId, echo: app.settings.echo && !o.room, noise: app.settings.noise })
+      if (o.mic) mic = await openMic({ deviceId: app.settings.micId, echo: app.settings.echo && !o.room, noise: app.settings.noise, gain: o.room || o.remote === 'none' || !app.settings.onlyMe })
       if (remote) capture.attach('remote', remote)
       if (mic) capture.attach('mic', mic)
     } catch (e) { stopAll(remote); stopAll(mic); void making.then(c => c.stop(), () => {}); throw e }
@@ -254,7 +259,7 @@ export class Live {
     l.builder = new LineBuilder()
     l.partial = ''
     l.tail = []
-    this.asr.open(t, this.phrases(), this.app.settings.boost, offset)
+    this.asr.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t))
     this.openDraft(t, offset)
   }
 
@@ -314,13 +319,17 @@ export class Live {
   private pieces(t: Track, pieces: Piece[]): void {
     for (const p of pieces) {
       const room = !!this.session.room
-      const dual = this.session.web?.tracks?.length === 2 && this.app.settings.dedupe
-      const near = dual ? this.session.lines.slice(-30) : []
-      if (dual && t === 'mic' && isEcho(p, near.filter(l => l.speaker === 'them').map(l => this.heardIn(l)))) continue
+      const both = this.session.web?.tracks?.length === 2
+      const dual = both && this.app.settings.dedupe
+      const near = both ? this.session.lines.slice(-30) : []
+      const echo = both && t === 'mic' && isEcho(p, near.filter(l => l.speaker === 'them').map(l => this.heardIn(l)))
+      if (echo && dual) continue
+      const heard = !echo && this.mine(t) ? this.volume(p.words) : undefined
       const line = this.app.fixes.settle(this.app.lineOf(p, t, room && t === 'mic'))
       for (const f of line.fixes ?? []) if (applied(f)) this.app.vocabulary.used(f.to)
       this.words_[line.id] = p.words
       this.dirty = true
+      if (heard) this.loud.set(line.id, { ...heard, src: line.src })
       const echoes = dual && t === 'remote' ? new Set(near.filter(l => l.speaker === 'me' && isEcho(this.heardIn(l), [p, ...near.filter(x => x.speaker === 'them').map(x => this.heardIn(x))])).map(l => l.id)) : undefined
       this.app.mutate(this.id, s => {
         const lines = echoes?.size ? s.lines.filter(l => !echoes.has(l.id)) : [...s.lines]
@@ -329,9 +338,24 @@ export class Live {
         lines.splice(i, 0, line)
         return { ...s, lines }
       })
+      for (const e of echoes ?? []) this.loud.delete(e)
+      if (heard && this.hush(line.id)) continue
       if (line.speaker === 'them' && this.app.settings.speakers === 'live' && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
       if (this.app.settings.translate) this.app.translate(this.id, line.id)
     }
+  }
+
+  private volume(words: Word[]): Said {
+    const { start } = words[0]
+    const { end } = words.at(-1)!
+    return start < (this.history[0]?.t ?? 0) ? { loud: 0, seconds: 0 } : said(this.pcm('mic', start, end), words)
+  }
+
+  private hush(id: string): boolean {
+    this.own = ownLevel([...this.loud.values()])
+    const quiet = new Set(this.session.lines.filter(l => { const x = this.loud.get(l.id); return x && x.src === l.src && !l.fixes?.some(f => f.user) && aside(x, this.own) }).map(l => l.id))
+    if (quiet.size) this.app.mutate(this.id, s => ({ ...s, lines: s.lines.filter(l => !quiet.has(l.id)) }))
+    return quiet.has(id)
   }
 
   private pcm(t: Track, start: number, end: number): Float32Array {
@@ -438,7 +462,7 @@ export class Live {
   }
 
   async useMic(deviceId: string): Promise<void> {
-    const s = await openMic({ deviceId, echo: this.app.settings.echo && !this.session.room, noise: this.app.settings.noise })
+    const s = await openMic({ deviceId, echo: this.app.settings.echo && !this.session.room, noise: this.app.settings.noise, gain: !this.app.onlyMe(this.session) })
     if (this.stopping) { stopAll(s); return }
     this.capture.attach('mic', s)
     this.capture.mute('mic', this.lanes.mic.muted)

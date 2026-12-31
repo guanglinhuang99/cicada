@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Level, speechLevel, volumes } from '../../src/audio/level.ts'
+import { aside, Level, Near, ownLevel, said, speechLevel, volumes } from '../../src/audio/level.ts'
 import { shown } from '../../src/core/correction.ts'
 import { Fixes } from '../../src/core/fixes.ts'
 import { emptyNotes, readSession, writeSession, type Line, type Session } from '../../src/core/models.ts'
@@ -88,3 +88,24 @@ test('小声之后突然有人大声说话，不会爆音', () => {
 })
 
 test('放慢后长度对得上', () => { expect(slower(new Float32Array(9500)).length).toBe(10000) })
+
+test('线上会议的麦克风：你说过话以后，旁边小声的人不再被放大，也不算你的话', () => {
+  const me = voice(3, 0.03, 0.0003)
+  const other = voice(20, 0.003, 3e-05)
+  const heard = (x: Float32Array) => said(x, Array.from({ length: x.length / 16000 }, (_, n) => ({ start: n, end: n + 1 })))
+  const near = new Near()
+  const x = new Float32Array(16000 * 26)
+  x.set(other.subarray(0, 48000)); x.set(me, 48000); x.set(other, 96000)
+  const out = new Float32Array(x.length)
+  for (let i = 0; i < x.length; i += 2560) out.set(near.push(x.slice(i, i + 2560)), i)
+  expect(loudness(out.subarray(0, 40000))).toBeGreaterThan(0.003)
+  expect(loudness(out.subarray(64000, 99200))).toBeGreaterThan(0.03)
+  expect(out.subarray(16000 * 7, 16000 * 26).every(v => v === 0)).toBe(true)
+  const own = ownLevel([heard(other), heard(me)])
+  expect(aside(heard(other), own)).toBe(true)
+  expect(aside(heard(me), own)).toBe(false)
+  expect(aside(heard(voice(1, 0.012, 0.00012)), own)).toBe(false)
+  expect(aside(heard(other), ownLevel([heard(other)]))).toBe(false)
+  expect(ownLevel([heard(voice(1, 0.5, 0.005)), heard(me), heard(other)])).toBeLessThan(0.1)
+  expect(aside(heard(other), undefined)).toBe(false)
+})

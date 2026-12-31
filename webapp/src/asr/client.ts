@@ -47,10 +47,10 @@ export class AsrClient {
   load(kind: Kind): Promise<void> { return this.ask({ type: 'load', kind }) }
   check(phrases: string[]): Promise<boolean[]> { return this.ask({ type: 'check', phrases }) }
 
-  open(name: string, phrases: string[], score: number, offset: number): void {
+  open(name: string, phrases: string[], score: number, offset: number, hold = false): void {
     this.sent.set(name, offset)
     this.seen.set(name, offset)
-    this.post({ type: 'open', name, phrases, score, offset })
+    this.post({ type: 'open', name, phrases, score, offset, hold })
   }
   phrases(phrases: string[], score: number): void { this.post({ type: 'phrases', phrases, score }) }
   peek(on: boolean): void { this.post({ type: 'peek', on }) }
@@ -59,7 +59,7 @@ export class AsrClient {
   behind(): number { return Math.max(0, ...[...this.sent].map(([k, v]) => v - (this.seen.get(k) ?? v))) }
   async close(name: string): Promise<void> { try { await this.ask({ type: 'close', name }) } finally { this.sent.delete(name); this.seen.delete(name); this.lost.delete(name) } }
 
-  fileOpen(phrases: string[], score: number): Promise<void> { return this.ask({ type: 'file-open', phrases, score }) }
+  fileOpen(phrases: string[], score: number, hold = false): Promise<void> { return this.ask({ type: 'file-open', phrases, score, hold }) }
   filePush(pcm: Float32Array<ArrayBuffer>): Promise<Word[]> { return this.ask({ type: 'file-push', pcm }, [pcm.buffer]) }
   fileFinish(): Promise<Word[]> { return this.ask({ type: 'file-finish' }) }
   stop(): void { this.dead = true; this.w.terminate(); for (const x of this.wait.values()) x.no(new Error('已取消')); this.wait.clear() }

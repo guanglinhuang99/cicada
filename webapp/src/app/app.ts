@@ -7,7 +7,8 @@ import { VoiceClient } from '../voice/client.ts'
 import { assign, clean, normalized, windows, type Win } from '../voice/cluster.ts'
 import { SPAN, STEP, Turns } from '../voice/turns.ts'
 import { applyVoices, newId, speech } from '../voice/refine.ts'
-import { AudioReader, Recorder, wav } from '../audio/record.ts'
+import { aside, ownLevel, said } from '../audio/level.ts'
+import { AudioReader, Recorder, wav, type Span } from '../audio/record.ts'
 import { decode } from '../audio/decode.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { away, chat, configured, serving, AiError } from '../core/llm.ts'
@@ -426,7 +427,7 @@ export class App {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
         if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
-      await asr.fileOpen(phrases, this.settings.boost)
+      await asr.fileOpen(phrases, this.settings.boost, track === 'mic' && this.onlyMe(s))
       for (let i = 0; i < n; i++) {
         if (signal.aborted) throw new DOMException('已取消', 'AbortError')
         const r = await asr.filePush(await reader.slice(track, i * 5, i * 5 + 5))
@@ -436,10 +437,17 @@ export class App {
       take([...builder.push(await asr.fileFinish()), ...builder.flush()])
     }
     let lines = made
-    if (this.settings.dedupe && tracks.length > 1) {
+    if (tracks.includes('mic')) {
       const heard = (m: { line: Line }) => ({ text: m.line.src, start: m.line.t, end: words[m.line.id].at(-1)!.end })
       const remote = made.filter(m => m.track === 'remote').map(heard)
-      lines = made.filter(m => m.track !== 'mic' || !isEcho(heard(m), remote))
+      const echoes = new Set(made.filter(m => m.track === 'mic' && isEcho(heard(m), remote)))
+      const quiet = new Set<{ line: Line }>()
+      if (this.onlyMe(s)) {
+        const own = new Map(await Promise.all(made.filter(m => m.track === 'mic' && !echoes.has(m)).map(async m => [m, said(await reader.slice('mic', words[m.line.id][0].start, words[m.line.id].at(-1)!.end), words[m.line.id])] as const)))
+        const level = ownLevel([...own.values()])
+        for (const [m, x] of own) if (aside(x, level)) quiet.add(m)
+      }
+      lines = made.filter(m => !quiet.has(m) && !(this.settings.dedupe && echoes.has(m)))
     }
     if (!lines.length && s.lines.length) throw new Error('这段录音里没有听到说话声。')
     const settled = lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t)
@@ -459,6 +467,7 @@ export class App {
     for (const t of ['remote', 'mic'] as const) if (await this.db.chunks(id, t)) out.push(t)
     return out
   }
+  onlyMe(s: Session): boolean { return this.settings.onlyMe && !s.room && !!s.web?.tracks?.includes('remote') }
   voiceTrack(s: Session): Track { return s.room ? 'mic' : 'remote' }
 
   regroup(id: string, count?: number): Promise<void> {
@@ -1026,7 +1035,10 @@ export class App {
   }
 
   async audioUrl(id: string): Promise<string | undefined> {
-    const b = await wav(this.db, id, await this.tracksOf(id), true)
+    const s = this.get(id)
+    const words = s && this.onlyMe(s) ? await this.db.words(id) : undefined
+    const mine = words && s!.lines.flatMap((l): Span[] => (l.speaker === 'me' && words[l.id]?.length ? [[words[l.id][0].start, words[l.id].at(-1)!.end]] : []))
+    const b = await wav(this.db, id, await this.tracksOf(id), true, mine)
     return b && URL.createObjectURL(b)
   }
   async audioFile(id: string, tracks?: Track[]): Promise<Blob | undefined> { return wav(this.db, id, tracks ?? await this.tracksOf(id)) }

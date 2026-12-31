@@ -74,7 +74,7 @@ export function AudioCheck() {
     setProblem('')
     let s: MediaStream | undefined
     try {
-      s = w === 'mic' ? await openMic({ deviceId: app.settings.micId, echo: app.settings.echo, noise: app.settings.noise }) : await share(source)
+      s = w === 'mic' ? await openMic({ deviceId: app.settings.micId, echo: app.settings.echo, noise: app.settings.noise, gain: app.settings.room || !app.settings.onlyMe }) : await share(source)
       if (!cap.current) { cap.current = await Capture.create(); cap.current.onBlock = block; cap.current.onEnded = x => setOn(o => ({ ...o, [x]: false })) }
       heard.current[w] = 0
       peak.current[w] = 0

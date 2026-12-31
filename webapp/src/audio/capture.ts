@@ -80,11 +80,11 @@ export async function share(source: Source): Promise<MediaStream> {
   return s
 }
 
-export interface MicOptions { deviceId?: string; echo: boolean; noise: boolean }
+export interface MicOptions { deviceId?: string; echo: boolean; noise: boolean; gain: boolean }
 
 export async function openMic(o: MicOptions): Promise<MediaStream> {
   if (!support().mic) throw new CaptureError('unsupported', isSecureContext ? '这个浏览器不能使用麦克风。' : '当前网址不能使用麦克风，请换用 https:// 开头的网址打开。')
-  const get = (deviceId?: string) => navigator.mediaDevices.getUserMedia({ audio: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), echoCancellation: o.echo, noiseSuppression: o.noise, autoGainControl: true } })
+  const get = (deviceId?: string) => navigator.mediaDevices.getUserMedia({ audio: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), echoCancellation: o.echo, noiseSuppression: o.noise, autoGainControl: o.gain } })
   try { return await get(o.deviceId) } catch (e) {
     const name = (e as Error).name
     if (o.deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) return openMic({ ...o, deviceId: undefined })

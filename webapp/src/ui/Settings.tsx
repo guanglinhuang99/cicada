@@ -30,6 +30,7 @@ function General() {
     <section className="card">
       <Row title="消除回声" help="外放时，减少麦克风里对方的声音。现场会议不使用。"><Toggle label="消除回声" on={s.echo} onChange={v => app.set({ echo: v })} /></Row>
       <Row title="降噪"><Toggle label="降噪" on={s.noise} onChange={v => app.set({ noise: v })} /></Row>
+      <Row title="不记旁边的人说话" help="线上会议里，麦克风只记你的话，明显比你小声的不写进记录。和同事共用一个麦克风时请关掉。"><Toggle label="不记旁边的人说话" on={s.onlyMe} onChange={v => app.set({ onlyMe: v })} /></Row>
       <Row title="去掉重复的话" help="对方的话被麦克风再录到一次时，只保留一份文字。"><Toggle label="去掉重复的话" on={s.dedupe} onChange={v => app.set({ dedupe: v })} /></Row>
       <Row title="区分说话人" help={{ after: '会议结束后分好，再请你确认是谁。', live: '开会时就显示是谁在说，更占用电脑。会后还会再分一遍。', off: '只区分你和对方。' }[s.speakers]}><Segmented label="区分说话人" value={s.speakers} options={[['after', '会后'], ['live', '边开会边分'], ['off', '不分']]} onChange={v => app.set({ speakers: v })} /></Row>
     </section>
@@ -132,7 +133,7 @@ function Enroll({ into, onClose }: { into?: { id: string; name: string }; onClos
     try {
       const c = await Capture.create()
       cap.current = c
-      const s = await openMic({ deviceId: app.settings.micId, echo: false, noise: app.settings.noise }).catch(e => { void c.stop(); throw e })
+      const s = await openMic({ deviceId: app.settings.micId, echo: false, noise: app.settings.noise, gain: true }).catch(e => { void c.stop(); throw e })
       parts.current = []
       loud.current = 0
       c.onBlock = b => { let e = 0; for (const x of b.mic) e += x * x; if (Math.sqrt(e / b.mic.length) > 0.008) { loud.current += b.mic.length / 16000; parts.current.push(b.mic) } setHeard(loud.current) }
