@@ -17,6 +17,7 @@ import { Confirm, Icon, Modal, Pop, save, Segmented, Toggle } from './bits.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
 import { AfterModal, LeftList } from './Left.tsx'
 import { ready } from '../core/series.ts'
+import { OnePage } from './OnePage.tsx'
 import { NotesPanel } from './Notes.tsx'
 import { player } from './player.ts'
 import { SpreadList, useSpread } from './Spread.tsx'
@@ -32,7 +33,7 @@ function Title({ s }: { s: Session }) {
   return <h1><input autoFocus value={text} aria-label="会议标题" onChange={e => setText(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) done(); if (e.key === 'Escape') setText(undefined) }} /></h1>
 }
 
-function ExportMenu({ s, at, onClose }: { s: Session; at: DOMRect; onClose: () => void }) {
+function ExportMenu({ s, at, onPicture, onClose }: { s: Session; at: DOMRect; onPicture?: () => void; onClose: () => void }) {
   const app = useApp()
   const [scope, setScope] = useState<Scope>(s.notes ? 'both' : 'transcript')
   const name = stem(s)
@@ -47,6 +48,7 @@ function ExportMenu({ s, at, onClose }: { s: Session; at: DOMRect; onClose: () =
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('md', frontmatter(s) + markdown(s, scope), 'text/markdown')}>Markdown<small>可放进 Obsidian</small></button>
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('docx', new Blob([docx(s, scope)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), '')}>Word</button>
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('html', html(s, scope), 'text/html')}>网页文件<small>发给别人，用浏览器打开</small></button>
+        <button type="button" disabled={!onPicture} onClick={onPicture}>一页图<small>纪要做成一张图片，发群或汇报用</small></button>
         <button type="button" disabled={scope === 'notes' && !s.notes} onClick={() => go('txt', txt(s, scope), 'text/plain')}>纯文本 TXT</button>
         <button type="button" onClick={() => go('srt', srt(s), 'application/x-subrip')}>字幕 SRT</button>
         <button type="button" onClick={() => { save('session.json', writeSession(s), 'application/json'); onClose() }}>完整记录 JSON<small>可导回喵记</small></button>
@@ -193,7 +195,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
   const app = useApp()
   const live = app.live?.id === s.id ? app.live : undefined
   const [menu, setMenu] = useState<{ kind: 'export' | 'more' | 'view'; at: DOMRect }>()
-  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio' | 'check' | 'after'>()
+  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio' | 'check' | 'after' | 'picture'>()
   const [tab, setTab] = useState<'notes' | 'text'>('text')
   const [jump, setJump] = useState<{ t: number; n: number }>()
   const [full, setFull] = useState(false)
@@ -247,7 +249,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         </div>}
       </div>
 
-      {menu?.kind === 'export' && <ExportMenu s={s} at={menu.at} onClose={() => setMenu(undefined)} />}
+      {menu?.kind === 'export' && <ExportMenu onPicture={live || notesEmpty(s.notes) ? undefined : act(() => setDialog('picture'))} s={s} at={menu.at} onClose={() => setMenu(undefined)} />}
       {menu?.kind === 'view' && <Pop at={menu.at} label="字幕和显示" onClose={() => setMenu(undefined)}>
         <div className="line"><span>文字大小</span><span className="grow" /><span className="size"><button type="button" aria-label="字小一点" onClick={() => app.set({ textSize: Math.max(12, app.settings.textSize - 1) })}>A−</button><button type="button" aria-label="字大一点" onClick={() => app.set({ textSize: Math.min(28, app.settings.textSize + 1) })}>A＋</button></span></div>
         <div className="menu">
@@ -271,6 +273,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('audio'))}>只删录音</button>}
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}
       </div></Pop>}
+      {dialog === 'picture' && <OnePage s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'check' && <Checking s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'after' && <AfterModal s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'again' && <Again s={s} onClose={() => setDialog(undefined)} />}

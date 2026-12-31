@@ -86,3 +86,13 @@ test('原因分析画成鱼骨图，导出的 Word 和网页文件也带着', ()
   expect(markdown(s)).toContain('**为什么延期**\n\n- 接口：对方 <改> 了格式\n- 人手\n- 测试：只测了一半\n')
   expect(html(s, 'transcript')).not.toContain('<figure>')
 })
+
+test('待办按期限排成时间线，导出的 Word 和网页文件一样；期限只有一个时还是列表', () => {
+  const todos = [{ text: '发清单 <1>', owner: '运营部', due: '下周三', support: 1 }, { text: '比对', due: '月底', support: 1 }, { text: '归档', support: 1 }]
+  const s: Session = { id: 'a', title: '周会', startedAt: '2026-11-06T06:00:00Z', hasAudio: false, lines: [], web: { done: ['比对'] }, notes: { summary: '周会。', topics: [], conclusions: [], todos, terms: [], covered: 0, final: true } }
+  expect(html(s)).toContain('<dl class="times"><dt>11月11日 周三</dt><dd>发清单 &lt;1&gt;<small>运营部，下周三</small></dd><dt>月底</dt><dd class="done">比对</dd><dt>没说期限</dt><dd>归档</dd></dl>')
+  const file = new TextDecoder().decode(docx(s))
+  for (const t of ['11月11日 周三', '☐ 发清单 &lt;1&gt;（运营部，下周三）', '☑ 比对<', '没说期限']) expect(file).toContain(t)
+  expect(markdown(s)).toContain('- [ ] 发清单 <1>（运营部，下周三）\n- [x] 比对（月底）\n')
+  expect(html({ ...s, notes: { ...s.notes!, todos: todos.slice(0, 1) } })).toContain('<li class="todo">发清单 &lt;1&gt;（运营部，下周三）</li>')
+})

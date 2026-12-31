@@ -1,5 +1,7 @@
 import { clock, displayTitle, type Fishbone, type Look, type Notes, type NoteItem, type Session } from './models.ts'
 import { shown } from './correction.ts'
+import { timeline, type Stop } from './due.ts'
+import { escape, FIGURES, fishHtml, lined, owed, timesHtml } from './figures.ts'
 import { docTitle, header, itemText, saysWho, type Scope } from './export.ts'
 import { bullet, factsOf, grid, outline } from './layout.ts'
 import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
@@ -9,9 +11,10 @@ import { isDone } from './todos.ts'
 import { zip } from './zip.ts'
 
 type Kind = 'title' | 'meta' | 'h1' | 'h2' | 'h3' | 'p' | 'bullet' | 'todo' | 'done' | 'who' | 'said' | 'dst' | 'cell'
-interface Block { kind: Kind; text: string; lead?: string; rows?: string[][]; top?: boolean; fish?: Fishbone }
+interface Block { kind: Kind; text: string; lead?: string; rows?: string[][]; top?: boolean; fish?: Fishbone; times?: Stop[]; done?: (n: number) => boolean }
 
-function noteBlocks(n: Notes, done: (n: number) => boolean): Block[] {
+function noteBlocks(n: Notes, done: (n: number) => boolean, startedAt: string): Block[] {
+  const times = timeline(n.todos, startedAt)
   const out: Block[] = [{ kind: 'h1', text: '纪要' }, { kind: 'p', text: n.summary }]
   const list = (title: string, items: NoteItem[], kind: (n: number) => Kind = () => 'bullet') => { if (items.length) out.push({ kind: 'h2', text: title }, ...items.map((i, k) => ({ kind: kind(k), text: withOwner(i) }))) }
   for (const part of orderOf(n)) {
@@ -21,6 +24,7 @@ function noteBlocks(n: Notes, done: (n: number) => boolean): Block[] {
       for (const text of t.points) out.push({ kind: 'bullet', text })
       if (t.fishbone) out.push({ kind: 'cell', text: t.fishbone.question || '为什么', fish: t.fishbone })
     } else if (part === '#conclusions') list('结论', n.conclusions)
+    else if (part === '#todos' && times) out.push({ kind: 'h2', text: '待办' }, { kind: 'cell', text: '', times, done })
     else if (part === '#todos') list('待办', n.todos, i => (done(i) ? 'done' : 'todo'))
     else if (part === '#terms') { if (n.terms.length) out.push({ kind: 'h2', text: '人名和术语' }, ...n.terms.map((t): Block => ({ kind: 'bullet', lead: t.name, text: ` ${t.note}` }))) } else list(part, n.sections?.find(s => s.title === part)?.items ?? [])
   }
@@ -45,7 +49,7 @@ export function blocks(s: Session, scope: Scope = 'both'): Block[] {
   const n = shownNotes(s)
   const formed = scope !== 'transcript' && n?.layout
   const out: Block[] = formed ? [{ kind: 'title', text: docTitle(s, n) }] : [{ kind: 'title', text: displayTitle(s) }, { kind: 'meta', text: header(s) }]
-  if (n && scope !== 'transcript') out.push(...(formed ? layoutBlocks : noteBlocks)(n, i => isDone(s, i)))
+  if (n && scope !== 'transcript') out.push(...(formed ? layoutBlocks(n, i => isDone(s, i)) : noteBlocks(n, i => isDone(s, i), s.startedAt)))
   if (n && scope !== 'transcript' && !formed && s.web?.follow?.items.length) out.push({ kind: 'h2', text: FOLLOW_TITLE }, ...shownFollow(s).map((i): Block => ({ kind: i.state === 'done' ? 'done' : 'todo', text: followText(i) })))
   if (scope === 'notes') return out
   if (n && scope === 'both') out.push({ kind: 'h1', text: '文字记录' })
@@ -56,8 +60,6 @@ export function blocks(s: Session, scope: Scope = 'both'): Block[] {
   }
   return out
 }
-
-const escape = (t: string): string => t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
 interface Style { name: string; size: number; before?: number; after: number; bold?: boolean; color?: string; level?: number; keep?: boolean; indent?: boolean; look?: Look }
 const STYLES: Record<Kind, Style> = {
@@ -120,7 +122,13 @@ export function docx(s: Session, scope: Scope = 'both'): Uint8Array<ArrayBuffer>
     }).join('')
     return `<w:tbl><w:tblPr><w:tblW w:w="${2 * (card + rib)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${INSET}</w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${row(cell(2 * (card + rib), line('top', 48, 'FFFFFF'), run(b.text, true), { fill: 'DDF1EE', span: true, next: true }))}${rows}</w:tbl><w:p><w:pPr><w:pStyle w:val="cell"/></w:pPr></w:p>`
   }
-  const body = blocks(s, scope).map(b => (b.fish ? fish(b) : b.rows ? table(b) : `<w:p><w:pPr><w:pStyle w:val="${b.kind}"/></w:pPr>${MARK[b.kind] ? `<w:r><w:t>${MARK[b.kind]}</w:t><w:tab/></w:r>` : ''}${b.lead ? run(b.lead, true) : ''}${run(b.text)}</w:p>`)).join('')
+  const times = (b: Block) => {
+    const date = 2200
+    const cell = (w: number, inner: string, spine = false) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${spine ? '<w:tcBorders><w:left w:val="single" w:sz="18" w:space="0" w:color="1FAFA5"/></w:tcBorders>' : ''}</w:tcPr>${inner}</w:tc>`
+    const para = (inner: string) => `<w:p><w:pPr><w:pStyle w:val="cell"/></w:pPr>${inner}</w:p>`
+    return `<w:tbl><w:tblPr><w:tblW w:w="${wide}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${INSET}</w:tblPr><w:tblGrid><w:gridCol w:w="${date}"/><w:gridCol w:w="${wide - date}"/></w:tblGrid>${b.times!.map(x => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(date, para(run(x.label, true)))}${cell(wide - date, x.items.map(y => para(run(`${b.done!(y.n) ? MARK.done : MARK.todo} ${y.i.text}${owed(y) ? `（${owed(y)}）` : ''}`))).join(''), true)}</w:tr>`).join('')}</w:tbl><w:p><w:pPr><w:pStyle w:val="cell"/></w:pPr></w:p>`
+  }
+  const body = blocks(s, scope).map(b => (b.times ? times(b) : b.fish ? fish(b) : b.rows ? table(b) : `<w:p><w:pPr><w:pStyle w:val="${b.kind}"/></w:pPr>${MARK[b.kind] ? `<w:r><w:t>${MARK[b.kind]}</w:t><w:tab/></w:r>` : ''}${b.lead ? run(b.lead, true) : ''}${run(b.text)}</w:p>`)).join('')
   const styles = Object.entries(kinds).map(([id, x]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${x.name}"/><w:qFormat/><w:pPr>${x.keep ? '<w:keepNext/>' : ''}${x.indent ? '<w:tabs><w:tab w:val="left" w:pos="360"/></w:tabs>' : ''}<w:spacing w:before="${x.before ?? 0}" w:after="${x.after}"${x.look?.line ? ` w:line="${x.look.line}" w:lineRule="${x.look.exact ? 'exact' : 'auto'}"` : ''}/>${x.indent ? '<w:ind w:left="360" w:hanging="360"/>' : x.look?.indent ? `<w:ind w:firstLineChars="${Math.round(x.look.indent * 100)}" w:firstLine="${Math.round(x.look.indent * x.size * 10)}"/>` : ''}${x.look?.center ? '<w:jc w:val="center"/>' : ''}${x.level === undefined ? '' : `<w:outlineLvl w:val="${x.level}"/>`}</w:pPr><w:rPr>${x.look?.font ? fonts(x.look.font, 'Times New Roman') : fonts()}${x.bold ? '<w:b/>' : ''}${x.color ? `<w:color w:val="${x.color}"/>` : ''}<w:sz w:val="${x.size}"/><w:szCs w:val="${x.size}"/></w:rPr></w:style>`).join('')
   return zip([
     ['[Content_Types].xml', `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`],
@@ -141,14 +149,15 @@ export function html(s: Session, scope: Scope = 'both'): string {
     if (list && list !== now) body += '</ul>\n'
     if (now && list !== now) body += `<ul class="${now}">\n`
     list = now
-    if (b.fish) body += `<figure><figcaption>${escape(b.text)}</figcaption><ul>${b.fish.branches.map(x => `<li><b>${escape(x.label)}</b>${x.detail ? `<span>${escape(x.detail)}</span>` : ''}</li>`).join('')}</ul></figure>\n`
-    else if (b.rows) body += `<table>${b.rows.map((r, i) => `<tr>${r.map((t, k) => { const h = b.top ? !i : !k; return `<${h ? 'th' : 'td'}>${escape(t).replace(/\n/g, '<br>')}</${h ? 'th' : 'td'}>` }).join('')}</tr>`).join('')}</table>\n`
-    else if (b.text || b.lead) body += `<${TAG[b.kind]} class="${b.kind}">${b.lead ? `<b>${escape(b.lead)}</b>` : ''}${escape(b.text).replace(/\n/g, '<br>')}</${TAG[b.kind]}>\n`
+    if (b.fish) body += fishHtml(b.fish) + '\n'
+    else if (b.times) body += timesHtml(b.times, b.done!) + '\n'
+    else if (b.rows) body += `<table>${b.rows.map((r, i) => `<tr>${r.map((t, k) => { const h = b.top ? !i : !k; return `<${h ? 'th' : 'td'}>${lined(t)}</${h ? 'th' : 'td'}>` }).join('')}</tr>`).join('')}</table>\n`
+    else if (b.text || b.lead) body += `<${TAG[b.kind]} class="${b.kind}">${b.lead ? `<b>${escape(b.lead)}</b>` : ''}${lined(b.text)}</${TAG[b.kind]}>\n`
   }
   if (list) body += '</ul>\n'
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escape(displayTitle(s))}</title>
-<style>:root{color-scheme:light dark;--ink:#15171c;--soft:#5a5f6b;--ground:#fff}@media(prefers-color-scheme:dark){:root{--ink:#eceef2;--soft:#a3a8b4;--ground:#1b1d22}}body{max-width:760px;margin:0 auto;padding:40px 20px 80px;background:var(--ground);color:var(--ink);font:16px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}h1{font-size:28px;line-height:1.3;margin:0 0 4px}h2{font-size:21px;margin:40px 0 8px}h3{font-size:17px;margin:24px 0 4px}h4{font-size:16px;margin:12px 0 4px}p{margin:0 0 8px}ul{margin:0 0 12px;padding-left:22px}ul.todo{list-style:"☐ "}li.done{list-style:"☑ ";color:var(--soft)}.meta,.who,.dst{color:var(--soft)}.who{font-size:13px;margin:16px 0 0}.said,.dst{margin:0}table{border-collapse:collapse;width:100%;margin:0 0 14px}th,td{border:1px solid color-mix(in srgb,var(--soft) 45%,transparent);padding:6px 10px;text-align:left;vertical-align:top}th{white-space:nowrap}figure{--bone:#1fafa5;--card:color-mix(in srgb,var(--soft) 9%,transparent);margin:14px 0 18px;display:flex;flex-direction:column;align-items:center;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}figcaption{padding:7px 16px;border-radius:7px;background:color-mix(in srgb,var(--bone) 18%,transparent);font-weight:700;text-align:center}figure ul{box-sizing:border-box;width:100%;margin:0;padding:22px 0 8px;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 44px;background:linear-gradient(var(--bone),var(--bone)) center/2px 100% no-repeat}figure li{position:relative;align-content:center;padding:8px 12px;border-radius:7px;background:var(--card);font-size:15px;line-height:1.6}figure li::after{content:"";position:absolute;top:50%;left:100%;width:29px;height:2px;background:var(--bone);transform-origin:0 50%;transform:rotate(-40deg)}figure li:nth-child(even)::after{left:auto;right:100%;transform-origin:100% 50%;transform:rotate(40deg)}figure span{display:block;color:var(--soft)}${scope !== 'transcript' && s.notes?.layout ? 'h1{text-align:center;margin-bottom:20px}' : ''}</style></head><body>
+<style>:root{color-scheme:light dark;--ink:#15171c;--soft:#5a5f6b;--ground:#fff}@media(prefers-color-scheme:dark){:root{--ink:#eceef2;--soft:#a3a8b4;--ground:#1b1d22}}body{max-width:760px;margin:0 auto;padding:40px 20px 80px;background:var(--ground);color:var(--ink);font:16px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}h1{font-size:28px;line-height:1.3;margin:0 0 4px}h2{font-size:21px;margin:40px 0 8px}h3{font-size:17px;margin:24px 0 4px}h4{font-size:16px;margin:12px 0 4px}p{margin:0 0 8px}ul{margin:0 0 12px;padding-left:22px}ul.todo{list-style:"☐ "}li.done{list-style:"☑ ";color:var(--soft)}.meta,.who,.dst{color:var(--soft)}.who{font-size:13px;margin:16px 0 0}.said,.dst{margin:0}table{border-collapse:collapse;width:100%;margin:0 0 14px}th,td{border:1px solid color-mix(in srgb,var(--soft) 45%,transparent);padding:6px 10px;text-align:left;vertical-align:top}th{white-space:nowrap}${FIGURES}${scope !== 'transcript' && s.notes?.layout ? 'h1{text-align:center;margin-bottom:20px}' : ''}</style></head><body>
 ${body}</body></html>
 `
 }

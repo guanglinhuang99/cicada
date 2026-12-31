@@ -3,6 +3,7 @@ import { useApp } from '../app/app.ts'
 import { clock, type Fishbone, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
 import { OPEN_ITEMS, orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
 import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
+import { timeline, type Stop } from '../core/due.ts'
 import { isDone } from '../core/todos.ts'
 import type { Swap } from '../core/spread.ts'
 import { Confirm, Icon, IconButton } from './bits.tsx'
@@ -57,8 +58,10 @@ function Paper({ n, onJump, done, onDone, draft, onFill }: { n: Notes; onJump: (
   </article>
 }
 
-const Items = ({ title, items, onJump, box, done, onDone, draft }: { draft?: boolean; title: string; items: NoteItem[]; onJump: (t: number) => void; box?: boolean; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void }) => (
-  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support && !draft} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
+const Item = ({ i, k, due = i.due, done, onDone, draft, onJump }: { i: NoteItem; k: number; due?: string; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void; draft?: boolean; onJump: (t: number) => void }) => <li className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support && !draft} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || due) && <span className="owner">{[i.owner, due].filter(Boolean).join(' · ')}</span>}</Said></li>
+
+const Items = ({ title, items, stops, onJump, box, done, onDone, draft }: { draft?: boolean; stops?: Stop[]; title: string; items: NoteItem[]; onJump: (t: number) => void; box?: boolean; done?: (n: number) => boolean; onDone?: (n: number, on: boolean) => void }) => (
+  <section className={box ? 'note-card' : ''}><h4>{title}</h4>{stops ? <ol className="times">{stops.map(s => <li key={s.label}><h5>{s.label}</h5><ul>{s.items.map(x => <Item key={x.n} i={x.i} k={x.n} due={x.due ?? ''} {...{ done, onDone, draft, onJump }} />)}</ul></li>)}</ol> : items.length ? <ul>{items.map((i, k) => <Item key={k} {...{ i, k, done, onDone, draft, onJump }} />)}</ul> : <p className="help">会上没有提到</p>}</section>
 )
 
 export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJump: (t: number) => void; onOpen: (id: string, t?: number) => void; onSettings: () => void }) {
@@ -101,7 +104,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
         {orderOf(n).map(part => {
           if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={`${i}${draft ? '' : t.title}`} t={t} n={i + 1} last={!!draft || i === n.topics.length - 1} draft={!!draft} onJump={onJump} />)}</ol></section> : null
           if (part === '#conclusions') return n.conclusions.length ? <Items key={part} title="结论" items={n.conclusions} onJump={onJump} box draft={!!draft} /> : null
-          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} /> : null
+          if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} stops={draft ? undefined : timeline(n.todos, s.startedAt)} onJump={onJump} box done={i => isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} /> : null
           if (part === '#terms') return n.terms.length ? <section key={part}><h4>人名和术语</h4><dl>{n.terms.map(t => <div key={t.name}><dt>{t.name}</dt><dd>{t.note}{!app.vocabulary.find(t.name) && <button type="button" className="link" onClick={() => { app.vocabulary.add([{ word: t.name, heard: t.heard, source: 'notes', fixes: 0 }]); app.say(`已把「${t.name}」加进词库`) }}>加进词库</button>}</dd></div>)}</dl></section> : null
           const sec = n.sections?.find(x => x.title === part)
           return sec && (sec.items.length || (!draft && part !== OPEN_ITEMS)) ? <Items key={part} title={part} items={sec.items} onJump={onJump} draft={!!draft} /> : null
