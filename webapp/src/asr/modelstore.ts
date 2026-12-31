@@ -4,11 +4,13 @@ const CACHE = 'cicada-models-2'
 void globalThis.caches?.delete('cicada-models-1')
 const keyOf = (file: string) => `/cicada-model/${file}`
 const open = () => caches.open(CACHE)
-export async function tidy(): Promise<void> {
+export async function renew(fetchNew: () => Promise<void>): Promise<void> {
   const c = await open()
-  for (const r of await c.keys()) if (!MODELS.some(m => new URL(r.url).pathname === keyOf(m.file))) await c.delete(r)
+  const old = (await c.keys()).filter(r => !MODELS.some(m => new URL(r.url).pathname === keyOf(m.file)))
+  if (!old.length) return
+  await fetchNew()
+  for (const r of old) await c.delete(r)
 }
-if (globalThis.caches) void tidy().catch(() => {})
 const info = (file: string): ModelFile => { const m = MODELS.find(x => x.file === file); if (!m) throw new Error(`没有这个模型：${file}`); return m }
 
 export async function has(file: string): Promise<boolean> { return !!(await (await open()).match(keyOf(file))) }

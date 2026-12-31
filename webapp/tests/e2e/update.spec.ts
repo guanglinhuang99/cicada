@@ -18,3 +18,12 @@ test('发布新版后，同一个标签页连着两次都是刷新一次就换�
     }
   } finally { writeFileSync('dist/index.html', html); writeFileSync('dist/sw.js', sw); await context.close() }
 })
+
+test('下载过旧识别模型的浏览器，一打开网页就换成新的，不用等到开会', async () => {
+  const { context, page } = await browser()
+  await page.goto('/manifest.webmanifest')
+  await page.evaluate(async () => { await (await caches.open('cicada-models-2')).put('/cicada-model/xasr-live.bin', new Response('old')) })
+  await open(page)
+  await expect.poll(() => page.evaluate(async () => (await (await caches.open('cicada-models-2')).keys()).map(r => r.url.split('/').at(-1))), { timeout: 500000 }).toEqual(['xasr-live-960.bin'])
+  await context.close()
+})

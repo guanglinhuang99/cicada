@@ -35,12 +35,17 @@ test('有没有字拿不准时宁可写出来，明显没有字时不多写', as
   expect(await heard(1, 0)).toBe(0)
 })
 
-test('换了识别模型，浏览器里旧的那份会清掉，还在用的留着', async () => {
+test('换了识别模型，下载过旧模型的浏览器先下好新的再清掉旧的；没换过的不下载', async () => {
   const kept = new Map(['xasr-live.bin', ...MODELS.map(m => m.file)].map(f => [`https://x.test/cicada-model/${f}`, 1]))
   const cache = { keys: async () => [...kept.keys()].map(url => ({ url })), delete: async (r: { url: string }) => kept.delete(r.url) }
   vi.stubGlobal('caches', { open: async () => cache, delete: async () => true })
-  const { tidy } = await import('../../src/asr/modelstore.ts')
-  await tidy()
+  const { renew } = await import('../../src/asr/modelstore.ts')
+  await expect(renew(async () => { throw new Error('断网') })).rejects.toThrow('断网')
+  expect(kept.size).toBe(MODELS.length + 1)
+  let fetched = 0
+  await renew(async () => { fetched++ })
+  await renew(async () => { fetched++ })
+  expect(fetched).toBe(1)
   expect([...kept.keys()].map(k => k.split('/').at(-1))).toEqual(MODELS.map(m => m.file))
   expect(ORIGINS[LIVE].archive).toContain('960ms')
   vi.unstubAllGlobals()

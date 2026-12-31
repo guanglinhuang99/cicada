@@ -114,6 +114,7 @@ export class App {
       this.suggest()
       this.warmOnClick()
       void this.resume().catch(this.fail)
+      void models.renew(() => this.ensure([LIVE])).catch(() => {})
       void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
       this.problem = `打不开本地数据：${e instanceof Error ? e.message : e}。无痕窗口或禁止网站存数据时会这样。`
