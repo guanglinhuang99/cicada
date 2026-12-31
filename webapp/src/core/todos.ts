@@ -17,9 +17,7 @@ export function alike(a: string, b: string): number {
 
 export const isDone = (s: Session, n: number): boolean => { const t = s.notes?.todos[n]?.text; return t !== undefined && !!s.web?.done?.includes(t) }
 
-export function tick(s: Session, n: number, on: boolean): Session {
-  const text = s.notes?.todos[n]?.text
-  if (text === undefined) return s
+export function tickText(s: Session, text: string, on: boolean): Session {
   const done = (s.web?.done ?? []).filter(t => t !== text)
   if (on) done.push(text)
   return { ...s, web: { ...s.web, done: done.length ? done : undefined } }
@@ -35,6 +33,7 @@ export function carry(done: string[] | undefined, todos: NoteItem[]): string[] |
   return out.length ? out : undefined
 }
 
-export interface Todo { sid: string; n: number; text: string; owner?: string; due?: string; t?: number; done: boolean }
-export const todosOf = (s: Session): Todo[] => (shownNotes(s)?.todos ?? []).map((i, n) => ({ sid: s.id, n, text: i.text, owner: i.owner, due: i.due, t: i.t, done: isDone(s, n) }))
+export interface Todo { sid: string; n: number; raw: string; text: string; owner?: string; due?: string; t?: number; done: boolean }
+export const todoKey = (sid: string, text: string): string => `${sid}|${text}`
+export const todosOf = (s: Session): Todo[] => (shownNotes(s)?.todos ?? []).map((i, n) => ({ sid: s.id, n, raw: s.notes!.todos[n].text, text: i.text, owner: i.owner, due: i.due, t: i.t, done: isDone(s, n) }))
 export const owners = (list: Todo[]): string[] => [...new Set(list.flatMap(t => (t.owner ?? '').split(/[、,，/和]/)).map(x => x.trim()).filter(x => x && !/^(说话人|未识别|对方)/.test(x)))].sort((a, b) => a.localeCompare(b, 'zh'))

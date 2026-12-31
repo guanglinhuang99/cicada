@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { clock, displayTitle, lengthText, pad, type Session } from '../core/models.ts'
 import { matches, terms } from '../core/search.ts'
-import { isDone } from '../core/todos.ts'
+import { moved } from '../core/series.ts'
+import { isDone, todoKey } from '../core/todos.ts'
 import { shown } from '../core/correction.ts'
 import { Icon, IconButton } from './bits.tsx'
 
@@ -35,7 +36,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, onAsk, p
       return lines.length || inNotes || displayTitle(s).toLowerCase().includes(q.toLowerCase()) ? [{ s, line: lines[0], count: lines.length }] : []
     })
   }, [q, app.snapshot()])
-  const left = useMemo(() => app.list.reduce((n, s) => n + (s.id === app.live?.id ? 0 : (s.notes?.todos ?? []).filter((_, i) => !isDone(s, i)).length), 0), [app.snapshot()])
+  const left = useMemo(() => { const on = moved(app.list); return app.list.reduce((n, s) => n + (s.id === app.live?.id ? 0 : (s.notes?.todos ?? []).filter((t, i) => !isDone(s, i) && !on.has(todoKey(s.id, t.text))).length), 0) }, [app.snapshot()])
   const now = new Date()
   const groups: [string, Session[]][] = []
   for (const s of app.list) { if (s.id === app.live?.id) continue; const g = group(s, now); if (groups.at(-1)?.[0] === g) groups.at(-1)![1].push(s); else groups.push([g, [s]]) }

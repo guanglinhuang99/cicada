@@ -4,6 +4,7 @@ import { docTitle, header, itemText, saysWho, type Scope } from './export.ts'
 import { bullet, factsOf, grid, outline } from './layout.ts'
 import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
 import { labels } from './speakers.ts'
+import { followText, FOLLOW_TITLE, shownFollow } from './series.ts'
 import { isDone } from './todos.ts'
 import { zip } from './zip.ts'
 
@@ -45,6 +46,7 @@ export function blocks(s: Session, scope: Scope = 'both'): Block[] {
   const formed = scope !== 'transcript' && n?.layout
   const out: Block[] = formed ? [{ kind: 'title', text: docTitle(s, n) }] : [{ kind: 'title', text: displayTitle(s) }, { kind: 'meta', text: header(s) }]
   if (n && scope !== 'transcript') out.push(...(formed ? layoutBlocks : noteBlocks)(n, i => isDone(s, i)))
+  if (n && scope !== 'transcript' && !formed && s.web?.follow?.items.length) out.push({ kind: 'h2', text: FOLLOW_TITLE }, ...shownFollow(s).map((i): Block => ({ kind: i.state === 'done' ? 'done' : 'todo', text: followText(i) })))
   if (scope === 'notes') return out
   if (n && scope === 'both') out.push({ kind: 'h1', text: '文字记录' })
   for (const l of s.lines) {

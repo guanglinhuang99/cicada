@@ -28,6 +28,7 @@ import { byRule, fill, prepare, type Found } from '../core/prep.ts'
 import { keysOf, lost, suggest, type Suggestion } from '../core/suggest.ts'
 import { carry } from '../core/todos.ts'
 import { answer, type Past, type Ref } from '../core/ask.ts'
+import { followed, leftOf, marked, prior, tickable, type Left } from '../core/series.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
@@ -45,6 +46,7 @@ export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
 
 const EDGE = 0.3
+const LAST = /上次|上期|上一次|前次|前期会议|督办/
 
 const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
 
@@ -464,7 +466,7 @@ export class App {
 
   async finish(id: string): Promise<void> {
     if (this.step(id) === 'review') return this.review(id)
-    if (this.step(id) !== 'notes') await this.run(id, signal => this.passes(id, signal))
+    if (this.step(id) !== 'notes' && this.step(id) !== 'follow') await this.run(id, signal => this.passes(id, signal))
     await this.settle(id)
   }
 
@@ -702,12 +704,15 @@ export class App {
 
   get ai(): boolean { return configured(this.settings.ai) }
 
-  ask(s: Session): Ask {
+  ask(s: Session, id?: string): Ask {
     const c = s.web?.context
     const lines = [recordName(s) && s.renamed ? `Meeting: ${s.title}` : '', c?.attendees ? `People invited (use these spellings; do not assume any of them spoke): ${c.attendees}` : '', c?.agenda ? `Agenda (what was planned, not what was said): ${c.agenda}` : '', c?.background ? `Background (context only, not part of the meeting): ${c.background.slice(0, 4000)}` : '']
     const words = [...(c?.words ?? []), ...this.vocabulary.promptLines()].slice(0, 200)
     if (words.length) lines.push(`The user's word list (spellings to use): ${words.join('; ')}`)
-    return { template: templateOf(s.notes?.template ?? this.settings.template, this.settings.templates), language: englishName(this.settings.notesLanguage), extra: this.settings.notesExtra, context: lines.filter(Boolean).join('\n') }
+    const template = templateOf(id ?? s.notes?.template ?? this.settings.template, this.settings.templates)
+    const left = template.layout?.parts.some(p => LAST.test(p.title + p.guide)) ? this.leftBefore(s) : []
+    if (left.length) lines.push(`Left open at the previous meeting (context for the part on earlier matters; write only what this transcript says about them): ${left.slice(0, 20).map(i => i.show).join('; ')}`)
+    return { template, language: englishName(this.settings.notesLanguage), extra: this.settings.notesExtra, context: lines.filter(Boolean).join('\n') }
   }
 
   private noting = new Map<string, Promise<void>>()
@@ -723,8 +728,7 @@ export class App {
     this.notesState.set(id, { state: 'updating' })
     this.changed()
     const p = navigator.locks.request(`cicada-notes-${id}`, async () => {
-      const ask = this.ask(s)
-      if (template) ask.template = templateOf(template, this.settings.templates)
+      const ask = this.ask(s, template)
       const old = s.notes
       if (mode === 'final') { this.plan(id, { step: 'notes', template: ask.template.id }); void this.saveNow(id) }
       const onDraft = (draft: Notes) => { this.notesState.set(id, { state: 'updating', draft }); this.changed() }
@@ -734,11 +738,12 @@ export class App {
         if (!n) throw new AiError('reply', 'AI 的回答不能用，已保留原来的纪要。')
         const now = this.get(id)?.notes
         if (now !== old && (mode === 'live' || now?.edited)) { this.notesState.delete(id); if (mode === 'final') this.plan(id); return }
-        this.mutate(id, x => ({ ...x, notes: n, web: { ...x.web, done: carry(x.web?.done, n.todos), pending: mode === 'final' ? undefined : x.web?.pending } }))
+        this.mutate(id, x => ({ ...x, notes: n, web: { ...x.web, done: carry(x.web?.done, tickable(n)), pending: mode !== 'final' ? x.web?.pending : prior(this.list, x) ? { step: 'follow' } : undefined } }))
         void this.saveNow(id)
         this.notesState.delete(id)
         this.failures = 0
         this.retries = 0
+        if (mode === 'final') { this.changed(); await this.catchUp(id) }
       } catch (e) {
         this.failures++
         const wait = mode === 'final' && away(e)
@@ -749,6 +754,43 @@ export class App {
     }).finally(() => { this.noting.delete(id); this.lastNotes = Date.now(); this.changed() })
     this.noting.set(id, p)
     return p
+  }
+
+  mark(sid: string, text: string, on: boolean): void {
+    for (const s of marked(this.list, sid, text, on)) { this.mutate(s.id, () => s); void this.saveNow(s.id) }
+  }
+
+  priorOf(s: Session): Session | undefined { return prior(this.list, s) }
+
+  leftBefore(s: Session): Left[] { const p = this.priorOf(s); return p ? leftOf(p) : [] }
+
+  async follow(id: string, after: string): Promise<void> {
+    for (const i of this.get(id)?.web?.follow?.items ?? []) if (i.state === 'done' && i.t !== undefined) this.mark(i.sid, i.text, false)
+    this.mutate(id, s => ({ ...s, web: { ...s.web, follow: undefined, context: { attendees: '', agenda: '', background: '', words: [], ...s.web?.context, after } } }))
+    await this.saveNow(id)
+    await navigator.locks.request(`cicada-notes-${id}`, () => this.catchUp(id))
+  }
+
+  catching = new Set<string>()
+  private async catchUp(id: string): Promise<void> {
+    const s = this.get(id)
+    const from = s && this.priorOf(s)
+    const wanted = (now?: Session) => now && from && this.priorOf(now)?.id === from.id
+    if (!s || !from || !this.ai || !s.lines.length) { if (this.step(id) === 'follow') this.plan(id); return }
+    const rest = s.web?.pending?.step === 'review' ? s.web.pending : undefined
+    if (!rest) this.plan(id, { step: 'follow' })
+    this.catching.add(id)
+    this.changed()
+    try {
+      const follow = await followed((system, user, o) => chat(this.settings.ai, system, user, { ...o, model: this.settings.ai.notesModel }), s, from, englishName(this.settings.notesLanguage))
+      if (!wanted(this.get(id))) return
+      this.mutate(id, x => ({ ...x, web: { ...x.web, follow: follow.items.length ? follow : undefined } }))
+      for (const i of follow.items) if (i.state === 'done') this.mark(i.sid, i.text, true)
+      this.plan(id, rest)
+    } catch (e) {
+      if (away(e)) this.later()
+      else { this.plan(id, rest); this.say(`没能核对「${displayTitle(from)}」留下的事：${(e as Error).message}`, { bad: true }) }
+    } finally { this.catching.delete(id); await this.saveNow(id); this.changed() }
   }
 
   private answers = new Map<string, AbortController>()
@@ -804,7 +846,8 @@ export class App {
     const { step, template } = this.get(id)?.web?.pending ?? {}
     if (!step || step === 'text') { await this.saveNow(id); return }
     const s = this.get(id)!
-    if (this.ai && s.lines.length && !s.notes?.edited && (this.settings.notesWhen !== 'off' || step === 'notes')) {
+    if (step === 'follow') await navigator.locks.request(`cicada-notes-${id}`, () => this.catchUp(id))
+    else if (this.ai && s.lines.length && !s.notes?.edited && (this.settings.notesWhen !== 'off' || step === 'notes')) {
       this.plan(id, { step: 'notes', template })
       await this.saveNow(id)
       if (labels(s).any) await this.guessNames(id)

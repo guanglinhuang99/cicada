@@ -24,9 +24,11 @@ export interface Notes {
   title?: string; summary: string; topics: NoteTopic[]; conclusions: NoteItem[]; todos: NoteItem[]; terms: NoteTerm[]
   sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string; edited?: boolean
 }
-export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
-export interface Pending { step: 'text' | 'voices' | 'notes' | 'review'; template?: string; after?: number }
-export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean }
+export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number; after?: string }
+export interface Followed { sid: string; text: string; show: string; owner?: string; due?: string; question?: boolean; state: 'done' | 'open' | 'silent'; note?: string; t?: number; same?: string }
+export interface Follow { from: string; at: string; title: string; items: Followed[] }
+export interface Pending { step: 'text' | 'voices' | 'notes' | 'follow' | 'review'; template?: string; after?: number }
+export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean; follow?: Follow }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes

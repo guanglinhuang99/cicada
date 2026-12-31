@@ -15,6 +15,8 @@ import { labels } from '../core/speakers.ts'
 import { active } from '../core/vocabulary.ts'
 import { Confirm, Icon, Modal, Pop, save, Segmented, Toggle } from './bits.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
+import { AfterModal, LeftList } from './Left.tsx'
+import { ready } from '../core/series.ts'
 import { NotesPanel } from './Notes.tsx'
 import { player } from './player.ts'
 import { SpreadList, useSpread } from './Spread.tsx'
@@ -140,6 +142,8 @@ function LiveSide({ live, hot, onSettings }: { live: Live; hot: string[]; onSett
   const heard = heardWords(live.session.lines, hot)
   const remote = live.has('remote')
   const mine = live.session.room ? '现场' : '我'
+  const left = app.leftBefore(live.session)
+  const [had] = useState(left.length > 0)
   return (
     <div className="live-side">
       <section className="card lanes">
@@ -148,6 +152,7 @@ function LiveSide({ live, hot, onSettings }: { live: Live; hot: string[]; onSett
         <div className="lane"><button type="button" className="pick" aria-label="选择麦克风" title={live.micLabel || '选择麦克风'} onClick={e => setMic(e.currentTarget.getBoundingClientRect())}><b>{mine}</b><Icon name="down" size={12} /></button><Wave read={() => loud(live, 'mic')} /><Toggle label="录我的麦克风" on={live.has('mic') && !live.lane('mic').muted} onChange={() => { if (live.has('mic')) live.mute('mic'); else void live.useMic(app.settings.micId).catch(app.fail) }} /></div>
       </section>
       <section className="card line wide-only"><b>边听边翻译</b><span className="grow" /><Toggle label="边听边翻译" on={app.settings.translate && app.canTranslate} onChange={v => { if (app.canTranslate) void app.setTranslate(v); else onSettings() }} /></section>
+      {(had || left.length > 0) && <section className="card before"><h3>上次留下的事</h3><LeftList items={left} /></section>}
       {hot.length > 0 && <section className="card heard"><h3>听到的热词</h3>{heard.length ? <div className="chips">{heard.map(w => <span className="chip hit" key={w}>{w}</span>)}</div> : <p className="help">还没有听到</p>}</section>}
       {mic && <MicMenu live={live} at={mic} onClose={() => setMic(undefined)} />}
     </div>
@@ -188,7 +193,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
   const app = useApp()
   const live = app.live?.id === s.id ? app.live : undefined
   const [menu, setMenu] = useState<{ kind: 'export' | 'more' | 'view'; at: DOMRect }>()
-  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio' | 'check'>()
+  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio' | 'check' | 'after'>()
   const [tab, setTab] = useState<'notes' | 'text'>('text')
   const [jump, setJump] = useState<{ t: number; n: number }>()
   const [full, setFull] = useState(false)
@@ -258,6 +263,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         {app.fixes.undoable(s.id) && <button type="button" onClick={act(() => app.undoFix(s.id))}>撤销上次改字</button>}
         <button type="button" disabled={!s.lines.length} onClick={act(() => setDialog('replace'))}>全文替换</button>
         {!live && <button type="button" disabled={!!running || !s.lines.length} onClick={act(() => setDialog('check'))}>{s.hasAudio ? '听录音核对' : '核对听不准的地方'}</button>}
+        {!live && app.ai && s.lines.length > 0 && app.list.some(x => x.startedAt < s.startedAt && ready(x)) && <button type="button" disabled={!!running || app.catching.has(s.id)} onClick={act(() => setDialog('after'))}>接着哪场会</button>}
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('again'))}>重新转写</button>}
         {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!running} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
         {!live && s.hasAudio && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
@@ -266,6 +272,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}
       </div></Pop>}
       {dialog === 'check' && <Checking s={s} onClose={() => setDialog(undefined)} />}
+      {dialog === 'after' && <AfterModal s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'again' && <Again s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'regroup' && <Regroup s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'replace' && <Replace s={s} onClose={() => setDialog(undefined)} />}

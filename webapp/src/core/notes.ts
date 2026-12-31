@@ -21,8 +21,10 @@ const DRAFT_EVERY = 200
 
 export interface Template { id: string; name: string; sections: string[]; rules: string; order?: string[]; custom?: boolean; layout?: Layout }
 
+export const OPEN_ITEMS = '遗留问题'
+
 export const TEMPLATES: Template[] = [
-  { id: 'cicada', name: '标准纪要', sections: [], rules: '' },
+  { id: 'cicada', name: '标准纪要', sections: [OPEN_ITEMS], rules: `- ${OPEN_ITEMS}: questions the meeting raised and left without an answer or decision, one short line each. Usually empty. Nothing that is already a to-do, a conclusion or a matter of course.`, order: ['#topics', '#conclusions', '#todos', OPEN_ITEMS, '#terms'] },
   {
     id: 'brief', name: '简洁纪要', sections: [],
     rules: '- This user wants short notes: at most 3 topics, at most 2 points per topic, no fishbone, at most 3 conclusions, only the to-dos that were clearly given to someone, at most 4 terms.',
@@ -48,7 +50,7 @@ export const templateOf = (id: string | undefined, custom: Template[] = []): Tem
 
 export function orderOf(n: Notes): string[] {
   const titles = (n.sections ?? []).map(s => s.title)
-  const own = TEMPLATES.find(t => t.id === n.template)?.order
+  const own = TEMPLATES.find(t => t.id === (n.template ?? 'cicada'))?.order
   if (own) return [...own, ...titles.filter(t => !own.includes(t))]
   return ['#topics', ...titles, '#conclusions', '#todos', '#terms']
 }

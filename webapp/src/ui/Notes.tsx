@@ -1,13 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../app/app.ts'
 import { clock, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
-import { orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
+import { OPEN_ITEMS, orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
 import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
-import { isDone, tick } from '../core/todos.ts'
+import { isDone } from '../core/todos.ts'
 import type { Swap } from '../core/spread.ts'
 import { Confirm, Icon, IconButton } from './bits.tsx'
 import { EditNotes } from './EditNotes.tsx'
 import { Asking } from './Asking.tsx'
+import { Followed } from './Left.tsx'
 import { Dial } from './motion.tsx'
 import { SpreadModal } from './Spread.tsx'
 import { LearnTemplate } from './Templates.tsx'
@@ -65,7 +66,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
   const [editing, setEditing] = useState<{ focus?: string }>()
   const [again, setAgain] = useState<string>()
   const [swaps, setSwaps] = useState<Swap[]>()
-  const mark = (i: number, on: boolean) => { app.mutate(s.id, x => tick(x, i, on)); void app.saveNow(s.id) }
+  const mark = (i: number, on: boolean) => { const text = s.notes?.todos[i]?.text; if (text !== undefined) app.mark(s.id, text, on) }
   const busy = st?.state === 'updating'
   const templates = [...TEMPLATES, ...app.settings.templates]
   const current = templateOf(s.notes?.template ?? app.settings.template, app.settings.templates)
@@ -98,9 +99,10 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
           if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} /> : null
           if (part === '#terms') return n.terms.length ? <section key={part}><h4>人名和术语</h4><dl>{n.terms.map(t => <div key={t.name}><dt>{t.name}</dt><dd>{t.note}{!app.vocabulary.find(t.name) && <button type="button" className="link" onClick={() => { app.vocabulary.add([{ word: t.name, heard: t.heard, source: 'notes', fixes: 0 }]); app.say(`已把「${t.name}」加进词库`) }}>加进词库</button>}</dd></div>)}</dl></section> : null
           const sec = n.sections?.find(x => x.title === part)
-          return sec && (sec.items.length || !draft) ? <Items key={part} title={part} items={sec.items} onJump={onJump} draft={!!draft} /> : null
+          return sec && (sec.items.length || (!draft && part !== OPEN_ITEMS)) ? <Items key={part} title={part} items={sec.items} onJump={onJump} draft={!!draft} /> : null
         })}
       </>}
+      <Followed s={s} onJump={onJump} onOpen={onOpen} />
       {again && <Confirm title="重新生成这份纪要？" text="你改过的内容会被新写的纪要替换，不能恢复。" action="重新生成" onClose={() => setAgain(undefined)} onYes={() => write(again)} />}
       {swaps && <SpreadModal s={s} swaps={swaps} onClose={() => setSwaps(undefined)} />}
       {learning && <LearnTemplate onClose={() => setLearning(false)} onUse={live || !s.lines.length ? undefined : go} />}

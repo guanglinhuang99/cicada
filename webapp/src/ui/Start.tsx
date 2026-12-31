@@ -6,10 +6,13 @@ import { has } from '../asr/modelstore.ts'
 import { LIVE, MODELS } from '../asr/catalog.ts'
 import { CaptureError, microphones, MAC_SOUND_SETTINGS, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
 import { readText, type Material } from '../core/materials.ts'
-import type { MeetingContext } from '../core/models.ts'
+import type { MeetingContext, Session } from '../core/models.ts'
 import { fill, type Found, type Form } from '../core/prep.ts'
 import { candidates, key } from '../core/vocabulary.ts'
 import { Icon, megabytes, pick, Segmented, Toggle } from './bits.tsx'
+import { previous, ready, seriesKey, leftOf } from '../core/series.ts'
+import { isRenamed } from '../core/models.ts'
+import { AfterSelect, LeftList } from './Left.tsx'
 import { Hero } from './Hero.tsx'
 
 type Mode = 'online' | 'room'
@@ -22,6 +25,8 @@ const SOURCES: [Source | 'none', string, string, string][] = [
 
 interface Props { onAudioCheck: () => void; onImport: (o: { context?: MeetingContext; title?: string }, then: (id: string) => void) => void; papers: File[]; onPapers: () => void }
 
+const seriesName = (s?: Session): string => (s && isRenamed(s) && seriesKey(s.title) ? s.title.replace(/[\s（(【[]*(?:\d{4}年)?\d{1,2}月\d{1,2}[日号][\s）)】\]]*/g, ' ').trim() : '')
+
 export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
   const app = useApp()
   const s = app.settings
@@ -33,6 +38,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
   const [reading, setReading] = useState(0)
   const [read, setRead] = useState('')
   const pending = useRef<Promise<Found>[]>([])
+  const [picked, setPicked] = useState<string>()
   const [skipped, setSkipped] = useState<string[]>([])
   const [typed, setTyped] = useState('')
   const [count, setCount] = useState('')
@@ -58,6 +64,16 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
     const t = setInterval(() => { if (app.down.length) void app.checkServices() }, 20000)
     return () => clearInterval(t)
   }, [s.engine, s.asrApi.baseUrl, s.ai.baseUrl])
+
+  const guess = previous(app.list, title)
+  const last = picked === undefined ? guess : picked ? app.get(picked) : undefined
+  const left = last ? leftOf(last) : []
+  const after = (id: string) => {
+    setPicked(id)
+    const to = app.get(id)
+    const own = picked && seriesName(app.get(picked)) === title
+    if (!title.trim() || own) put({ title: seriesName(to) })
+  }
 
   const found = [...candidates({ title, attendees, agenda, background }), ...maybe].filter((w, i, all) => all.findIndex(x => key(x) === key(w)) === i).filter(w => !words.some(x => key(x) === key(w)) && !skipped.includes(w) && !app.vocabulary.find(w)).slice(0, 16)
   const add = (list: string[]) => { const next = [...words]; for (const w of list.map(x => x.trim()).filter(x => x && x.length <= 40)) if (!next.some(x => key(x) === key(w))) next.push(w); put({ words: next }); void app.checkWords(next).catch(() => {}) }
@@ -86,7 +102,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
   }
   useEffect(() => { if (papers.length) { take(papers); onPapers() } }, [papers])
   const later = () => { const jobs = [...pending.current]; return (id: string) => { for (const p of jobs) void p.then(f => app.enrich(id, f)).catch(() => {}) } }
-  const context = (): MeetingContext => { const n = Number(count); return { attendees, agenda, background, words: typed.trim() ? [...words, ...typed.split(/[、,，;；\n]/).map(x => x.trim()).filter(Boolean)] : words, speakers: n >= 1 && n <= 20 ? Math.floor(n) : undefined } }
+  const context = (): MeetingContext => { const n = Number(count); return { attendees, agenda, background, words: typed.trim() ? [...words, ...typed.split(/[、,，;；\n]/).map(x => x.trim()).filter(Boolean)] : words, speakers: n >= 1 && n <= 20 ? Math.floor(n) : undefined, after: last?.id ?? picked } }
 
   const begin = async () => {
     setBusy(true)
@@ -124,6 +140,10 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         <button type="button" onClick={() => pick(MATERIALS, take, { multiple: true })}>选择文件</button>
         <button type="button" onClick={() => void paste()}>粘贴文字</button>
       </section>
+      {app.list.some(ready) && <section className="card last">
+        <div className="line"><b>接着上次的会</b><span className="grow" /><AfterSelect value={last?.id ?? ''} onChange={after} /></div>
+        {last && (left.length ? <LeftList key={last.id} items={left} /> : <p className="help">没有留下没做完的事</p>)}
+      </section>}
       <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="down" size={14} />会议信息<small>填了之后，人名和术语会听得更准</small></button>
       {open && <section className="card info">
         <label>名称<input value={title} onChange={e => put({ title: e.target.value })} placeholder="例如：三季度风险评审会" /></label>

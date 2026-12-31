@@ -4,6 +4,7 @@ import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
 import { bullet, factsOf, grid, outline } from './layout.ts'
 import { labels, type Labels } from './speakers.ts'
 import { isDone } from './todos.ts'
+import { followText, FOLLOW_TITLE, shownFollow } from './series.ts'
 
 export type Scope = 'notes' | 'transcript' | 'both'
 
@@ -104,6 +105,13 @@ export function notesMarkdown(n: Notes, done: (n: number) => boolean = () => fal
   return out
 }
 
+function followMarkdown(s: Session): string {
+  const items = shownFollow(s)
+  return items.length ? `### ${FOLLOW_TITLE}\n\n${items.map(i => `- ${i.state === 'done' ? '[x] ' : '[ ] '}${followText(i)}\n`).join('')}\n` : ''
+}
+
+const minutes = (s: Session, n: Notes): string => (n.layout ? layoutMarkdown(n, i => isDone(s, i)) : notesMarkdown(n, i => isDone(s, i)) + followMarkdown(s))
+
 export const saysWho = (s: Session, who: Labels): boolean => !s.sourceFile || who.any
 
 export function markdown(s: Session, scope: Scope = 'both'): string {
@@ -111,7 +119,7 @@ export function markdown(s: Session, scope: Scope = 'both'): string {
   const n = shownNotes(s)
   const formed = scope !== 'transcript' && n?.layout
   let out = formed ? `# ${docTitle(s, n)}\n\n` : `# ${displayTitle(s)}\n\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += (formed ? layoutMarkdown : notesMarkdown)(n, i => isDone(s, i)) + (scope === 'both' ? '## 文字记录\n\n' : '')
+  if (n && scope !== 'transcript') out += minutes(s, n) + (scope === 'both' ? '## 文字记录\n\n' : '')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)
@@ -125,7 +133,7 @@ export function txt(s: Session, scope: Scope = 'both'): string {
   const n = shownNotes(s)
   const formed = scope !== 'transcript' && n?.layout
   let out = formed ? `${docTitle(s, n)}\n\n` : `${displayTitle(s)}\n${header(s)}\n\n`
-  if (n && scope !== 'transcript') out += (formed ? layoutMarkdown : notesMarkdown)(n, i => isDone(s, i)).replace(/^\|(?: +\| +\||(?: --- \|)+)\n/gm, '').replace(/^\| (.*) \|$/gm, (_, r: string) => r.replace(/<br>/g, ' ').split(/ (?<!\\)\| /).join('　')).replace(/ {2}$/gm, '').replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- \[x\] /gm, '☑ ').replace(/^- /gm, '· ')
+  if (n && scope !== 'transcript') out += minutes(s, n).replace(/^\|(?: +\| +\||(?: --- \|)+)\n/gm, '').replace(/^\| (.*) \|$/gm, (_, r: string) => r.replace(/<br>/g, ' ').split(/ (?<!\\)\| /).join('　')).replace(/ {2}$/gm, '').replace(/^#+ /gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^- \[ \] /gm, '□ ').replace(/^- \[x\] /gm, '☑ ').replace(/^- /gm, '· ')
   if (scope === 'notes') return out
   for (const l of s.lines) {
     const text = shown(l)

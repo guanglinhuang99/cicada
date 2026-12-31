@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { displayTitle } from '../core/models.ts'
-import { owners, tick, todosOf, type Todo } from '../core/todos.ts'
+import { moved } from '../core/series.ts'
+import { owners, todoKey, todosOf, type Todo } from '../core/todos.ts'
 import { Icon, Segmented } from './bits.tsx'
 
 export function Todos({ onOpen }: { onOpen: (id: string, t?: number) => void }) {
@@ -9,11 +10,12 @@ export function Todos({ onOpen }: { onOpen: (id: string, t?: number) => void }) 
   const [show, setShow] = useState<'open' | 'done'>('open')
   const [who, setWho] = useState('')
   const [kept, setKept] = useState<Set<string>>(new Set())
-  const key = (t: Todo) => `${t.sid}|${t.text}`
-  const all = app.list.filter(s => s.id !== app.live?.id).map(s => ({ s, todos: todosOf(s) })).filter(g => g.todos.length)
+  const key = (t: Todo) => todoKey(t.sid, t.raw)
+  const on = moved(app.list)
+  const all = app.list.filter(s => s.id !== app.live?.id).map(s => ({ s, todos: todosOf(s).filter(t => !on.has(key(t))) })).filter(g => g.todos.length)
   const names = owners(all.flatMap(g => g.todos))
   const groups = all.map(g => ({ ...g, todos: g.todos.filter(t => (t.done === (show === 'done') || kept.has(key(t))) && (!who || t.owner?.includes(who))) })).filter(g => g.todos.length)
-  const mark = (t: Todo) => { setKept(new Set([...kept, key(t)])); app.mutate(t.sid, s => tick(s, t.n, !t.done)); void app.saveNow(t.sid) }
+  const mark = (t: Todo) => { setKept(new Set([...kept, key(t)])); app.mark(t.sid, t.raw, !t.done) }
   return <div className="scroll"><div className="todos">
     <header className="line"><h1>待办</h1><span className="grow" />
       {names.length > 1 && <select aria-label="负责人" value={who} onChange={e => setWho(e.target.value)}><option value="">所有人</option>{names.map(n => <option key={n}>{n}</option>)}</select>}

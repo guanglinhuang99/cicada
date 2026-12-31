@@ -48,7 +48,7 @@ export function applyEdit(base: Session, d: Draft): { notes: Notes; done?: strin
   const items = (name: string): NoteItem[] => (d.lists[name] ?? []).map(itemOf).filter(x => !!x)
   const done = new Set(base.web?.done)
   const kept: string[] = []
-  for (const e of d.lists[TODOS] ?? []) { const now = itemOf(e); if (now && e.was && done.has(e.was.text)) kept.push(now.text) }
+  for (const e of Object.values(d.lists).flat()) { const now = itemOf(e); if (now && e.was && done.has(e.was.text)) kept.push(now.text) }
   const names = n.layout ? n.layout.parts.filter(p => !p.todo).map(p => p.title) : (n.sections ?? []).map(s => s.title)
   const topics = d.topics.map((t): NoteTopic | undefined => {
     const points = t.points.map(p => ({ ...p, text: p.text.trim() })).filter(p => p.text)
