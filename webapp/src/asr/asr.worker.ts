@@ -6,7 +6,7 @@ import { read } from './modelstore.ts'
 import { FileSession, LiveSession } from './session.ts'
 import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
 import type { AsrEvent, Word } from './types.ts'
-import { Vad } from './vad.ts'
+import { PASSAGE, SENTENCE, Vad } from './vad.ts'
 import type { Parts } from './xasr.ts'
 
 export type Kind = 'live' | 'full'
@@ -56,7 +56,7 @@ async function listen(): Promise<Vad> {
     if (!r.ok) throw new Error('网页文件没有下载完整，请刷新后重试')
     ears = await open(new Uint8Array(await r.arrayBuffer()))
   }
-  return new Vad(ort, ears)
+  return new Vad(ort, ears, SENTENCE)
 }
 
 async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Promise<unknown> {
@@ -141,7 +141,7 @@ async function serve(m: Request): Promise<unknown> {
     }
     case 'file-open': {
       const parts = await load('full')
-      file = new FileSession(ort, parts, new Hotwords(m.phrases, m.score, parts.tokens), new Vad(ort, parts.vad!))
+      file = new FileSession(ort, parts, new Hotwords(m.phrases, m.score, parts.tokens), new Vad(ort, parts.vad!, PASSAGE))
       return
     }
     case 'file-push': if (!file) throw new Error('没有打开的录音'); return file.push(m.pcm)

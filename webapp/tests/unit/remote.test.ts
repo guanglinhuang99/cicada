@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asrConfig, restore } from '../../src/app/settings.ts'
 import { Draft } from '../../src/asr/draft.ts'
 import { Hotwords } from '../../src/asr/hotwords.ts'
@@ -37,8 +37,7 @@ describe('在服务器上识别', () => {
     await s.push(new Float32Array(32000))
     expect(s.heard).toBe(11)
     await s.push(new Float32Array(32000))
-    await new Promise(ok => setTimeout(ok, 30))
-    expect(texts(got)).toEqual(['第甲句。', '第乙句。'])
+    await vi.waitFor(() => expect(texts(got)).toEqual(['第甲句。', '第乙句。']))
     expect(s.heard).toBe(14)
     await s.finish()
     expect(texts(got)).toEqual(['第甲句。', '第乙句。', '第丙句。'])

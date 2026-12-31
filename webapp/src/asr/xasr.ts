@@ -7,6 +7,7 @@ export interface Parts { encoder: InferenceSession; decoder: InferenceSession; j
 export interface Heard { id: number; at: number }
 
 const BEAM = 4
+const SKIP = 0.5
 export const STEP = 0.04
 const DIM = 512
 const LEFT = 120
@@ -105,7 +106,7 @@ export class Search {
       const leave = this.words.leave(h.state)
       for (let k = 0; k < V; k++) {
         const quiet = k === 0 || !this.parts.tokens[k]?.plain
-        offer(zero + logit[base + k] + (quiet ? 0 : steps.get(k)?.bonus ?? leave), i, k)
+        offer(zero + logit[base + k] - (k === 0 ? SKIP : 0) + (quiet ? 0 : steps.get(k)?.bonus ?? leave), i, k)
       }
     }
     const next = new Map<string, Hyp>()

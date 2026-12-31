@@ -6,17 +6,19 @@ const CONTEXT = 64
 const RATE = 16000
 const ON = 0.2
 const OFF = 0.1
-const SILENCE = 0.6
 const PAD = 0.5
-const LONGEST = 20
-const EAGER = 12
 const SHORT = 0.15
+
+export interface Cut { silence: number; eager: number; longest: number }
+export const SENTENCE: Cut = { silence: 0.6, eager: 12, longest: 20 }
+export const PASSAGE: Cut = { silence: 3, eager: 20, longest: 30 }
 
 export interface Speech { pcm: Float32Array; at: number }
 
 export class Vad {
   private ort: Ort
   private model: InferenceSession
+  private cut: Cut
   private state = new Float32Array(256)
   private context = new Float32Array(CONTEXT)
   private rest = new Float32Array(0)
@@ -26,7 +28,7 @@ export class Vad {
   private from = -1
   private last = -1
 
-  constructor(ort: Ort, model: InferenceSession) { this.ort = ort; this.model = model }
+  constructor(ort: Ort, model: InferenceSession, cut: Cut) { this.ort = ort; this.model = model; this.cut = cut }
 
   private async chance(x: Float32Array): Promise<number> {
     const input = new Float32Array(CONTEXT + HOP)
@@ -67,7 +69,7 @@ export class Vad {
       if (p >= OFF) this.last = i
       const quiet = i - this.last
       const long = i - this.from
-      if (quiet >= frames(SILENCE) || (long > frames(EAGER) && quiet >= frames(0.2)) || long > frames(LONGEST)) {
+      if (quiet >= frames(this.cut.silence) || (long > frames(this.cut.eager) && quiet >= frames(0.2)) || long > frames(this.cut.longest)) {
         if (this.last - this.from >= frames(SHORT)) out.push(this.slice(this.from - pad, Math.min(i + 1, this.last + 1 + pad)))
         this.forget(this.last + 1)
         this.from = -1
