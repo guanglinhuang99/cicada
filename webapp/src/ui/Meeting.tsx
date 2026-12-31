@@ -1,3 +1,4 @@
+import { Checking } from './Checking.tsx'
 import { Speakers } from './Speakers.tsx'
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useApp, type App } from '../app/app.ts'
@@ -187,7 +188,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
   const app = useApp()
   const live = app.live?.id === s.id ? app.live : undefined
   const [menu, setMenu] = useState<{ kind: 'export' | 'more' | 'view'; at: DOMRect }>()
-  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio'>()
+  const [dialog, setDialog] = useState<'again' | 'delete' | 'regroup' | 'replace' | 'audio' | 'check'>()
   const [tab, setTab] = useState<'notes' | 'text'>('text')
   const [jump, setJump] = useState<{ t: number; n: number }>()
   const [full, setFull] = useState(false)
@@ -231,7 +232,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
-            <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} /></div>
+            <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} onCheck={() => setDialog('check')} /></div>
             <div className="notes-inline"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></div>
           </div></div></div>
         </div>
@@ -256,6 +257,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
       {menu?.kind === 'more' && <Pop at={menu.at} label="更多" onClose={() => setMenu(undefined)}><div className="menu">
         {app.fixes.undoable(s.id) && <button type="button" onClick={act(() => app.undoFix(s.id))}>撤销上次改字</button>}
         <button type="button" disabled={!s.lines.length} onClick={act(() => setDialog('replace'))}>全文替换</button>
+        {!live && <button type="button" disabled={!!running || !s.lines.length} onClick={act(() => setDialog('check'))}>{s.hasAudio ? '听录音核对' : '核对听不准的地方'}</button>}
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('again'))}>重新转写</button>}
         {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!running} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
         {!live && s.hasAudio && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
@@ -263,6 +265,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('audio'))}>只删录音</button>}
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}
       </div></Pop>}
+      {dialog === 'check' && <Checking s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'again' && <Again s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'regroup' && <Regroup s={s} onClose={() => setDialog(undefined)} />}
       {dialog === 'replace' && <Replace s={s} onClose={() => setDialog(undefined)} />}

@@ -1,5 +1,6 @@
 import type { Line, LineFix, Notes, Session } from './models.ts'
 import { applied, apply, core, decide, findWord, homophones, isTranslation, label, merge, shown, touchesFacts, userEdit, type Edit } from './correction.ts'
+import { reviewNotes } from './review.ts'
 import { mapNotes, places, replaced, swapsOf, type Pick, type Swap } from './spread.ts'
 import { active, learnable, type Vocabulary, type Term } from './vocabulary.ts'
 
@@ -86,6 +87,17 @@ export class Fixes {
     const change = new Map(touched.map(l => [l.id, l.fixes!.map(f => (f.ask && !f.review && keyOf(f) === k ? (yes ? { from: f.from, to: f.to, user: true } : { from: f.from, to: f.to, off: true }) : f))]))
     for (const l of others) change.set(l.id, this.known(l.src, l.fixes))
     return { lines: this.with(s, change), say: yes ? `已改 ${from} → ${to}，记进词库` : `这场不再问 ${from}` }
+  }
+
+  settleCheck(s: Session, fix: LineFix, to?: string): { lines: Line[]; notes?: Notes; say: string } {
+    if (!fix.review) return this.answer(s, fix, to !== undefined)
+    const l = s.lines.find(x => x.fixes?.includes(fix))
+    if (!l) return { lines: s.lines, say: '' }
+    const now: LineFix = { from: fix.from, to: to ?? fix.to, review: true, ...(to === undefined ? { off: true } : { user: true }) }
+    const lines = this.with(s, new Map([[l.id, l.fixes!.map(f => (f === fix ? now : f))]]))
+    const notes = s.notes && to !== undefined ? reviewNotes(s.notes, lines) : undefined
+    this.remember(s, [l.id], { notes: notes && [s.notes!, notes], done: s.web?.done })
+    return { lines, notes, say: '' }
   }
 
   revert(s: Session, id: string, fix: LineFix): { lines: Line[]; say: string } {

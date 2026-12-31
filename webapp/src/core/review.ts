@@ -4,7 +4,7 @@ import type { Line, LineFix, Notes } from './models.ts'
 import { mapNotes, places, replaced } from './spread.ts'
 import { isCjk } from './text.ts'
 
-export interface Doubt { start: number; end: number; first: string; second: string }
+export interface Doubt { start: number; end: number; first: string; second: string; third?: string }
 
 interface Unit { key: string; start: number; end: number }
 
@@ -113,19 +113,27 @@ export const agreed = (list: Doubt[], src: string, again: string): Doubt[] => {
   return list.filter(d => found.some(f => f.start === d.start && f.end === d.end && keys(f.second) === keys(d.second)))
 }
 
+const SMALL = /^[的得地了着过就也还都是那这个一有在我你他她它们吧呢啊嘛么不没会要说到去来对然后所以但因为而且和跟与及或把被给让]*$/
+
+export function unsure(list: Doubt[], src: string, again: string): Doubt[] {
+  const found = doubts(src, again)
+  return list.flatMap(d => {
+    if ((SMALL.test(d.first) && SMALL.test(d.second)) || agreed([d], src, again).length) return []
+    const f = found.find(x => (x.start < d.end && x.end > d.start) || (x.start === x.end && x.start >= d.start && x.start <= d.end))
+    if (!f) return []
+    const third = f.start >= d.start && f.end <= d.end ? src.slice(d.start, f.start) + f.second + src.slice(f.end, d.end) : ''
+    return [{ ...d, third: keys(third) && keys(third) !== keys(d.first) ? third : '' }]
+  })
+}
+
 function reviewFix(src: string, d: Doubt): LineFix {
   let { start, end } = d
   while (src.indexOf(src.slice(start, end)) !== start && start > 0) start--
   const from = src.slice(start, end)
-  const to = src.slice(start, d.start) + d.second + src.slice(d.end, end)
+  const whole = (x: string) => src.slice(start, d.start) + x + src.slice(d.end, end)
+  const to = whole(d.second)
+  if (d.third !== undefined) return { from, to: d.third ? whole(d.third) : to, ask: true, review: true, also: d.third ? to : '' }
   return touchesFacts(from, to) ? { from, to, ask: true, review: true } : { from, to, review: true }
-}
-
-export function around(src: string, f: LineFix): [string, string] {
-  const at = src.indexOf(f.from)
-  const before = src.slice(Math.max(0, at - 3), at).match(/[\p{L}\p{N}]*$/u)![0]
-  const after = src.slice(at + f.from.length, at + f.from.length + 3).match(/^[\p{L}\p{N}]*/u)![0]
-  return [before + f.from + after, before + f.to + after]
 }
 
 export function reviewed(l: Line, list: Doubt[]): Line {

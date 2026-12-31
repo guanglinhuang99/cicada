@@ -18,9 +18,13 @@ import { englishName, lineLang } from '../core/text.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
-import { agreed, reviewCount, reviewed, reviewNotes, slower, worth } from '../core/review.ts'
+import { confirmed, type Check } from '../core/checks.ts'
+import { spotsOf } from '../core/spread.ts'
+import { agreed, reviewCount, reviewed, reviewNotes, slower, unsure, worth } from '../core/review.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
+import type { Material } from '../core/materials.ts'
+import { byRule, fill, prepare, type Found } from '../core/prep.ts'
 import { keysOf, lost, suggest, type Suggestion } from '../core/suggest.ts'
 import { carry } from '../core/todos.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
@@ -149,6 +153,19 @@ export class App {
     const put = (skippedWords: string[]) => { this.set({ skippedWords }); this.think() }
     put([...old, ...x.keys])
     this.say(`以后不再问「${x.word}」`, { undo: () => put(old) })
+  }
+
+  async prepare(all: Material[]): Promise<Found> {
+    if (!this.ai) return byRule(all)
+    try { return await prepare((system, user, o) => chat(this.settings.ai, system, user, o), all) } catch { return byRule(all) }
+  }
+
+  enrich(id: string, found: Found): void {
+    const s = this.get(id)
+    if (!s) return
+    const { title, ...context } = fill({ title: s.renamed ? s.title : '', attendees: '', agenda: '', background: '', words: [], ...s.web?.context }, found)
+    this.mutate(id, x => ({ ...x, ...(title ? { title, renamed: true } : {}), web: { ...x.web, context: { ...x.web?.context, ...context } } }))
+    if (this.live?.id === id) this.live.words()
   }
 
   private async packText(file: string): Promise<Response | undefined> {
@@ -495,7 +512,7 @@ export class App {
     }
     if (!lines.length && s.lines.length) throw new Error('这段录音里没有听到说话声。')
     const settled = lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t)
-    await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, pending: { step: 'voices' } } }), words, {})
+    await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, checked: undefined, pending: { step: 'voices' } } }), words, {})
     this.stopTranslating(id)
     this.notesState.delete(id)
     if (!lines.length) this.say('这段录音里没有听到说话声')
@@ -809,7 +826,8 @@ export class App {
         const track: Track = l.speaker === 'me' ? 'mic' : this.voiceTrack(s)
         const cut = () => reader.slice(track, words[line][0].start - EDGE, words[line].at(-1)!.end + EDGE)
         const doubts = worth(l, await hear(ear, await cut()), phrases)
-        const sure = doubts.length ? agreed(doubts, l.src, await hear(main, slower(await cut()))) : []
+        const again = doubts.length ? await hear(main, slower(await cut())) : ''
+        const sure = doubts.length ? [...agreed(doubts, l.src, again), ...unsure(doubts, l.src, again)] : []
         const now = this.get(id)?.lines
         if (sure.length && now) this.rewrite(id, now.map(x => (x.id === line && x.src === l.src && x.fixes === l.fixes ? reviewed(x, sure) : x)))
       }
@@ -987,6 +1005,28 @@ export class App {
   applyFixes(id: string, r: { lines: Line[]; say?: string }): void {
     this.rewrite(id, r.lines)
     this.say(r.say ?? '', { undo: () => this.undoFix(id) })
+  }
+
+  check(id: string, c: Check, to?: string): (() => void) | undefined {
+    const s = this.get(id)
+    const l = s?.lines.find(x => x.id === c.line)
+    if (!s || !l) return
+    if (c.fix && (to === undefined || c.other.includes(to))) {
+      const r = this.fixes.settleCheck(s, c.fix, to)
+      this.rewrite(id, r.lines, r.notes, s.web?.done)
+      return () => this.undoFix(id)
+    }
+    if (to === undefined) {
+      this.updateLine(id, l.id, x => confirmed(x, c))
+      return () => this.updateLine(id, l.id, x => ({ ...x, sure: l.sure }))
+    }
+    const text = shown(l)
+    const edited = text.slice(0, c.start) + to + text.slice(c.end)
+    const picks = this.fixes.swaps(s, l.id, edited).flatMap(w => spotsOf(s, w, { words: this.fixes.words(), text: x => (x.id === l.id ? edited : shown(x)) }).filter(x => x.on || (x.kind === 'notes' && !s.lines.some(o => o.id !== l.id && shown(o).includes(w.from)))).map(x => ({ sid: id, line: x.line, where: x.kind === 'notes' ? 'notes' as const : undefined, from: x.wrong, to: w.to })))
+    const r = this.fixes.correct([s], { edit: { sid: id, id: l.id, text: edited }, picks, learn: [] }).changes.get(id)
+    if (!r) return
+    this.rewrite(id, r.lines, r.notes, r.done)
+    return () => this.undoFix(id)
   }
 
   correct(id: string, o: Parameters<Fixes['correct']>[1]): void {

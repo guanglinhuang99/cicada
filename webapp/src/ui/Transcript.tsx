@@ -2,7 +2,7 @@ import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncEx
 import { app, useApp } from '../app/app.ts'
 import { clock, type Line, type LineFix, type Session, type Track } from '../core/models.ts'
 import { apply, applied, core, label as fixLabel, shown } from '../core/correction.ts'
-import { around } from '../core/review.ts'
+import { mostDoubtful } from '../core/checks.ts'
 import { labels } from '../core/speakers.ts'
 import { speakers, whoOf, type Who } from '../core/faces.ts'
 import { lineHits } from '../core/heard.ts'
@@ -78,7 +78,7 @@ const LineView = memo(function LineView({ sid, line, face, name, number, head, s
 
 const GAP = 20
 
-export function Transcript({ s, query, hot, jump }: { s: Session; query: string; hot: string[]; jump?: { t: number; n: number } }) {
+export function Transcript({ s, query, hot, jump, onCheck }: { onCheck: () => void; s: Session; query: string; hot: string[]; jump?: { t: number; n: number } }) {
   const app = useApp()
   useSyncExternalStore(player.subscribe, player.snapshot)
   const live = app.live?.id === s.id ? app.live : undefined
@@ -96,7 +96,8 @@ export function Transcript({ s, query, hot, jump }: { s: Session; query: string;
   const find = useMemo(() => terms(query, s.notes?.terms), [query, s.notes])
   const now = player.id === s.id && (player.playing || player.time > 0) ? player.time : -1
   const at = now >= 0 ? s.lines.findLastIndex(l => l.t <= now + 0.05) : -1
-  const asking = app.fixes.pending(s)[0]
+  const asking = live && app.fixes.pending(s)[0]
+  const unsure = !live && !app.jobs.has(s.id) && !s.web?.checked ? mostDoubtful(s).length : 0
   const partials = live ? (['remote', 'mic'] as Track[]).map(t => ({ t, text: live.partial(t), start: live.lane(t).at })).filter(p => p.text && (p.t === 'mic' ? seen('me') : !chosen.length || chosen.some(w => w !== 'me'))).sort((a, b) => a.start - b.start) : []
   const scroller = () => box.current?.closest<HTMLElement>('.scroll')
 
@@ -147,8 +148,9 @@ export function Transcript({ s, query, hot, jump }: { s: Session; query: string;
           </span>
         })}
       </div>}
-      {asking && (() => { const [a, b] = asking.fix.review ? around(asking.line.src, asking.fix) : core(asking.fix.from, asking.fix.to); return <div className="asking"><p>「{a}」是不是「{b}」？{asking.count > 1 && <small>共 {asking.count} 处</small>}</p><button type="button" className="time" disabled={!s.hasAudio || !!live} title="从这里播放" onClick={() => void player.play(s.id, asking.line.t)}>{clock(asking.line.t)}</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, true))}>是，改掉</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, false))}>不是</button></div> })()}
-      {!asking && !live && !app.jobs.has(s.id) && <Suggested list={app.suggestions.filter(x => x.meetings.includes(s.id)).slice(0, 1)} />}
+      {asking && (() => { const [a, b] = core(asking.fix.from, asking.fix.to); return <div className="asking"><p>「{a}」是不是「{b}」？{asking.count > 1 && <small>共 {asking.count} 处</small>}</p><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, true))}>是，改掉</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, false))}>不是</button></div> })()}
+      {unsure > 0 && <div className="asking"><p>有 {unsure} 处可能听错</p><button type="button" onClick={onCheck}>{s.hasAudio ? '听录音核对' : '核对'}</button><button type="button" onClick={() => app.mutate(s.id, x => ({ ...x, web: { ...x.web, checked: true } }))}>不用</button></div>}
+      {!unsure && !live && !app.jobs.has(s.id) && <Suggested list={app.suggestions.filter(x => x.meetings.includes(s.id)).slice(0, 1)} />}
       {list.map((l, i) => {
         const p = list[i - 1]
         const head = !p || p.speaker !== l.speaker || p.voice !== l.voice || l.t - p.t > GAP

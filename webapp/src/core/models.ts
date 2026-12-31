@@ -1,9 +1,9 @@
 import { arr, bool, num, obj, objs, str, strs, writeJson, type Obj } from './json.ts'
 
-export interface LineFix { from: string; to: string; ask?: boolean; off?: boolean; user?: boolean; review?: boolean }
+export interface LineFix { from: string; to: string; ask?: boolean; off?: boolean; user?: boolean; review?: boolean; also?: string }
 export interface Line {
   id: string; t: number; speaker: 'them' | 'me'; src: string; dst?: string; rough?: boolean
-  srcLang: string; dstLang: string; voice?: number; via?: string; fixes?: LineFix[]
+  srcLang: string; dstLang: string; voice?: number; via?: string; fixes?: LineFix[]; sure?: string[]
 }
 export interface VoiceGuess { name: string; evidence: string }
 export interface VoiceProfileRef { id: string; name: string; similarity: number }
@@ -26,7 +26,7 @@ export interface Notes {
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
 export interface Pending { step: 'text' | 'voices' | 'notes' | 'review'; template?: string; after?: number }
-export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending }
+export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes
@@ -39,13 +39,13 @@ export const emptyNotes = (): Notes => ({ summary: '', topics: [], conclusions: 
 export const notesEmpty = (n?: Notes): boolean => !n || (!n.edited && !n.summary && !n.topics.length)
 export const iso = (d: Date): string => d.toISOString().replace(/\.\d+Z$/, 'Z')
 
-const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?? '', ask: bool(o.ask), off: bool(o.off), user: bool(o.user), review: bool(o.review) })
+const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?? '', ask: bool(o.ask), off: bool(o.off), user: bool(o.user), review: bool(o.review), also: str(o.also) })
 
 function readLine(o: Obj): Line {
   const fixes = objs(o.fixes).map(readFix)
   return {
     id: str(o.id) ?? '', t: num(o.t) ?? 0, speaker: o.speaker === 'me' ? 'me' : 'them', src: str(o.src) ?? '', dst: str(o.dst), rough: bool(o.rough),
-    srcLang: str(o.srcLang) ?? '', dstLang: str(o.dstLang) ?? '', voice: num(o.voice), via: str(o.via), fixes: fixes.length ? fixes : undefined,
+    srcLang: str(o.srcLang) ?? '', dstLang: str(o.dstLang) ?? '', voice: num(o.voice), via: str(o.via), fixes: fixes.length ? fixes : undefined, sure: Array.isArray(o.sure) ? strs(o.sure) : undefined,
   }
 }
 

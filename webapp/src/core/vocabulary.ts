@@ -185,7 +185,7 @@ const SURNAMES = '赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许�
 export function candidates(ctx: { title?: string; attendees?: string; agenda?: string; background?: string }): string[] {
   const out: string[] = []
   const add = (w: string) => { const s = w.trim(); if (s.length >= 2 && s.length <= 20 && !out.some(x => key(x) === key(s))) out.push(s) }
-  for (const p of (ctx.attendees ?? '').split(/[\s、,，;；\n]+/)) add(p.replace(/[（(].*$/, '').replace(/(先生|女士|老师|经理|总监|总经理|总|主任|博士)$/, m => (p.length - m.length >= 2 ? '' : m)))
+  for (const p of (ctx.attendees ?? '').split(/[、,，;；\n]+|\s+(?![A-Za-z])|(?<![A-Za-z.])\s+/)) add(p.replace(/[（(].*$/, '').replace(/(先生|女士|老师|经理|总监|总经理|总|主任|博士)$/, m => (p.length - m.length >= 2 ? '' : m)))
   const text = [ctx.title, ctx.agenda, ctx.background].filter(Boolean).join('\n')
   for (const m of text.matchAll(/[《“"「【]([^》”"」】\n]{2,20})[》”"」】]/g)) add(m[1])
   for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)*(?: (?:[IVX]+|[0-9]+)\b)?/g)) if (/[A-Z].*[A-Z0-9]|[a-z][A-Z]|[A-Z][a-z]{3,}/.test(m[0])) add(m[0])
