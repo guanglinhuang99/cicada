@@ -72,7 +72,7 @@ export function applyEdit(base: Session, d: Draft): { notes: Notes; done?: strin
     const title = t.title.trim()
     if (!title && !t.summary.trim() && !points.length) return undefined
     const branches = t.fishbone?.branches.filter(b => b.label.trim() || b.detail.trim())
-    return { start: t.was?.start ?? d.topics.slice(0, d.topics.indexOf(t)).findLast(x => x.was)?.was?.start ?? base.lines[0]?.t ?? 0, title, summary: t.summary.trim(), points: points.map(p => p.text), pointTimes: points.some(p => p.t !== null) ? points.map(p => p.t) : undefined, fishbone: t.fishbone && branches?.length ? { ...t.fishbone, branches } : undefined }
+    return { start: t.was?.start ?? d.topics.slice(0, d.topics.indexOf(t)).findLast(x => x.was)?.was?.start ?? base.lines[0]?.t ?? 0, title, summary: t.summary.trim(), points: points.map(p => p.text), pointTimes: points.some(p => p.t !== null) ? points.map(p => p.t) : undefined, fishbone: t.fishbone && branches?.length ? { question: t.fishbone.question.trim(), branches } : undefined }
   }).filter(x => !!x)
   return {
     notes: {

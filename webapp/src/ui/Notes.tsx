@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../app/app.ts'
-import { clock, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
+import { clock, type Fishbone, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
 import { OPEN_ITEMS, orderOf, shortenedTitle, shownNotes, templateOf, TEMPLATES } from '../core/notes.ts'
 import { BLANK, bullet, factsOf, outline } from '../core/layout.ts'
 import { isDone } from '../core/todos.ts'
@@ -16,8 +16,13 @@ import { LearnTemplate } from './Templates.tsx'
 const NUMBER = /((?<![A-Za-z])[0-9０-９][0-9０-９,.，]*(?:\s?(?:%|％|亿元|万元|亿|万|元|个百分点|BP|bp|倍|天|个月|年|月|日))*)/g
 const Rich = ({ text }: { text: string }) => <>{text.split(NUMBER).map((p, i) => (i % 2 ? <b className="num" key={i}>{p}</b> : p))}</>
 
-function Topic({ t, n, last, onJump }: { t: NoteTopic; n: number; last: boolean; onJump: (t: number) => void }) {
-  const [open, setOpen] = useState(last)
+const Fish = ({ f, draft, onJump }: { f: Fishbone; draft?: boolean; onJump: (t: number) => void }) => <figure className="fish" aria-label={`鱼骨图：${f.question || '为什么'}`}>
+  <figcaption>{f.question || '为什么'}</figcaption>
+  <ul>{f.branches.map((b, i) => <li key={i} className={!b.support && !draft ? 'thin' : ''}><Said t={b.t} weak={!b.support && !draft} onJump={onJump}><b>{b.label}</b>{b.detail && <span><Rich text={b.detail} /></span>}</Said></li>)}</ul>
+</figure>
+
+function Topic({ t, n, last, draft, onJump }: { t: NoteTopic; n: number; last: boolean; draft?: boolean; onJump: (t: number) => void }) {
+  const [open, setOpen] = useState(last || !!t.fishbone)
   const more = t.points.length > 0 || t.fishbone
   return (
     <li className="topic">
@@ -26,7 +31,7 @@ function Topic({ t, n, last, onJump }: { t: NoteTopic; n: number; last: boolean;
       {t.summary && <p><Rich text={t.summary} /></p>}
       {open && <>
         {t.points.length > 0 && <ul>{t.points.map((p, i) => <li key={i}><Said t={t.pointTimes?.[i] ?? undefined} onJump={onJump}><Rich text={p} /></Said></li>)}</ul>}
-        {t.fishbone && <div className="bone"><h5>{t.fishbone.question || '为什么'}</h5>{t.fishbone.branches.map((b, i) => <Said key={i} t={b.t} onJump={onJump}><b>{b.label}</b><span><Rich text={b.detail} /></span></Said>)}</div>}
+        {t.fishbone && <Fish f={t.fishbone} draft={draft} onJump={onJump} />}
       </>}
     </li>
   )
@@ -94,7 +99,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
       {n && !n.layout && <>
         {n.summary && <p className="summary"><Rich text={n.summary} /></p>}
         {orderOf(n).map(part => {
-          if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={`${i}${draft ? '' : t.title}`} t={t} n={i + 1} last={!!draft || i === n.topics.length - 1} onJump={onJump} />)}</ol></section> : null
+          if (part === '#topics') return n.topics.length ? <section key={part}><h4>议题</h4><ol className="topics">{n.topics.map((t, i) => <Topic key={`${i}${draft ? '' : t.title}`} t={t} n={i + 1} last={!!draft || i === n.topics.length - 1} draft={!!draft} onJump={onJump} />)}</ol></section> : null
           if (part === '#conclusions') return n.conclusions.length ? <Items key={part} title="结论" items={n.conclusions} onJump={onJump} box draft={!!draft} /> : null
           if (part === '#todos') return n.todos.length ? <Items key={part} title="待办" items={n.todos} onJump={onJump} box done={i => isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} /> : null
           if (part === '#terms') return n.terms.length ? <section key={part}><h4>人名和术语</h4><dl>{n.terms.map(t => <div key={t.name}><dt>{t.name}</dt><dd>{t.note}{!app.vocabulary.find(t.name) && <button type="button" className="link" onClick={() => { app.vocabulary.add([{ word: t.name, heard: t.heard, source: 'notes', fixes: 0 }]); app.say(`已把「${t.name}」加进词库`) }}>加进词库</button>}</dd></div>)}</dl></section> : null

@@ -68,3 +68,21 @@ test('导出 Word 和网页文件', () => {
   expect(new TextDecoder().decode(docx(s, 'notes'))).not.toContain('One &amp; two.')
   expect(html(s, 'transcript')).not.toContain('暂停新增')
 })
+
+test('原因分析画成鱼骨图，导出的 Word 和网页文件也带着', () => {
+  const branches = [{ label: '接口', detail: '对方 <改> 了格式', t: 12, support: 1 }, { label: '人手', detail: '', support: 0 }, { label: '测试', detail: '只测了一半', support: 1 }]
+  const s: Session = {
+    id: 'a', title: '复盘', startedAt: '2026-11-06T06:00:00Z', hasAudio: false, lines: [],
+    notes: { summary: '复盘。', topics: [{ start: 12, title: '延期', summary: '', points: [], fishbone: { question: '为什么延期', branches } }], conclusions: [], todos: [], terms: [], covered: 0, final: true },
+  }
+  const page = html(s)
+  expect(page).toContain('<figcaption>为什么延期</figcaption><ul><li><b>接口</b><span>对方 &lt;改&gt; 了格式</span></li><li><b>人手</b></li>')
+  const file = new TextDecoder().decode(docx(s))
+  const table = file.slice(file.indexOf('<w:tbl>'), file.indexOf('</w:tbl>'))
+  expect(table).toContain('<w:tblCellMar>')
+  expect(table.match(/<w:tr>/g)).toHaveLength(5)
+  expect(table.match(/<w:bottom w:val="single" w:sz="12"/g)).toHaveLength(3)
+  for (const t of ['为什么延期', '接口', '对方 &lt;改&gt; 了格式', '人手', '测试']) expect(table).toContain(t)
+  expect(markdown(s)).toContain('**为什么延期**\n\n- 接口：对方 <改> 了格式\n- 人手\n- 测试：只测了一半\n')
+  expect(html(s, 'transcript')).not.toContain('<figure>')
+})

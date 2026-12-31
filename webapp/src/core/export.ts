@@ -1,4 +1,4 @@
-import { clock, displayTitle, duration, notesEmpty, pad, recordName, type NoteItem, type Notes, type Session } from './models.ts'
+import { clock, displayTitle, duration, notesEmpty, pad, recordName, type FishboneBranch, type NoteItem, type Notes, type Session } from './models.ts'
 import { shown } from './correction.ts'
 import { orderOf, shortenedTitle, shownNotes, withOwner } from './notes.ts'
 import { bullet, factsOf, grid, outline } from './layout.ts'
@@ -88,6 +88,8 @@ export function layoutMarkdown(n: Notes, done: (n: number) => boolean = () => fa
   return (out + facts(l.foot)).replace(/\n{3,}/g, '\n\n')
 }
 
+export const branchText = (b: FishboneBranch): string => [b.label, b.detail].filter(Boolean).join('：')
+
 export const docTitle = (s: Session, n?: Notes): string => (n?.layout ? n.heading : undefined) ?? displayTitle(s)
 
 export function notesMarkdown(n: Notes, done: (n: number) => boolean = () => false): string {
@@ -96,7 +98,7 @@ export function notesMarkdown(n: Notes, done: (n: number) => boolean = () => fal
   for (const part of orderOf(n)) {
     if (part === '#topics') for (const t of n.topics) {
       out += `### ${clock(t.start)} ${shortenedTitle(t.title)}\n\n${t.summary ? t.summary + '\n\n' : ''}${t.points.map(p => `- ${p}\n`).join('')}`
-      if (t.fishbone) out += `\n**${t.fishbone.question || '为什么'}**\n\n${t.fishbone.branches.map(b => `- ${b.label}：${b.detail}\n`).join('')}`
+      if (t.fishbone) out += `\n**${t.fishbone.question || '为什么'}**\n\n${t.fishbone.branches.map(b => `- ${branchText(b)}\n`).join('')}`
       out += '\n'
     } else if (part === '#conclusions') list('结论', n.conclusions)
     else if (part === '#todos') list('待办', n.todos, i => (done(i) ? '[x] ' : '[ ] '))
