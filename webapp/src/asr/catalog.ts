@@ -1,12 +1,16 @@
 export interface ModelFile { file: string; name: string; bytes: number; download: number; sha256: string }
 
-export const LIVE = 'xasr-live-960.bin'
-export const FULL = 'xasr-full.bin'
+// A deployment can ship its own build of a local model (same parts, other weights) without touching the repository:
+// VITE_LIVE_MODEL / VITE_FULL_MODEL = {"file":"…","bytes":…,"download":…,"sha256":"…"}, with the files under public/models.
+export const own = (base: ModelFile, json?: string): ModelFile => (json ? { ...base, ...(JSON.parse(json) as Omit<ModelFile, 'name'>) } : base)
 
-export const MODELS: ModelFile[] = [
-  { file: LIVE, name: '开会时识别', bytes: 169225972, download: 127.7e6, sha256: 'e7071643af21837e5f4fd15fe0c2882873d0ea9aca75bf021be48d3b01106d5c' },
-  { file: FULL, name: '导入录音和重新转写', bytes: 177169228, download: 133.1e6, sha256: '8452dbfb4c2af340a370246c6f220c2819cdc08ba50dda193e3e768c8020250a' },
-]
+const live = own({ file: 'xasr-live-960.bin', name: '开会时识别', bytes: 169225972, download: 127.7e6, sha256: 'e7071643af21837e5f4fd15fe0c2882873d0ea9aca75bf021be48d3b01106d5c' }, import.meta.env?.VITE_LIVE_MODEL)
+const full = own({ file: 'xasr-full.bin', name: '导入录音和重新转写', bytes: 177169228, download: 133.1e6, sha256: '8452dbfb4c2af340a370246c6f220c2819cdc08ba50dda193e3e768c8020250a' }, import.meta.env?.VITE_FULL_MODEL)
+
+export const LIVE = live.file
+export const FULL = full.file
+
+export const MODELS: ModelFile[] = [live, full]
 
 export const PARTS = ['encoder', 'decoder', 'joiner', 'tokens', 'vad'] as const
 export type Part = (typeof PARTS)[number]

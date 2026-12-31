@@ -50,3 +50,10 @@ test('换了识别模型，下载过旧模型的浏览器先下好新的再清�
   expect(ORIGINS[LIVE].archive).toContain('960ms')
   vi.unstubAllGlobals()
 })
+
+test('部署方可以换成自己的识别模型：文件名、大小和校验值都换，名称不变；没设时用公开的', async () => {
+  const { own } = await import('../../src/asr/catalog.ts')
+  const base = MODELS[0]!
+  expect(own(base)).toBe(base)
+  expect(own(base, '{"file":"x.bin","bytes":1,"download":2,"sha256":"ab"}')).toEqual({ file: 'x.bin', name: base.name, bytes: 1, download: 2, sha256: 'ab' })
+})
