@@ -1,22 +1,24 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { browser, open, shot } from './kit.ts'
+
+const sound = (page: Page) => page.addInitScript(() => {
+  navigator.mediaDevices.getDisplayMedia = async o => {
+    const surface = ((o as { video: { displaySurface: string } }).video).displaySurface
+    ;(((globalThis as unknown as { asked: string[] }).asked) ??= []).push(surface)
+    const a = new AudioContext()
+    const [tone, gain, out] = [a.createOscillator(), a.createGain(), a.createMediaStreamDestination()]
+    gain.gain.value = surface === 'monitor' ? 0.1 : 0
+    tone.connect(gain).connect(out)
+    tone.start()
+    const c = document.createElement('canvas')
+    c.getContext('2d')
+    return new MediaStream([...c.captureStream(1).getTracks(), ...out.stream.getTracks()])
+  }
+})
 
 test('选了会议窗口却没有声音时，不结束会议就能改录整个系统的声音', async () => {
   const { context, page } = await browser({ mic: 'a1.wav' })
-  await page.addInitScript(() => {
-    navigator.mediaDevices.getDisplayMedia = async o => {
-      const surface = ((o as { video: { displaySurface: string } }).video).displaySurface
-      ;(((globalThis as unknown as { asked: string[] }).asked) ??= []).push(surface)
-      const a = new AudioContext()
-      const [tone, gain, out] = [a.createOscillator(), a.createGain(), a.createMediaStreamDestination()]
-      gain.gain.value = surface === 'monitor' ? 0.1 : 0
-      tone.connect(gain).connect(out)
-      tone.start()
-      const c = document.createElement('canvas')
-      c.getContext('2d')
-      return new MediaStream([...c.captureStream(1).getTracks(), ...out.stream.getTracks()])
-    }
-  })
+  await sound(page)
   await open(page)
   await shot(page, 'silent-start')
   await page.getByRole('radio', { name: /会议软件的窗口/ }).click()
@@ -35,5 +37,40 @@ test('选了会议窗口却没有声音时，不结束会议就能改录整个�
   await page.waitForTimeout(15000)
   await expect(page.getByText('一直没有听到对方的声音')).toBeHidden()
   expect(await page.evaluate(() => (globalThis as unknown as { asked: string[] }).asked)).toEqual(['window', 'monitor'])
+  await context.close()
+})
+
+test('Mac 上没录到过对方的声音时提示去开权限，录到过一次就不再提示', async () => {
+  const { context, page } = await browser({ mic: 'a1.wav' })
+  await sound(page)
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36' }))
+  const link = page.getByRole('link', { name: '打开系统设置' })
+  await open(page)
+  await page.waitForTimeout(1500)
+  await expect(link).toHaveAttribute('href', /Privacy_ScreenCapture$/)
+  await shot(page, 'mac-start')
+  await page.getByRole('radio', { name: /浏览器标签页/ }).click()
+  await expect(link).toBeHidden()
+  await page.getByRole('radio', { name: /会议软件的窗口/ }).click()
+  await page.getByRole('button', { name: '检查声音' }).click()
+  await expect(page.locator('.audio-check').getByRole('link', { name: '打开系统设置' })).toBeVisible()
+  await shot(page, 'mac-check')
+  await page.goto('/')
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.getByText(/没有允许这个浏览器录音/)).toBeVisible({ timeout: 60000 })
+  await expect(link).toBeVisible()
+  await shot(page, 'mac-live')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(900)
+  await shot(page, 'mac-live-phone')
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.getByRole('button', { name: '改录整个系统的声音' }).click()
+  await expect(link).toBeHidden()
+  await page.waitForTimeout(1500)
+  await page.getByRole('button', { name: '结束', exact: true }).click()
+  await page.waitForTimeout(3000)
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: '开始听' })).toBeVisible()
+  await expect(link).toBeHidden()
   await context.close()
 })

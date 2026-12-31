@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { ASR_THREADS } from '../app/app.ts'
-import { AUDIBLE, browserInfo, Capture, describe, level, openMic, platform, share, stopAll, support, type Block, type Source } from '../audio/capture.ts'
+import { AUDIBLE, browserInfo, Capture, describe, level, MAC_SOUND_SETTINGS, openMic, platform, share, stopAll, support, type Block, type Source } from '../audio/capture.ts'
 import { wavHeader } from '../core/export.ts'
 
 type Which = 'mic' | 'remote'
@@ -54,7 +54,7 @@ export function AudioCheck() {
       const v = level(x[w])
       waves.current[w].push(v)
       if (waves.current[w].length > 200) waves.current[w].splice(0, 50)
-      if (v > AUDIBLE) heard.current[w]++
+      if (v > AUDIBLE) { heard.current[w]++; if (w === 'remote' && describe(cap.current?.stream('remote'))?.surface !== 'browser' && !app.settings.heardOthers) app.set({ heardOthers: true }) }
       peak.current[w] = Math.max(peak.current[w], v)
     }
     const t = taking.current
@@ -106,6 +106,7 @@ export function AudioCheck() {
           {clips[w] && <audio controls src={clips[w]} aria-label={`${WHO[w]}的测试录音`} />}
         </section>
       ) })}
+      {platform() === 'mac' && source !== 'tab' && !app.settings.heardOthers && <div className="notice"><p>听不到对方的声音时，请在 Mac 的「录屏与系统录音」里允许这个浏览器，再重启浏览器。</p><a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a></div>}
       {problem && <p className="alert" role="alert">{problem}</p>}
       <div className="buttons"><button type="button" className="primary" disabled={(!on.mic && !on.remote) || left > 0} onClick={() => { setLeft(10); taking.current = { mic: [], remote: [], n: 0 } }}>{left > 0 ? `正在录，还剩 ${left} 秒` : '录 10 秒试听'}</button><button type="button" onClick={() => void navigator.clipboard.writeText(report()).then(() => app.say('已复制检查结果')).catch(() => app.say('复制不了，请手动选中'))}>复制检查结果</button></div>
     </div>

@@ -14,6 +14,8 @@ export const platform = (): 'windows' | 'mac' | 'mobile' | 'other' => {
   return /Android|iPhone|iPad|Mobile/.test(ua) ? 'mobile' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac' : 'other'
 }
 
+export const MAC_SOUND_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+
 export function browserInfo(): { name: string; version: number; chromium: boolean } {
   const ua = navigator.userAgent
   const m = /(Edg|OPR|Chrome|Firefox)\/(\d+)/.exec(ua.includes('Edg/') ? ua.slice(ua.indexOf('Edg/')) : ua)

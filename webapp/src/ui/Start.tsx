@@ -3,7 +3,7 @@ import { useApp } from '../app/app.ts'
 import { Live } from '../app/live.ts'
 import { has } from '../asr/modelstore.ts'
 import { LIVE, MODELS } from '../asr/catalog.ts'
-import { CaptureError, microphones, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
+import { CaptureError, microphones, MAC_SOUND_SETTINGS, platform, soundSwitch, support, type Source } from '../audio/capture.ts'
 import { candidates, key } from '../core/vocabulary.ts'
 import { Icon, megabytes, Segmented, Toggle } from './bits.tsx'
 import { Hero } from './Hero.tsx'
@@ -79,6 +79,7 @@ export function Start({ onAudioCheck, onImport }: { onAudioCheck: () => void; on
           浏览器会同时请求画面，喵记不保存画面。
         </p>}
       </>}
+      {platform() === 'mac' && (remote === 'app' || remote === 'system') && !s.heardOthers && <div className="notice"><p>第一次用这个浏览器录对方的声音，要先在 Mac 的「录屏与系统录音」里允许它，再重启浏览器，否则录不到。列表里没有这个浏览器时，先点一次「开始听」。</p><a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a></div>}
       <section className="card line">
         <span><b>{mode === 'room' ? '麦克风' : '我的麦克风'}</b>{mode === 'online' && mic && remote !== 'none' && <small className="help">在 Teams 里静音，不会关掉这里的麦克风。</small>}</span>
         <span className="grow" />

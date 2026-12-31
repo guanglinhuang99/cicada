@@ -265,7 +265,7 @@ export class Live {
       const v = level(pcm)
       l.level = Math.max(v, l.level * 0.85)
       l.peak = Math.max(l.peak, v)
-      if (v > AUDIBLE) l.heardAt = now
+      if (v > AUDIBLE) { l.heardAt = now; if (t === 'remote' && this.source !== 'tab' && !this.app.settings.heardOthers) this.app.set({ heardOthers: true }) }
     }
     if (this.paused || this.stopping) return
     this.samples += mic.length
