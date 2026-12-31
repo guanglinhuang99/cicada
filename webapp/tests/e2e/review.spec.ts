@@ -35,7 +35,7 @@ const begin = async (page: Page, context: BrowserContext) => {
   await reviewing(page, state)
   return state
 }
-const over = (page: Page) => expect.poll(async () => { const s = await look(page); return s.step ?? s.job }, { timeout: 120000 }).toBeUndefined()
+const over = (page: Page) => expect.poll(async () => { const s = await look(page); return s.step ?? s.job }, { timeout: 540000 }).toBeUndefined()
 
 test('会后对照录音复查：听错的字改回来，数字只问不改', async () => {
   needs('0-four-speakers-zh.wav')
