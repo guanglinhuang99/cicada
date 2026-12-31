@@ -10,9 +10,9 @@ import { Hero } from './Hero.tsx'
 
 type Mode = 'online' | 'room'
 const SOURCES: [Source | 'none', string, string, string][] = [
-  ['app', 'window', '会议软件的窗口', 'Teams、腾讯会议等桌面应用'],
+  ['app', 'window', '会议软件的窗口', '不会录到其他声音；腾讯会议请选“整个系统”'],
   ['tab', 'globe', '浏览器标签页', '网页版会议或视频'],
-  ['system', 'speaker', '整个系统的声音', '会录到电脑上所有的声音'],
+  ['system', 'speaker', '整个系统的声音', '腾讯会议选这个，会录到电脑上所有的声音'],
   ['none', 'mic', '不采集', '只录我的麦克风'],
 ]
 

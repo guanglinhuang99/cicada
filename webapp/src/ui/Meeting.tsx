@@ -5,7 +5,7 @@ import type { Live } from '../app/live.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
 import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
-import { CaptureError, meter, microphones } from '../audio/capture.ts'
+import { CaptureError, meter, microphones, platform, soundSwitch } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
 import { typed } from '../core/spread.ts'
 import { heardWords } from '../core/heard.ts'
@@ -122,7 +122,7 @@ function LiveBar({ live }: { live: Live }) {
       </div>
       {live.lost.has('remote') && <div className="notice"><p>共享已停止，现在听不到对方的声音。</p><button type="button" className="primary" onClick={() => again(app, live)}>重新共享</button></div>}
       {live.lost.has('mic') && <div className="notice"><p>麦克风断开了，现在录不到你的声音。</p><button type="button" className="primary" onClick={() => void live.useMic(app.settings.micId).catch(app.fail)}>重新连接</button></div>}
-      {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。请确认会议里有人说话，并且分享时打开了音频开关。</p><button type="button" onClick={() => again(app, live)}>重新选择</button></div>}
+      {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。{live.source === 'app' ? `有些会议软件（如腾讯会议）选窗口录不到声音，请改录整个系统的声音：选中整个屏幕，并${soundSwitch('system')}。` : '请确认会议里有人说话，并且分享时打开了音频开关。'}{platform() === 'mac' && live.source !== 'tab' && '还是没有的话，请在「系统设置 › 隐私与安全性 › 录屏与系统录音」里允许正在用的这个浏览器，再重启浏览器。'}</p>{live.source === 'app' && <button type="button" className="primary" onClick={() => again(app, live, 'system')}>改录整个系统的声音</button>}<button type="button" onClick={() => again(app, live)}>重新选择</button></div>}
       {live.silent('mic') && <div className="notice"><p>麦克风一直没有声音，请检查是不是选错了设备或被系统静音。</p></div>}
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
       {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button></div>}
