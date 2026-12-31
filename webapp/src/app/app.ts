@@ -9,7 +9,7 @@ import { SPAN, STEP, Turns } from '../voice/turns.ts'
 import { applyVoices, newId, speech } from '../voice/refine.ts'
 import { AudioReader, Recorder, wav } from '../audio/record.ts'
 import { decode } from '../audio/decode.ts'
-import { LineBuilder, type Piece } from '../core/lines.ts'
+import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { away, chat, configured, serving, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
 import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslation, sameLanguage, type Pair } from '../core/translate.ts'
@@ -17,6 +17,7 @@ import { englishName, lineLang } from '../core/text.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
+import { agreed, reviewCount, reviewed, reviewNotes, slower, worth } from '../core/review.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
 import { carry } from '../core/todos.ts'
@@ -36,9 +37,11 @@ const cores = navigator.hardwareConcurrency || 2
 export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
 
+const EDGE = 0.3
+
 const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
 
-export type JobKind = 'decode' | 'transcribe' | 'voices' | 'model'
+export type JobKind = 'decode' | 'transcribe' | 'voices' | 'review' | 'model'
 export interface Job { kind: JobKind; done: number; text: string }
 interface Translating { id: string; line: string; ai: boolean; whole: boolean; tries: number; blank: number }
 export type NotesState = { state: 'updating'; draft?: Notes } | { state: 'failed'; message: string; kind?: string }
@@ -170,7 +173,7 @@ export class App {
   private async resume(quiet = false): Promise<void> {
     const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
     const left = this.list.filter(s => s.web?.pending && (s.hasAudio || s.web.pending.step !== 'text') && !held.has(`cicada-${s.id}`) && !held.has(`cicada-notes-${s.id}`))
-    if (left.length && !quiet && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
+    if (left.some(s => s.web?.pending?.step !== 'review') && !quiet && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
     for (const s of left) await this.finish(s.id)
   }
 
@@ -395,6 +398,7 @@ export class App {
   }
 
   async finish(id: string): Promise<void> {
+    if (this.step(id) === 'review') return this.review(id)
     if (this.step(id) !== 'notes') await this.run(id, signal => this.passes(id, signal))
     await this.settle(id)
   }
@@ -704,8 +708,68 @@ export class App {
       if (labels(s).any) await this.guessNames(id)
       await this.makeNotes(id, 'final', template)
     } else this.plan(id)
+    if (!this.step(id) && this.asrServer && s.hasAudio && s.lines.length) this.plan(id, { step: 'review' })
     await this.saveNow(id)
     this.folder.note(id)
+    if (this.step(id) === 'review') await this.review(id)
+  }
+
+  private get busy(): boolean { return !!this.live || this.jobs.size > 1 }
+
+  private review(id: string): Promise<void> {
+    if (this.busy || this.jobs.size) { this.later(); return Promise.resolve() }
+    return this.run(id, async signal => {
+      const ear = this.draftClient()
+      const stop = () => ear.stop()
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        this.job(id, 'review', '正在对照录音复查文字')
+        await this.ensure([FULL], undefined, signal)
+        await ear.ready
+        await ear.load('full')
+        await this.listenAgain(id, ear, signal)
+      } catch (e) {
+        if (signal.aborted) this.plan(id)
+        else this.later()
+      } finally { stop(); signal.removeEventListener('abort', stop); await this.saveNow(id) }
+    })
+  }
+
+  private async listenAgain(id: string, ear: AsrClient, signal: AbortSignal): Promise<void> {
+    const s = this.get(id)
+    if (!s) return
+    const words = await this.db.words(id)
+    const reader = new AudioReader(this.db, id)
+    const phrases = this.phrases(s.web?.context)
+    const main = await this.asrForFiles()
+    const hear = async (asr: AsrClient, pcm: Float32Array<ArrayBuffer>) => {
+      await asr.fileOpen(phrases, this.settings.boost)
+      return wordsText([...await asr.filePush(pcm), ...await asr.fileFinish()])
+    }
+    await main.load('full')
+    const after = s.web?.pending?.after ?? -1
+    for (const [i, { id: line, t }] of s.lines.entries()) {
+      if (t <= after || !words[line]?.length) continue
+      if (signal.aborted || this.busy) break
+      const l = this.get(id)?.lines.find(x => x.id === line)
+      if (l) {
+        const track: Track = l.speaker === 'me' ? 'mic' : this.voiceTrack(s)
+        const cut = () => reader.slice(track, words[line][0].start - EDGE, words[line].at(-1)!.end + EDGE)
+        const doubts = worth(l, await hear(ear, await cut()), phrases)
+        const sure = doubts.length ? agreed(doubts, l.src, await hear(main, slower(await cut()))) : []
+        const now = this.get(id)?.lines
+        if (sure.length && now) this.rewrite(id, now.map(x => (x.id === line && x.src === l.src && x.fixes === l.fixes ? reviewed(x, sure) : x)))
+      }
+      this.plan(id, { step: 'review', after: t })
+      this.job(id, 'review', '正在对照录音复查文字', (i + 1) / s.lines.length)
+    }
+    if (signal.aborted) return
+    if (this.busy) { this.later(); return }
+    this.plan(id)
+    const end = this.get(id)!
+    if (end.notes && !end.notes.edited) this.mutate(id, x => ({ ...x, notes: reviewNotes(x.notes!, x.lines) }))
+    const n = reviewCount(end.lines)
+    if (n) this.say(`对照录音复查完「${displayTitle(end)}」，改了 ${n} 处听错的字`)
   }
 
   private asking = 0
@@ -962,7 +1026,7 @@ export class App {
   }
 
   async audioUrl(id: string): Promise<string | undefined> {
-    const b = await wav(this.db, id, await this.tracksOf(id))
+    const b = await wav(this.db, id, await this.tracksOf(id), true)
     return b && URL.createObjectURL(b)
   }
   async audioFile(id: string, tracks?: Track[]): Promise<Blob | undefined> { return wav(this.db, id, tracks ?? await this.tracksOf(id)) }

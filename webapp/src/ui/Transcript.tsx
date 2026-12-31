@@ -2,6 +2,7 @@ import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncEx
 import { app, useApp } from '../app/app.ts'
 import { clock, type Line, type LineFix, type Session, type Track } from '../core/models.ts'
 import { apply, applied, core, label as fixLabel, shown } from '../core/correction.ts'
+import { around } from '../core/review.ts'
 import { labels } from '../core/speakers.ts'
 import { speakers, whoOf, type Who } from '../core/faces.ts'
 import { lineHits } from '../core/heard.ts'
@@ -145,7 +146,7 @@ export function Transcript({ s, query, hot, jump }: { s: Session; query: string;
           </span>
         })}
       </div>}
-      {asking && (() => { const [a, b] = core(asking.fix.from, asking.fix.to); return <div className="asking"><p>「{a}」是不是「{b}」？<small>{clock(asking.line.t)}{asking.count > 1 ? ` · 共 ${asking.count} 处` : ''}</small></p><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, true))}>是，改掉</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, false))}>不是</button></div> })()}
+      {asking && (() => { const [a, b] = asking.fix.review ? around(asking.line.src, asking.fix) : core(asking.fix.from, asking.fix.to); return <div className="asking"><p>「{a}」是不是「{b}」？{asking.count > 1 && <small>共 {asking.count} 处</small>}</p><button type="button" className="time" disabled={!s.hasAudio || !!live} title="从这里播放" onClick={() => void player.play(s.id, asking.line.t)}>{clock(asking.line.t)}</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, true))}>是，改掉</button><button type="button" onClick={() => app.applyFixes(s.id, app.fixes.answer(s, asking.fix, false))}>不是</button></div> })()}
       {list.map((l, i) => {
         const p = list[i - 1]
         const head = !p || p.speaker !== l.speaker || p.voice !== l.voice || l.t - p.t > GAP

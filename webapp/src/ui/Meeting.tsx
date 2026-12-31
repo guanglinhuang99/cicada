@@ -191,7 +191,9 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
   const [jump, setJump] = useState<{ t: number; n: number }>()
   const [full, setFull] = useState(false)
   const [win, setWin] = useState<Window | null>(null)
-  const job = app.jobs.get(s.id)
+  const running = app.jobs.get(s.id)
+  const review = running?.kind === 'review' ? running : undefined
+  const job = review ? undefined : running
   const whole = app.translatingAll(s.id)
   const d = new Date(s.startedAt)
   const who = labels(s)
@@ -224,6 +226,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
           {!live && s.hasAudio && <PlayBar s={s} />}
           <div className="card sheet"><div className="scroll"><div className="body-pane">
             {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
+            {review && <div className="line" role="status"><span>{review.text}{review.done > 0 && ` ${Math.round(review.done * 100)}%`}</span><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
@@ -252,11 +255,11 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
       {menu?.kind === 'more' && <Pop at={menu.at} label="更多" onClose={() => setMenu(undefined)}><div className="menu">
         {app.fixes.undoable(s.id) && <button type="button" onClick={act(() => app.undoFix(s.id))}>撤销上次改字</button>}
         <button type="button" disabled={!s.lines.length} onClick={act(() => setDialog('replace'))}>全文替换</button>
-        {!live && s.hasAudio && <button type="button" disabled={!!job} onClick={act(() => setDialog('again'))}>重新转写</button>}
-        {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!job} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
+        {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('again'))}>重新转写</button>}
+        {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!running} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
         {!live && s.hasAudio && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
         {!live && who.any && app.ai && <button type="button" onClick={act(() => void app.guessNames(s.id).then(() => app.say('已按谈话内容猜过名字')))}>按内容猜名字</button>}
-        {!live && s.hasAudio && <button type="button" disabled={!!job} onClick={act(() => setDialog('audio'))}>只删录音</button>}
+        {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('audio'))}>只删录音</button>}
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}
       </div></Pop>}
       {dialog === 'again' && <Again s={s} onClose={() => setDialog(undefined)} />}

@@ -176,7 +176,7 @@ export function parseFixing(reply: string, subtitle: string): { translation: str
 }
 
 export function merge(old: LineFix[], fresh: LineFix[]): LineFix[] {
-  const kept = old.filter(f => f.off || f.user)
+  const kept = old.filter(f => f.off || f.user || f.review)
   return [...kept, ...fresh.filter(n => !kept.some(k => k.from === n.from || core(k.from, k.to)[0] === core(n.from, n.to)[0]))]
 }
 

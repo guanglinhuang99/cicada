@@ -300,6 +300,7 @@ export class Live {
     const l = this.lanes[t]
     let touched = false
     for (const e of events) {
+      if (e.type !== 'eou' && e.words.length) l.heardAt = Math.max(l.heardAt, e.words.at(-1)!.end)
       if (e.type === 'commit') { l.tail = []; l.draft.settle(e.until ?? 0); this.pieces(t, l.builder.push(e.words)) }
       else if (e.type === 'partial') l.tail = e.words
       else if (e.type === 'eou') this.pieces(t, l.builder.flush())

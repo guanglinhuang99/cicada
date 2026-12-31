@@ -1,4 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm'
+import { even } from '../audio/level.ts'
 import { BINS, fbank } from './fbank.ts'
 import { SPAN, decode } from './turns.ts'
 import { group, normalized, type Win } from './cluster.ts'
@@ -30,7 +31,7 @@ async function embed(pcm: Float32Array): Promise<Float32Array | null> {
 
 async function turn(pcm: Float32Array): Promise<Uint8Array> {
   const x = new Float32Array(SPAN * 16000)
-  x.set(pcm.subarray(0, x.length))
+  x.set(even(pcm.subarray(0, x.length)))
   const { turns } = await models!
   const out = await turns.run({ [turns.inputNames[0]]: new ort.Tensor('float32', x, [1, 1, x.length]) })
   return decode(out[turns.outputNames[0]].data as Float32Array)

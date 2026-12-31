@@ -1,6 +1,6 @@
 import { arr, bool, num, obj, objs, str, strs, writeJson, type Obj } from './json.ts'
 
-export interface LineFix { from: string; to: string; ask?: boolean; off?: boolean; user?: boolean }
+export interface LineFix { from: string; to: string; ask?: boolean; off?: boolean; user?: boolean; review?: boolean }
 export interface Line {
   id: string; t: number; speaker: 'them' | 'me'; src: string; dst?: string; rough?: boolean
   srcLang: string; dstLang: string; voice?: number; via?: string; fixes?: LineFix[]
@@ -25,7 +25,7 @@ export interface Notes {
   sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string; edited?: boolean
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number }
-export interface Pending { step: 'text' | 'voices' | 'notes'; template?: string }
+export interface Pending { step: 'text' | 'voices' | 'notes' | 'review'; template?: string; after?: number }
 export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending }
 export type Track = 'mic' | 'remote'
 export interface Session {
@@ -39,7 +39,7 @@ export const emptyNotes = (): Notes => ({ summary: '', topics: [], conclusions: 
 export const notesEmpty = (n?: Notes): boolean => !n || (!n.edited && !n.summary && !n.topics.length)
 export const iso = (d: Date): string => d.toISOString().replace(/\.\d+Z$/, 'Z')
 
-const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?? '', ask: bool(o.ask), off: bool(o.off), user: bool(o.user) })
+const readFix = (o: Obj): LineFix => ({ from: str(o.from) ?? '', to: str(o.to) ?? '', ask: bool(o.ask), off: bool(o.off), user: bool(o.user), review: bool(o.review) })
 
 function readLine(o: Obj): Line {
   const fixes = objs(o.fixes).map(readFix)

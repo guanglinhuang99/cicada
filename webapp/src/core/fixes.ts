@@ -50,9 +50,10 @@ export class Fixes {
   pending(s: Session): { line: Line; fix: LineFix; count: number }[] {
     const seen = new Map<string, { line: Line; fix: LineFix; count: number }>()
     for (const line of s.lines) for (const fix of line.fixes ?? []) if (fix.ask) {
-      const e = seen.get(keyOf(fix))
+      const k = fix.review ? line.id + keyOf(fix) : keyOf(fix)
+      const e = seen.get(k)
       if (e) e.count++
-      else seen.set(keyOf(fix), { line, fix, count: 1 })
+      else seen.set(k, { line, fix, count: 1 })
     }
     return [...seen.values()]
   }
@@ -70,12 +71,19 @@ export class Fixes {
   answer(s: Session, fix: LineFix, yes: boolean): { lines: Line[]; say: string } {
     const k = keyOf(fix)
     const [from, to] = core(fix.from, fix.to)
-    const touched = s.lines.filter(l => l.fixes?.some(f => f.ask && keyOf(f) === k))
+    if (fix.review) {
+      const l = s.lines.find(x => x.fixes?.includes(fix))
+      if (!l) return { lines: s.lines, say: '' }
+      this.remember(s, [l.id])
+      const now: LineFix = { from: fix.from, to: fix.to, review: true, ...(yes ? { user: true } : { off: true }) }
+      return { lines: this.with(s, new Map([[l.id, l.fixes!.map(f => (f === fix ? now : f))]])), say: yes ? `已改 ${from} → ${to}` : '' }
+    }
+    const touched = s.lines.filter(l => l.fixes?.some(f => f.ask && !f.review && keyOf(f) === k))
     const others = yes ? s.lines.filter(l => l.src.includes(from) && !touched.includes(l)) : []
     this.remember(s, [...touched, ...others].map(l => l.id))
     if (yes) this.vocabulary.confirm(from, to, 'user')
     else this.refused.add(k)
-    const change = new Map(touched.map(l => [l.id, l.fixes!.map(f => (f.ask && keyOf(f) === k ? (yes ? { from: f.from, to: f.to, user: true } : { from: f.from, to: f.to, off: true }) : f))]))
+    const change = new Map(touched.map(l => [l.id, l.fixes!.map(f => (f.ask && !f.review && keyOf(f) === k ? (yes ? { from: f.from, to: f.to, user: true } : { from: f.from, to: f.to, off: true }) : f))]))
     for (const l of others) change.set(l.id, this.known(l.src, l.fixes))
     return { lines: this.with(s, change), say: yes ? `已改 ${from} → ${to}，记进词库` : `这场不再问 ${from}` }
   }

@@ -1,5 +1,6 @@
 import * as ort from 'onnxruntime-web/wasm'
 import { FULL, LIVE, unpack } from './catalog.ts'
+import { Level } from '../audio/level.ts'
 import { Hotwords, plain, readTokens } from './hotwords.ts'
 import { read } from './modelstore.ts'
 import { FileSession, LiveSession } from './session.ts'
@@ -33,6 +34,8 @@ const loaded: { [K in Kind]?: Parts & { vad?: ort.InferenceSession } } = {}
 const live = new Map<string, { s: LiveSession; heard: number }>()
 const far = new Map<string, RemoteLive>()
 let file: FileSession | RemoteFile | undefined
+const levels = new Map<string, Level>()
+const FILE = ''
 let remote: ReturnType<typeof server> | undefined
 let peek = true
 let base = ''
@@ -76,6 +79,9 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
 }
 
 async function handle(m: Request): Promise<unknown> {
+  if (m.type === 'open') levels.set(m.name, new Level())
+  if (m.type === 'file-open') levels.set(FILE, new Level())
+  if (m.type === 'push' || m.type === 'file-push') m = { ...m, pcm: levels.get(m.type === 'push' ? m.name : FILE)?.push(m.pcm) ?? m.pcm }
   if (remote && m.type !== 'init' && m.type !== 'file-push' && m.type !== 'file-finish') return ask(m, remote)
   switch (m.type) {
     case 'init': {

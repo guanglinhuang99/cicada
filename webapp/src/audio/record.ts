@@ -1,6 +1,7 @@
 import { CHUNK, type Db } from '../store/db.ts'
 import type { Track } from '../core/models.ts'
 import { wavHeader } from '../core/export.ts'
+import { lift, speechLevel, volumes } from './level.ts'
 
 export class Recorder {
   private buf = new Int16Array(CHUNK)
@@ -74,15 +75,23 @@ export class AudioReader {
   }
 }
 
-export async function wav(db: Db, sid: string, tracks: Track[]): Promise<Blob | undefined> {
+async function louder(db: Db, sid: string, t: Track, n: number): Promise<number> {
+  const all: number[] = []
+  for (let i = 0; i < n; i += Math.ceil(n / 60)) { const c = await db.audio(sid, t, i); if (c) all.push(...volumes(c, 32768)) }
+  const loud = speechLevel(all)
+  return loud ? lift(loud) : 1
+}
+
+export async function wav(db: Db, sid: string, tracks: Track[], loud = false): Promise<Blob | undefined> {
   const counts = await Promise.all(tracks.map(t => db.chunks(sid, t)))
   const n = Math.max(0, ...counts)
   if (!n) return undefined
+  const gains = await Promise.all(tracks.map((t, k) => (loud ? louder(db, sid, t, counts[k]) : 1)))
   const parts: Blob[] = []
   let batch: ArrayBuffer[] = []
   let samples = 0
   for (let i = 0; i < n; i++) {
-    const got = (await Promise.all(tracks.map(t => db.audio(sid, t, i)))).filter(x => !!x)
+    const got = (await Promise.all(tracks.map(async (t, k) => { const c = await db.audio(sid, t, i); return c && gains[k] > 1 ? c.map(v => Math.max(-32768, Math.min(32767, v * gains[k]))) : c }))).filter(x => !!x)
     const size = i < n - 1 ? CHUNK : Math.max(...got.map(g => g.length))
     let out = new Int16Array(size)
     if (got.length === 1 && got[0].length === size) out = got[0]
