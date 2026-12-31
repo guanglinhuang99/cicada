@@ -115,6 +115,30 @@ export function soundsAlike(a: string, b: string): boolean {
   return score / x.length >= 0.75
 }
 
+const FLAT: Record<string, string> = { zh: 'z', ch: 'c', sh: 's', l: 'n', h: 'f' }
+function alike(a: string, b: string): number {
+  if (a === b) return 1
+  if (!/^[a-z]{2,}$/.test(a) || !/^[a-z]{2,}$/.test(b)) return 0
+  const [i, f] = split(a)
+  const [j, g] = split(b)
+  const same = f.replace('ng', 'n') === g.replace('ng', 'n')
+  return same && (FLAT[i] ?? i) === (FLAT[j] ?? j) ? 0.9 : same || i === j ? 0.5 : 0
+}
+
+const bare = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+export function near(text: string, words: string[], most = 20): { word: string; score: number; there: boolean }[] {
+  const heard = bare(text)
+  const sounds = pinyin(heard)
+  return words.flatMap(word => {
+    const w = bare(word)
+    const own = pinyin(w)
+    let score = 0
+    for (let i = 0; own.length > 1 && i + own.length <= sounds.length; i++) score = Math.max(score, own.reduce((n, p, k) => n + alike(sounds[i + k], p), 0) / own.length)
+    return score >= 0.6 ? [{ word, score, there: heard.includes(w) }] : []
+  }).sort((a, b) => b.score - a.score).slice(0, most)
+}
+
 export function related(text: string, words: string[], most = 15): string[] {
   const sounds = new Set(pinyin(text))
   const score = (w: string): number => {

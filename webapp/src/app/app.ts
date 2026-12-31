@@ -362,7 +362,7 @@ export class App {
     const out: string[] = []
     const seen = new Set<string>()
     for (const w of [...(context?.words ?? []), ...this.vocabulary.terms.filter(active).sort((a, b) => rank(a) - rank(b)).map(t => t.word)]) { const k = termKey(w); if (!seen.has(k)) { seen.add(k); out.push(w) } }
-    return out.slice(0, this.asrServer ? 200 : 1000)
+    return out.slice(0, 1000)
   }
 
   async ensure(files: string[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<void> {
@@ -494,7 +494,7 @@ export class App {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
         if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
-      await asr.fileOpen(phrases, this.settings.boost, track === 'mic' && this.onlyMe(s))
+      await asr.fileOpen(phrases, this.settings.boost, { hold: track === 'mic' && this.onlyMe(s) })
       for (let i = 0; i < n; i++) {
         if (signal.aborted) throw new DOMException('已取消', 'AbortError')
         const r = await asr.filePush(await reader.slice(track, i * 5, i * 5 + 5))
@@ -889,7 +889,8 @@ export class App {
     const phrases = this.phrases(s.web?.context)
     const main = await this.asrForFiles()
     const hear = async (asr: AsrClient, pcm: Float32Array<ArrayBuffer>) => {
-      await asr.fileOpen(phrases, this.settings.boost)
+      // 复查本来就要听两次互相印证，每次只听一遍
+      await asr.fileOpen(phrases, this.settings.boost, { once: true })
       return wordsText([...await asr.filePush(pcm), ...await asr.fileFinish()])
     }
     await main.load('full')

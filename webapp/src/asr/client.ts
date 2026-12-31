@@ -54,12 +54,13 @@ export class AsrClient {
   }
   phrases(phrases: string[], score: number): void { this.post({ type: 'phrases', phrases, score }) }
   peek(on: boolean): void { this.post({ type: 'peek', on }) }
+  guess(name: string, text: string): void { this.post({ type: 'guess', name, text }) }
   push(name: string, pcm: Float32Array): void { this.sent.set(name, (this.sent.get(name) ?? 0) + pcm.length / 16000); this.post({ type: 'push', name, pcm }) }
   get away(): boolean { return this.lost.size > 0 }
   behind(): number { return Math.max(0, ...[...this.sent].map(([k, v]) => v - (this.seen.get(k) ?? v))) }
   async close(name: string): Promise<void> { try { await this.ask({ type: 'close', name }) } finally { this.sent.delete(name); this.seen.delete(name); this.lost.delete(name) } }
 
-  fileOpen(phrases: string[], score: number, hold = false): Promise<void> { return this.ask({ type: 'file-open', phrases, score, hold }) }
+  fileOpen(phrases: string[], score: number, o: { hold?: boolean; once?: boolean } = {}): Promise<void> { return this.ask({ type: 'file-open', phrases, score, ...o }) }
   filePush(pcm: Float32Array<ArrayBuffer>): Promise<Word[]> { return this.ask({ type: 'file-push', pcm }, [pcm.buffer]) }
   fileFinish(): Promise<Word[]> { return this.ask({ type: 'file-finish' }) }
   stop(): void { this.dead = true; this.w.terminate(); for (const x of this.wait.values()) x.no(new Error('已取消')); this.wait.clear() }

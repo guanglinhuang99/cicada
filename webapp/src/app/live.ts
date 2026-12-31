@@ -93,7 +93,7 @@ export class Live {
       await d.load('live')
     } catch { d.stop(); return }
     if (this.asr !== asr || this.stopping || this.model !== 'ready') { d.stop(); return }
-    d.onEvents = (name, events) => { const l = this.lanes[name as Track]; l.draft.add(events); this.show(l); this.app.changed() }
+    d.onEvents = (name, events) => { const l = this.lanes[name as Track]; l.draft.add(events); asr.guess(name, wordsText(l.draft.words)); this.show(l); this.app.changed() }
     d.onError = () => { if (this.drafter === d) this.dropDrafts() }
     this.dropDrafts()
     this.drafter = d
@@ -305,6 +305,8 @@ export class Live {
     const l = this.lanes[t]
     let touched = false
     for (const e of events) {
+      // 会议一开始就说的第一个字可能算到开始之前，那样量不出音量，旁边人的话就去不掉
+      if (e.type !== 'eou') e.words = e.words.map(w => ({ ...w, start: Math.max(0, w.start), end: Math.max(0, w.end) }))
       if (e.type !== 'eou' && e.words.length) l.heardAt = Math.max(l.heardAt, e.words.at(-1)!.end)
       if (e.type === 'commit') { l.tail = []; l.draft.settle(e.until ?? 0); this.pieces(t, l.builder.push(e.words)) }
       else if (e.type === 'partial') l.tail = e.words

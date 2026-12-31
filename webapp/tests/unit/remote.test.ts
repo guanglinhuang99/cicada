@@ -47,7 +47,31 @@ describe('在服务器上识别', () => {
   it('结束时一直连不上就报出来，不会一直等', async () => {
     const down: Hear = async () => { throw new ServerError('连不上') }
     await expect(new RemoteLive(down, vad([], [speech(0)]), none, [], 0, () => {}, () => {}, 1).finish()).rejects.toThrow('连不上')
-    await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], 1).push(new Float32Array(1))).rejects.toThrow('连不上')
+    await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], false, 1).push(new Float32Array(1))).rejects.toThrow('连不上')
+  })
+})
+
+describe('只发读音相近的热词', () => {
+  const list = ['大横琴', '信用风险', 'CMBS']
+  const once = () => vad([[speech(0)]])
+  const run = async (hear: Hear, guess: string) => { const s = new RemoteLive(hear, once(), none, list, 0, () => {}, () => {}, 1); s.peek = false; s.guess = guess; await s.push(new Float32Array(1)); await s.finish() }
+  it('开会时按临时文字挑，只发一次；都不像就发整张表', async () => {
+    const sent: string[][] = []
+    const hear: Hear = async (_, words) => { sent.push(words); return '好。' }
+    await run(hear, '我们去大很勤看看')
+    await run(hear, '今天天气')
+    expect(sent).toEqual([['大横琴'], list])
+  })
+  it('导入时有词听着像却没写对，才带着它重听一遍；会后复查只听一遍', async () => {
+    const sent: string[][] = []
+    const file = (first: string, single = false) => new RemoteFile(async (_, words) => { sent.push(words); return words.length === 1 ? '去大横琴。' : first }, once(), none, list, single, 1).push(new Float32Array(1))
+    expect(wordsText(await file('去大很勤。'))).toBe('去大横琴。')
+    expect(sent).toEqual([list, ['大横琴']])
+    sent.length = 0
+    expect(wordsText(await file('在大横琴。'))).toBe('在大横琴。')
+    expect(wordsText(await file('今天天气。'))).toBe('今天天气。')
+    expect(wordsText(await file('去大很勤。', true))).toBe('去大很勤。')
+    expect(sent).toEqual([list, list, list])
   })
 })
 

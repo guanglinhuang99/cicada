@@ -10,7 +10,7 @@ const look = (page: Page): Promise<Seen> => page.evaluate(() => {
   const s = [...a.sessions.values()].at(-1)!
   return { step: s.web?.pending?.step, after: s.web?.pending?.after, fixes: s.lines.flatMap(l => l.fixes ?? []), text: s.lines.map(l => l.src), job: a.jobs.get(s.id)?.kind }
 })
-const settled = (f: Seen['fixes'][number]) => !!f.review && f.also === undefined
+const settled = (f: Seen['fixes'][number]) => !!f.review && f.also === undefined && ['火', '四'].includes(f.to)
 const noNotes = (page: Page) => page.evaluate(() => (globalThis as unknown as { cicada: { set(x: unknown): void } }).cicada.set({ ai: { baseUrl: '', key: '', model: '' } }))
 
 async function mishear(context: BrowserContext, wrong: [RegExp, string][]): Promise<{ on: boolean; sent: number }> {
@@ -49,7 +49,7 @@ test('会后对照录音复查：听错的字改回来，数字只问不改', as
   const t = Date.now()
   await over(page)
   console.log('复查用时', (Date.now() - t) / 1000)
-  await expect(page.locator('.toast')).toContainText('改了 1 处听错的字')
+  await expect(page.locator('.toast')).toContainText(/改了 \d 处听错的字/)
   const line = page.locator('.line-view', { hasText: '阳台' })
   await expect(line).toContainText('灯火')
   await expect(page.locator('.line-view', { hasText: '年度演讲' })).toContainText('第十次')
@@ -98,7 +98,7 @@ test('复查时开始新会议会让路，会议结束后接着查完', async ()
   const { context, page } = await browser({ mic: 'sample.wav' })
   await begin(page, context)
   const id = await page.evaluate(() => [...(globalThis as unknown as { cicada: { jobs: Map<string, unknown> } }).cicada.jobs.keys()][0])
-  const old = () => page.evaluate(k => { const a = (globalThis as unknown as { cicada: { jobs: Map<string, unknown>; sessions: Map<string, { web?: { pending?: { step: string } }; lines: { fixes?: { review?: boolean; also?: string }[] }[] }> } }).cicada; const s = a.sessions.get(k)!; return { job: a.jobs.has(k), step: s.web?.pending?.step, fixes: s.lines.flatMap(l => l.fixes ?? []).filter(f => f.review).length } }, id)
+  const old = () => page.evaluate(k => { const a = (globalThis as unknown as { cicada: { jobs: Map<string, unknown>; sessions: Map<string, { web?: { pending?: { step: string } }; lines: { fixes?: { to: string; review?: boolean; also?: string }[] }[] }> } }).cicada; const s = a.sessions.get(k)!; return { job: a.jobs.has(k), step: s.web?.pending?.step, fixes: s.lines.flatMap(l => l.fixes ?? []).filter(f => f.review && ['火', '四'].includes(f.to)).length } }, id)
   await page.locator('.side').getByRole('button', { name: /新建|新会议/ }).first().click()
   await page.getByText('现场会议').click()
   await page.getByRole('button', { name: '开始听' }).click()

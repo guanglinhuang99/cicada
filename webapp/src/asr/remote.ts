@@ -1,4 +1,5 @@
 import type { AsrEvent, Word } from './types.ts'
+import { near } from '../core/correction.ts'
 import { wavHeader } from '../core/export.ts'
 import { plain, type Hotwords } from './hotwords.ts'
 import type { Speech, Vad } from './vad.ts'
@@ -8,6 +9,8 @@ const RATE = 16000
 const FRAME = 320
 const FRESH = 1.5
 const TRIES = 3
+const MOST = 200
+const ALIKE = 0.75
 const UNITS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu
 const MARK = /^[^\p{L}\p{N}]+$/u
 const sleep = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms))
@@ -50,7 +53,7 @@ export function server({ baseUrl, key, model }: AsrConfig): { hear: Hear; check:
     form.set('file', new Blob([wavHeader(pcm.length), wav], { type: 'audio/wav' }), 'audio.wav')
     form.set('model', model.trim())
     form.set('response_format', 'json')
-    if (words.length) form.set('prompt', words.join(' '))
+    if (words.length) form.set('prompt', words.slice(0, MOST).join(' '))
     const r = await fetch(url, { method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', headers: key.trim() ? { authorization: `Bearer ${key.trim()}` } : {}, body: form, signal: AbortSignal.timeout(60000) }).catch(() => undefined)
     if (!r) throw new ServerError('连不上识别服务')
     if (r.status === 401 || r.status === 403) throw new ServerError('识别服务的 API Key 没有填或不对')
@@ -65,6 +68,14 @@ export function server({ baseUrl, key, model }: AsrConfig): { hear: Hear; check:
 const words = async (hear: Hear, s: Speech, hot: Hotwords, list: string[], offset: number): Promise<Word[]> =>
   polish(place(await hear(s.pcm, list), s.pcm), hot).map(w => ({ ...w, start: w.start + s.at + offset, end: w.end + s.at + offset }))
 
+const textOf = (ws: Word[]): string => ws.map(w => w.text).join('')
+
+// 整张热词表会干扰识别，只发和这句话读音相近的几个；一个都不像时才发整张表
+function likely(text: string, list: string[]): string[] {
+  const found = near(text, list)
+  return found.length ? found.map(x => x.word) : list
+}
+
 export class RemoteLive {
   private todo: Speech[] = []
   private n = 0
@@ -72,6 +83,7 @@ export class RemoteLive {
   private away = false
   private closing = false
   peek = true
+  guess = ''
   private running?: Promise<void>
   private hear: Hear
   private vad: Vad
@@ -104,13 +116,15 @@ export class RemoteLive {
       if (!s && (!open || !this.peek || this.closing || end(open) - this.asked < FRESH)) return
       try {
         if (s) {
-          const ws = await words(this.hear, s, this.hot, this.list, this.offset)
+          const ws = await words(this.hear, s, this.hot, likely(this.guess, this.list), this.offset)
+          if (this.peek) this.guess = ''
           this.todo.shift()
           this.asked = end(s)
           this.out([{ type: 'commit', words: ws, until: end(s) + this.offset }, ...(this.todo.length || this.vad.current ? [] : [{ type: 'eou' } as const]), { type: 'partial', words: [] }])
         } else {
           this.asked = end(open!)
           const ws = await words(this.hear, open!, this.hot, this.list, this.offset)
+          this.guess = textOf(ws)
           if (!this.todo.length && this.peek) this.out([{ type: 'partial', words: ws }])
         }
         failed = 0
@@ -134,20 +148,28 @@ export class RemoteLive {
 
 export class RemoteFile {
   private hear: Hear
+  private once: boolean
   private vad: Vad
   private hot: Hotwords
   private list: string[]
   private wait: number
 
-  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], wait = 2000) { this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.wait = wait }
+  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], once = false, wait = 2000) { this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.once = once; this.wait = wait }
 
   async push(pcm: Float32Array): Promise<Word[]> { return this.read(await this.vad.push(pcm)) }
   async finish(): Promise<Word[]> { return this.read(this.vad.finish()) }
 
+  private async twice(s: Speech): Promise<Word[]> {
+    const ws = await words(this.hear, s, this.hot, this.list, 0)
+    if (this.once) return ws
+    const found = near(textOf(ws), this.list)
+    return found.some(x => !x.there && x.score >= ALIKE) ? words(this.hear, s, this.hot, found.map(x => x.word), 0) : ws
+  }
+
   private async read(found: Speech[]): Promise<Word[]> {
     const out: Word[] = []
     for (const s of found) for (let tried = 1; ; tried++) {
-      try { out.push(...await words(this.hear, s, this.hot, this.list, 0)); break } catch (e) { if (!(e instanceof ServerError) || tried >= TRIES) throw e }
+      try { out.push(...await this.twice(s)); break } catch (e) { if (!(e instanceof ServerError) || tried >= TRIES) throw e }
       await sleep(this.wait)
     }
     return out

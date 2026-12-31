@@ -17,9 +17,10 @@ export type Request =
   | { type: 'open'; name: string; phrases: string[]; score: number; offset: number; hold?: boolean }
   | { type: 'phrases'; phrases: string[]; score: number }
   | { type: 'peek'; on: boolean }
+  | { type: 'guess'; name: string; text: string }
   | { type: 'push'; name: string; pcm: Float32Array }
   | { type: 'close'; id: number; name: string }
-  | { type: 'file-open'; id: number; phrases: string[]; score: number; hold?: boolean }
+  | { type: 'file-open'; id: number; phrases: string[]; score: number; hold?: boolean; once?: boolean }
   | { type: 'file-push'; id: number; pcm: Float32Array }
   | { type: 'file-finish'; id: number }
 export type Reply =
@@ -72,9 +73,10 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
     }
     case 'phrases': { const hot = new Hotwords(m.phrases, 0, []); for (const s of far.values()) s.setWords(hot, m.phrases); return }
     case 'peek': peek = m.on; for (const s of far.values()) s.peek = peek; return
+    case 'guess': { const s = far.get(m.name); if (s) s.guess = m.text; return }
     case 'push': { const s = far.get(m.name); if (!s) return; await s.push(m.pcm); return post({ type: 'events', name: m.name, events: [], heard: s.heard }) }
     case 'close': { const s = far.get(m.name); far.delete(m.name); return s?.finish() }
-    case 'file-open': file = new RemoteFile(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases)
+    case 'file-open': file = new RemoteFile(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.once)
   }
 }
 
