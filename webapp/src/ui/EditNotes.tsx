@@ -1,14 +1,16 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
-import { applyEdit, CONCLUSIONS, newItem, newPoint, newTerm, newTopic, startEdit, TODOS, type EditItem } from '../core/edit.ts'
+import { applyEdit, CONCLUSIONS, newFollowed, newItem, newPoint, newTerm, newTopic, startEdit, TODOS, type EditItem } from '../core/edit.ts'
 import { BLANK, counted } from '../core/layout.ts'
 import type { Session } from '../core/models.ts'
 import { namesIn, orderOf } from '../core/notes.ts'
 import { renamer } from '../core/speakers.ts'
 import { shown } from '../core/correction.ts'
+import { FOLLOW_TITLE } from '../core/series.ts'
 import { swapsOf, type Swap } from '../core/spread.ts'
 import { Icon, IconButton } from './bits.tsx'
 
+const same = (t: string): string => t
 const Typed = createContext<Map<object, [string, string]>>(new Map())
 
 function Field({ raw, name, label, onChange, onEnter, focus, big, hint }: { raw: string; name: (t: string) => string; label: string; onChange: (t: string) => void; onEnter?: () => void; focus?: boolean; big?: boolean; hint?: string }) {
@@ -29,13 +31,13 @@ function Field({ raw, name, label, onChange, onEnter, focus, big, hint }: { raw:
 export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; onClose: (swaps?: Swap[]) => void }) {
   const app = useApp()
   const [base] = useState(s)
-  const [d] = useState(() => startEdit(s.notes!))
+  const [d] = useState(() => startEdit(s.notes!, s.web?.follow))
   const [name] = useState(() => renamer(namesIn(s)))
   const [, draw] = useState(0)
   const [touched, setTouched] = useState(false)
   const [added, setAdded] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const put = () => { if (timer.current === undefined) return; clearTimeout(timer.current); timer.current = undefined; const r = applyEdit(base, d); app.mutate(base.id, x => ({ ...x, notes: r.notes, web: { ...x.web, done: r.done } })) }
+  const put = () => { if (timer.current === undefined) return; clearTimeout(timer.current); timer.current = undefined; const r = applyEdit(base, d); app.mutate(base.id, x => ({ ...x, notes: r.notes, web: { ...x.web, done: r.done, ...(r.follow ? { follow: r.follow } : {}) } })) }
   const change = (f: () => void, redraw = false) => { f(); setTouched(true); if (redraw) draw(n => n + 1); clearTimeout(timer.current); timer.current = setTimeout(put, 400) }
   useEffect(() => { addEventListener('pagehide', put, true); return () => { removeEventListener('pagehide', put, true); put() } }, [])
   const [typed] = useState(() => new Map<object, [string, string]>())
@@ -44,7 +46,7 @@ export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; o
     const swaps = [...typed.values()].flatMap(([a, b]) => swapsOf(a, b, { words: app.fixes.words(), corpus })).filter(w => w.slip)
     onClose(swaps.filter((w, i) => swaps.findIndex(x => x.from === w.from) === i))
   }
-  const undo = () => { clearTimeout(timer.current); timer.current = undefined; app.mutate(base.id, x => ({ ...x, notes: base.notes, web: { ...x.web, done: base.web?.done } })); onClose() }
+  const undo = () => { clearTimeout(timer.current); timer.current = undefined; app.mutate(base.id, x => ({ ...x, notes: base.notes, web: { ...x.web, done: base.web?.done, ...(base.web?.follow ? { follow: base.web.follow } : {}) } })); onClose() }
   const add = <T extends { key: number }>(list: T[], x: T, after = list.length - 1) => { setAdded(x.key); change(() => list.splice(after + 1, 0, x), true) }
   const drop = <T,>(list: T[], x: T) => change(() => list.splice(list.indexOf(x), 1), true)
   const Remove = ({ what, onClick }: { what: string; onClick: () => void }) => <IconButton icon="trash" label={`删除${what}`} onClick={onClick} />
@@ -89,5 +91,13 @@ export function EditNotes({ s, focus, onClose }: { s: Session; focus?: string; o
         return d.lists[part] || base.notes!.sections?.some(x => x.title === part) ? list(part, part) : null
       })}
     </>}
+    {base.web?.follow && <section><h4>{FOLLOW_TITLE}</h4><ul>{d.follow.map((i, k) => { const which = `${FOLLOW_TITLE}第 ${k + 1} 条`; return <li key={i.key}>
+      <div className="fields">
+        <Field raw={i.show} name={same} label={which} hint="内容" focus={i.key === added} onChange={t => change(() => { i.show = t })} onEnter={() => add(d.follow, newFollowed(), k)} />
+        <div className="line"><Field raw={i.owner} name={same} label={`${which}的负责人`} hint="负责人" onChange={t => change(() => { i.owner = t })} /><Field raw={i.due} name={same} label={`${which}的期限`} hint="期限" onChange={t => change(() => { i.due = t })} /></div>
+        <Field raw={i.note} name={name} label={`${which}的进展`} hint="进展" onChange={t => change(() => { i.note = t })} />
+      </div>
+      <Remove what={which} onClick={() => drop(d.follow, i)} />
+    </li> })}</ul><button type="button" className="add" aria-label={`${FOLLOW_TITLE}加一条`} onClick={() => add(d.follow, newFollowed())}><Icon name="plus" size={14} />加一条</button></section>}
   </div></Typed>
 }

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { emptyNotes, type Line, type NoteItem, type Notes, type Session } from '../../src/core/models.ts'
+import { applyEdit, newFollowed, startEdit, TODOS } from '../../src/core/edit.ts'
 import { markdown, txt } from '../../src/core/export.ts'
 import { blocks } from '../../src/core/document.ts'
 import { followed, leftOf, marked, moved, previous, prior, seriesKey } from '../../src/core/series.ts'
@@ -68,4 +69,24 @@ test('导出和复制时写明做完了没有', async () => {
   expect(txt(s, 'notes')).toContain('☑ 约托管行：已完成')
   expect(blocks(s, 'notes').filter(b => b.text.startsWith('约托管行')).map(b => b.kind)).toEqual(['done'])
   expect(markdown(s, 'transcript')).not.toContain('上次留下的事')
+})
+
+test('上次留下的事能改文字、增删，改完打勾和下一场仍然接得上', async () => {
+  const s: Session = { ...B, web: { follow: await followed(chat, B, A, 'Simplified Chinese') } }
+  const d = startEdit(s.notes!, s.web!.follow)
+  d.follow[0].show = '发敞口明细表'
+  d.follow[0].note = '周五下班前发'
+  d.follow[2].note = '会后问过，下周定'
+  d.follow.splice(1, 1)
+  d.follow.push({ ...newFollowed(), show: '补一份说明', owner: '李强' }, newFollowed())
+  d.lists[TODOS][0].text = '周五发敞口明细表'
+  const r = applyEdit(s, d)
+  const next: Session = { ...s, notes: r.notes, web: { done: r.done, follow: r.follow } }
+  expect(r.follow!.items.map(i => [i.text, i.show, i.state, i.note, i.same])).toEqual([['发敞口表', '发敞口明细表', 'open', '周五下班前发', '周五发敞口明细表'], ['口径按哪天算', '口径按哪天算', 'open', '会后问过，下周定', undefined], ['补一份说明', '补一份说明', 'open', undefined, undefined]])
+  expect(markdown(next, 'notes')).toContain('- [ ] 发敞口明细表（张敏）：没完成，周五下班前发\n')
+  expect(markdown(next, 'notes')).not.toContain('约托管行')
+  expect(leftOf(next).map(i => i.show)).toEqual(['周五发敞口明细表', '口径按哪天算', '补一份说明'])
+  const [a, b] = marked([A, next], 'b', '周五发敞口明细表', true)
+  expect([a.web!.done, b.web!.follow!.items[0].state]).toEqual([['改限额', '发敞口表'], 'done'])
+  expect(applyEdit(B, startEdit(B.notes!)).follow).toBeUndefined()
 })

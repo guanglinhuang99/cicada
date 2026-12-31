@@ -79,7 +79,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
       <div className="notes-top">
         <h3>纪要</h3><span className="grow" />
         {(app.ai || n) && <><select aria-label="纪要模板" value={current.id} disabled={busy} onChange={e => { if (e.target.value === '+') setLearning(true); else if (n) go(e.target.value); else app.set({ template: e.target.value }) }}>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}{app.ai && <option value="+">＋ 用以前的纪要新建</option>}</select>
-        {n && !live && <IconButton icon="edit" label="改纪要" disabled={busy} onClick={() => setEditing({})} />}
+        {n && !live && <IconButton icon="edit" label="改纪要" disabled={busy || app.catching.has(s.id)} onClick={() => setEditing({})} />}
         {n && <IconButton icon="redo" label="重新生成纪要" disabled={busy || !s.lines.length} onClick={() => go(current.id)} />}</>}
       </div>
       {app.ai && (s.lines.length > 0 || live) && <Asking s={s} onJump={(id, t) => (id === s.id ? onJump(t) : onOpen(id, t))} />}

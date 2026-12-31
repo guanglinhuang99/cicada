@@ -21,7 +21,7 @@ export function Followed({ s, onJump, onOpen }: { s: Session; onJump: (t: number
   const app = useApp()
   const f = s.web?.follow
   const busy = app.catching.has(s.id)
-  if (!f && !busy) return null
+  if (!f?.items.length && !busy) return null
   const from = f && app.get(f.from)
   const d = f && new Date(f.at)
   return <section className="follow"><h4>{FOLLOW_TITLE}{from && d && <button type="button" className="link" title={`打开「${displayTitle(from)}」`} onClick={() => onOpen(from.id)}>{d.getMonth() + 1}月{d.getDate()}日</button>}</h4>
@@ -46,6 +46,6 @@ export function AfterModal({ s, onClose }: { s: Session; onClose: () => void }) 
   return <Modal title="接着哪场会" onClose={onClose}>
     <p className="body">选好后，喵记会核对那场会留下的事，在纪要里写明哪些做完了、哪些还没有。</p>
     <AfterSelect value={id} onChange={setId} before={s} />
-    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { void app.follow(s.id, id).catch(app.fail); onClose() }}>确定</button></footer>
+    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { if (id !== now || !s.web?.follow) void app.follow(s.id, id).catch(app.fail); onClose() }}>确定</button></footer>
   </Modal>
 }
