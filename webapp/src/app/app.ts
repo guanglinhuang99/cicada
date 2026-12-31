@@ -27,6 +27,7 @@ import type { Material } from '../core/materials.ts'
 import { byRule, fill, prepare, type Found } from '../core/prep.ts'
 import { keysOf, lost, suggest, type Suggestion } from '../core/suggest.ts'
 import { carry } from '../core/todos.ts'
+import { answer, type Past, type Ref } from '../core/ask.ts'
 import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
@@ -51,6 +52,7 @@ export type JobKind = 'decode' | 'transcribe' | 'voices' | 'review' | 'model'
 export interface Job { kind: JobKind; done: number; text: string }
 interface Translating { id: string; line: string; ai: boolean; whole: boolean; tries: number; blank: number }
 export type NotesState = { state: 'updating'; draft?: Notes } | { state: 'failed'; message: string; kind?: string }
+export interface Question { id: string; q: string; all: boolean; text: string; refs: Ref[]; state: 'asking' | 'done' | 'failed'; message?: string }
 export interface Toast { text: string; undo?: () => void; at: number; bad?: boolean }
 
 export class App {
@@ -65,6 +67,7 @@ export class App {
   vocabulary = new Vocabulary([])
   fixes = new Fixes(this.vocabulary, () => this.live?.session.web?.context?.words ?? [])
   folder!: FolderExport
+  questions = new Map<string, Question[]>()
   downloads = new Map<string, number>()
   toast?: Toast
   unencodable = new Set<string>()
@@ -746,6 +749,35 @@ export class App {
     }).finally(() => { this.noting.delete(id); this.lastNotes = Date.now(); this.changed() })
     this.noting.set(id, p)
     return p
+  }
+
+  private answers = new Map<string, AbortController>()
+
+  async question(scope: string, q: string, all: boolean): Promise<void> {
+    const text = q.trim()
+    if (!text || !this.ai) return
+    const before = this.questions.get(scope) ?? []
+    const mine: Question = { id: newId(), q: text, all, text: '', refs: [], state: 'asking' }
+    const put = (change: Partial<Question>) => { this.questions.set(scope, (this.questions.get(scope) ?? []).map(x => (x.id === mine.id ? { ...x, ...change } : x))); this.changed() }
+    this.questions.set(scope, [...before, mine])
+    this.changed()
+    const stop = new AbortController()
+    this.answers.set(mine.id, stop)
+    const past = before.filter(x => x.state === 'done' && x.all === all).map((x): Past => ({ q: x.q, answer: x.text }))
+    try {
+      const list = all ? this.list : this.list.filter(s => s.id === scope)
+      const r = await answer((system, user, o) => chat(this.settings.ai, system, user, o), list, text, { past, signal: stop.signal, onText: (t, refs) => put({ text: t, refs }) })
+      put({ ...r, state: 'done' })
+    } catch (e) {
+      if (stop.signal.aborted) this.dropQuestion(scope, mine.id)
+      else put({ state: 'failed', message: (e as Error).message })
+    } finally { this.answers.delete(mine.id) }
+  }
+
+  dropQuestion(scope: string, id: string): void {
+    this.answers.get(id)?.abort()
+    this.questions.set(scope, (this.questions.get(scope) ?? []).filter(x => x.id !== id))
+    this.changed()
   }
 
   tickNotes(id: string): void {

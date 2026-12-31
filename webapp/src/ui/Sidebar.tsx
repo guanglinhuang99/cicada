@@ -22,7 +22,7 @@ function when(s: Session): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())} · ${lengthText(s)}`
 }
 
-export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, page }: { onTodos: () => void; onSettings: () => void; onImport: () => void; onNew: () => void; onPick: (id: string, q?: string) => void; page: string | null }) {
+export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, onAsk, page }: { onAsk: () => void; onTodos: () => void; onSettings: () => void; onImport: () => void; onNew: () => void; onPick: (id: string, q?: string) => void; page: string | null }) {
   const app = useApp()
   const [query, setQuery] = useState('')
   const q = query.trim()
@@ -53,6 +53,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, page }: 
       <label className="search"><Icon name="search" /><input type="search" placeholder="搜索会议" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索会议" /></label>
       <button type="button" className="new" onClick={onNew} disabled={!!app.live}><Icon name="plus" />新建会议</button>
       <button type="button" className="all-todos" aria-current={page === 'todos'} onClick={onTodos}><Icon name="check" />待办{left > 0 && <small>{left}</small>}</button>
+      <button type="button" className="all-todos" aria-current={page === 'ask'} onClick={onAsk}><Icon name="chat" />提问</button>
       <div className="records">
         {app.live && !q && <button type="button" className="record live" aria-current={!page && app.selected === app.live.id} onClick={() => onPick(app.live!.id)}><b><i className="dot" />{displayTitle(app.live.session)}</b><span>正在进行 · {clock(app.live.time)}</span></button>}
         {found ? (found.length ? found.map(f => item(f.s, f.line ? `${f.count} 处 · ${shown(f.line).slice(0, 24)}` : undefined)) : <p className="empty">没有找到</p>)
@@ -60,7 +61,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, page }: 
       </div>
       <div className="side-end">
         <button type="button" onClick={onImport}><Icon name="import" />导入</button>
-        <button type="button" onClick={onSettings} aria-current={!!page && page !== 'todos'}><Icon name="gear" />设置</button>
+        <button type="button" onClick={onSettings} aria-current={!!page && page !== 'todos' && page !== 'ask'}><Icon name="gear" />设置</button>
       </div>
     </nav>
   )

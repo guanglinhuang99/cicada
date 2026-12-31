@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Thumb } from './motion.tsx'
 
 const PATHS: Record<string, string> = {
-  plus: 'M12 5v14M5 12h14', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4', import: 'M12 3v12m0 0 4-4m-4 4-4-4M5 20h14', gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8.500 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
+  send: 'M12 19V5m-6 6 6-6 6 6', plus: 'M12 5v14M5 12h14', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4', import: 'M12 3v12m0 0 4-4m-4 4-4-4M5 20h14', gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8.500 19.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z',
   mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm-6-4a6 6 0 0 0 12 0M12 17v4', micoff: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm-6-4a6 6 0 0 0 12 0M12 17v4M4 4l16 16',
   speaker: 'M4 10v4h4l5 4V6L8 10H4Zm12-1a4 4 0 0 1 0 6m2.500-8.500a8 8 0 0 1 0 11', speakeroff: 'M4 10v4h4l5 4V6L8 10H4Zm12 0 5 5m0-5-5 5', pause: 'M8 5v14M16 5v14', play: 'M7 4.500v15l12-7.500-12-7.500Z', stop: 'M7 7h10v10H7z',
   close: 'M6 6l12 12M18 6 6 18', more: 'M5 12h.01M12 12h.01M19 12h.01', export: 'M12 15V3m0 0 4 4m-4-4L8 7M5 13v6h14v-6', edit: 'M4 20h4L19 9l-4-4L4 16v4Z', check: 'M5 12.500l4.500 4.500L19 7.500', trash: 'M5 7h14M10 7V4h4v3m-7 0 1 13h8l1-13', redo: 'M19 12a7 7 0 1 1-2-5l2 2m0-4v4h-4',

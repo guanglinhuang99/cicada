@@ -7,6 +7,7 @@ import { isDone, tick } from '../core/todos.ts'
 import type { Swap } from '../core/spread.ts'
 import { Confirm, Icon, IconButton } from './bits.tsx'
 import { EditNotes } from './EditNotes.tsx'
+import { Asking } from './Asking.tsx'
 import { Dial } from './motion.tsx'
 import { SpreadModal } from './Spread.tsx'
 import { LearnTemplate } from './Templates.tsx'
@@ -54,7 +55,7 @@ const Items = ({ title, items, onJump, box, done, onDone, draft }: { draft?: boo
   <section className={box ? 'note-card' : ''}><h4>{title}</h4>{items.length ? <ul>{items.map((i, k) => <li key={k} className={onDone ? `todo ${done?.(k) ? 'done' : ''}` : ''}>{onDone && <Tick text={i.text} on={!!done?.(k)} onChange={on => onDone(k, on)} />}<Said t={i.t} weak={!i.support && !draft} onJump={onJump}><span className="what"><Rich text={i.text} /></span>{(i.owner || i.due) && <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span>}</Said></li>)}</ul> : <p className="help">会上没有提到</p>}</section>
 )
 
-export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: number) => void; onSettings: () => void }) {
+export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJump: (t: number) => void; onOpen: (id: string, t?: number) => void; onSettings: () => void }) {
   const app = useApp()
   const st = app.notesState.get(s.id)
   const draft = st?.state === 'updating' ? st.draft : undefined
@@ -80,6 +81,7 @@ export function NotesPanel({ s, onJump, onSettings }: { s: Session; onJump: (t: 
         {n && !live && <IconButton icon="edit" label="改纪要" disabled={busy} onClick={() => setEditing({})} />}
         {n && <IconButton icon="redo" label="重新生成纪要" disabled={busy || !s.lines.length} onClick={() => go(current.id)} />}</>}
       </div>
+      {app.ai && (s.lines.length > 0 || live) && <Asking s={s} onJump={(id, t) => (id === s.id ? onJump(t) : onOpen(id, t))} />}
       {busy && (n ? <p className="busy"><i className="spin" />{draft ? '正在写纪要' : '正在更新纪要'}</p> : <div className="busy big"><Dial />正在写纪要</div>)}
       {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}</div>}
       {!n && !busy && !st && <div className="notes-empty">

@@ -184,7 +184,7 @@ function CopyNotes({ s }: { s: Session }) {
   return <button type="button" className="primary" aria-label={done ? '已复制' : '复制纪要'} title="复制纪要" onClick={() => void navigator.clipboard.writeText(markdown(s, 'notes')).then(() => setDone(true)).catch(() => app.say('复制不了，请用导出'))}><Icon name={done ? 'check' : 'copy'} /><span>{done ? '已复制' : '复制纪要'}</span></button>
 }
 
-export function Meeting({ s, query, at, onSettings }: { s: Session; query: string; at?: number; onSettings: (page?: string) => void }) {
+export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; query: string; at?: { t: number }; onOpen: (id: string, t?: number) => void; onSettings: (page?: string) => void }) {
   const app = useApp()
   const live = app.live?.id === s.id ? app.live : undefined
   const [menu, setMenu] = useState<{ kind: 'export' | 'more' | 'view'; at: DOMRect }>()
@@ -205,7 +205,7 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
   const [ask, setAsk] = useState(false)
   const asking = !live && !job && s.hasAudio && who.any && (ask || s.web?.confirmed === false)
   const go = (t: number) => { setTab('text'); setTimeout(() => setJump({ t, n: Date.now() }), 0) }
-  useEffect(() => { if (at !== undefined) go(at) }, [at])
+  useEffect(() => { if (at) go(at.t) }, [at])
   const anyDst = s.lines.some(l => l.dst)
   const open = (kind: 'export' | 'more' | 'view') => (e: React.MouseEvent) => setMenu({ kind, at: e.currentTarget.getBoundingClientRect() })
   const act = (f: () => void) => () => { setMenu(undefined); f() }
@@ -233,12 +233,12 @@ export function Meeting({ s, query, at, onSettings }: { s: Session; query: strin
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
             <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} onCheck={() => setDialog('check')} /></div>
-            <div className="notes-inline"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></div>
+            <div className="notes-inline"><NotesPanel s={s} onJump={go} onOpen={onOpen} onSettings={() => onSettings('ai')} /></div>
           </div></div></div>
         </div>
         {(live || !app.settings.hiddenNotes) && <div className="rail">
           {live && <LiveSide live={live} hot={hot} onSettings={() => onSettings('ai')} />}
-          {!app.settings.hiddenNotes && <aside className="notes-side card scroll" aria-label="纪要"><NotesPanel s={s} onJump={go} onSettings={() => onSettings('ai')} /></aside>}
+          {!app.settings.hiddenNotes && <aside className="notes-side card scroll" aria-label="纪要"><NotesPanel s={s} onJump={go} onOpen={onOpen} onSettings={() => onSettings('ai')} /></aside>}
         </div>}
       </div>
 
