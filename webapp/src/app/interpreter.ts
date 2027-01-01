@@ -3,6 +3,7 @@ import { Mouth, type Order } from '../audio/speech.ts'
 import { Spoken, wayOf, type Way, type Ways } from '../core/interpret.ts'
 import type { Heard } from '../core/echo.ts'
 import type { Line } from '../core/models.ts'
+import { Plugin } from './plugin.ts'
 import { SITE } from './site.ts'
 import { channel, VOICE_PAGE, type FromPage, type ToPage } from './voicepage.ts'
 
@@ -11,31 +12,38 @@ const MOST = 6
 // 这个声音本来就念得慢（英文每分钟约 135 词），先提到平常说话的快慢，落后了再快一点
 const speedFor = (late: number): number => (late < 4 ? 1.2 : late < 6 ? 1.35 : 1.5)
 
-// 对方要听的英文由单独的声音页念，共享那一页时不会露出会议记录；给我听的中文在本页念
+// 对方要听的英文由单独的声音页念，共享那一页时不会露出会议记录；给我听的中文在本页念。
+// 装了喵记麦克风插件、会议又在用它时，英文直接送进会议，不用共享声音页
 export class Interpreter {
   on: Ways = { out: false, in: false }
   page: 'closed' | 'locked' | 'open' = 'closed'
   lag: Partial<Record<Way, number>> = {}
   problem = ''
+  readonly plugin: Plugin
   private app: App
+  private moved: () => void
   private id: string
   private now: () => number
   private spoken = new Spoken()
   private line = channel()
   private tab?: Window | null
-  private mouth?: Mouth
+  private mouths: Partial<Record<Way, Mouth>> = {}
   private todo: Record<Way, { id: string; end: number }[]> = { out: [], in: [] }
   private busy: Record<Way, string | undefined> = { out: undefined, in: undefined }
   private saying = new Map<string, { way: Way; end: number; text: string }>()
   private ended = false
 
-  constructor(app: App, id: string, now: () => number) {
-    this.app = app; this.id = id; this.now = now
+  constructor(app: App, id: string, now: () => number, moved: () => void) {
+    this.app = app; this.id = id; this.now = now; this.moved = moved
     this.line.onmessage = (e: MessageEvent<FromPage>) => this.heard(e.data)
     this.post({ type: 'hello' })
+    this.plugin = new Plugin(() => { moved(); this.app.changed() })
   }
 
   get active(): boolean { return this.on.out || this.on.in }
+  get piped(): boolean { return this.plugin.mic === 'using' }
+  // 念的声音会不会从这台电脑放出来
+  get aloud(): boolean { return this.on.in || (this.on.out && !this.piped && this.page !== 'closed') }
   private post(m: ToPage): void { this.line.postMessage(m) }
 
   private heard(m: FromPage): void {
@@ -44,14 +52,17 @@ export class Interpreter {
     else if (m.type === 'soon') this.next(m.id)
     else if (m.type === 'began') this.began(m.id)
     else this.finished(m.id, m.problem)
+    if (m.type === 'here' || m.type === 'gone') this.moved()
     this.app.changed()
   }
 
   set(way: Way, on: boolean): void {
     this.on = { ...this.on, [way]: on }
     this.problem = ''
-    if (way === 'out' && on && this.page === 'closed') this.openPage()
-    if (way === 'in') { if (on) this.mouth = new Mouth(); else { this.mouth?.close(); this.mouth = undefined; this.free('in') } }
+    if (way === 'out') this.plugin.turn(on)
+    if (way === 'out' && on && this.page === 'closed' && this.plugin.mic === 'none') this.openPage()
+    if (on) this.mouths[way] = new Mouth()
+    else { this.mouths[way]?.close(); delete this.mouths[way]; this.free(way) }
     this.app.changed()
   }
 
@@ -91,13 +102,13 @@ export class Interpreter {
   private free(way: Way): void { this.busy[way] = undefined; void this.go(way) }
 
   private say(way: Way, id: string, text: string, end: number): boolean {
-    if (this.ended || !this.on[way] || (way === 'out' && this.page !== 'open')) return false
+    if (this.ended || !this.on[way] || (way === 'out' && !this.piped && this.page !== 'open')) return false
     const late = this.now() - end
     if (late > LATE) { this.problem = '翻译太慢，有一句没有念。'; return false }
     const order: Order = { text, lang: way === 'out' ? 'en' : 'zh', tone: this.app.settings.tone, speed: speedFor(late) }
     this.saying.set(id, { way, end, text })
-    if (way === 'out') this.post({ type: 'say', id, config: SITE.tts, order })
-    else void this.mouth?.say(SITE.tts, order, { began: () => this.began(id), soon: () => this.next(id) }).then(() => this.finished(id), e => this.finished(id, (e as Error).message))
+    if (way === 'out' && !this.piped) this.post({ type: 'say', id, config: SITE.tts, order })
+    else void this.mouths[way]?.say(SITE.tts, order, { pipe: way === 'out' ? (pcm, rate) => this.plugin.send(pcm, rate) : undefined, began: () => this.began(id), soon: () => this.next(id) }).then(() => this.finished(id), e => this.finished(id, (e as Error).message))
     return true
   }
 
@@ -120,7 +131,8 @@ export class Interpreter {
 
   stop(): void {
     this.ended = true
-    this.mouth?.close()
+    for (const m of Object.values(this.mouths)) m.close()
+    this.plugin.close()
     this.post({ type: 'bye' })
     this.line.close()
   }

@@ -110,6 +110,8 @@ class Clip {
   more(): Promise<void> { return this.chunks.length || this.done ? Promise.resolve() : new Promise(ok => { this.wake = ok }) }
 }
 
+export interface Saying { began: () => void; soon: () => void; pipe?: (pcm: Float32Array, rate: number) => void }
+
 // 按先后念。快念完时先说一声（soon），好让下一段赶上
 export class Mouth {
   private ctx = new AudioContext()
@@ -121,28 +123,32 @@ export class Mouth {
   unlock(): Promise<void> { return this.ctx.resume() }
   onState(f: () => void): void { this.ctx.onstatechange = f }
 
-  say(c: TtsConfig, o: Order, on: { began: () => void; soon: () => void }): Promise<void> {
+  // 给了 pipe 就不在本机出声，念的声音交给它
+  say(c: TtsConfig, o: Order, on: Saying): Promise<void> {
     const clip = new Clip(c, o, this.stopped.signal)
     const mine = this.last.catch(() => {}).then(() => this.play(clip, on))
     this.last = mine
     return mine
   }
 
-  private async play(clip: Clip, on: { began: () => void; soon: () => void }): Promise<void> {
+  private async play(clip: Clip, on: Saying): Promise<void> {
     let first = true
     for (;;) {
       await clip.more()
       if (this.stopped.signal.aborted) return
       const chunk = clip.chunks.shift()
       if (!chunk) break
-      const buffer = this.ctx.createBuffer(1, chunk.pcm.length, chunk.rate)
-      buffer.copyToChannel(chunk.pcm as Float32Array<ArrayBuffer>, 0)
-      const node = this.ctx.createBufferSource()
-      node.buffer = buffer
-      node.connect(this.ctx.destination)
       const start = Math.max(this.at, this.ctx.currentTime + LEAD)
-      node.start(start)
-      this.at = start + buffer.duration
+      if (on.pipe) on.pipe(chunk.pcm, chunk.rate)
+      else {
+        const buffer = this.ctx.createBuffer(1, chunk.pcm.length, chunk.rate)
+        buffer.copyToChannel(chunk.pcm as Float32Array<ArrayBuffer>, 0)
+        const node = this.ctx.createBufferSource()
+        node.buffer = buffer
+        node.connect(this.ctx.destination)
+        node.start(start)
+      }
+      this.at = start + chunk.pcm.length / chunk.rate
       if (first) { first = false; on.began() }
     }
     if (clip.problem) throw clip.problem

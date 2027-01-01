@@ -6,7 +6,7 @@ function crc32(b: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0
 }
 
-export function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
+export function zip(files: [string, string | Uint8Array][]): Uint8Array<ArrayBuffer> {
   const enc = new TextEncoder()
   const parts: Uint8Array[] = []
   const central: Uint8Array[] = []
@@ -14,7 +14,7 @@ export function zip(files: [string, string][]): Uint8Array<ArrayBuffer> {
   const u = (...v: [number, 2 | 4][]) => { const d = new DataView(new ArrayBuffer(v.reduce((n, x) => n + x[1], 0))); let o = 0; for (const [n, w] of v) { if (w === 2) d.setUint16(o, n, true); else d.setUint32(o, n, true); o += w } return new Uint8Array(d.buffer) }
   for (const [name, text] of files) {
     const n = enc.encode(name)
-    const b = enc.encode(text)
+    const b = typeof text === 'string' ? enc.encode(text) : text
     const same: [number, 2 | 4][] = [[20, 2], [0x800, 2], [0, 2], [0, 2], [0x21, 2], [crc32(b), 4], [b.length, 4], [b.length, 4], [n.length, 2], [0, 2]]
     parts.push(u([0x04034b50, 4], ...same), n, b)
     central.push(u([0x02014b50, 4], [20, 2], ...same, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), n)

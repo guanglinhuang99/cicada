@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "喵记麦克风",
+  "description": "在网页会议里多一个“喵记麦克风”。开着同声传译时，对方听到的是英文；没开时，就是你平时的麦克风。",
+  "version": "1.0",
+  "minimum_chrome_version": "116",
+  "icons": { "64": "icon-64.png", "192": "icon-192.png" },
+  "permissions": ["scripting", "storage"],
+  "host_permissions": [],
+  "background": { "service_worker": "hub.js" },
+  "content_scripts": [
+    { "js": ["site.js"], "matches": [], "run_at": "document_start" },
+    { "js": ["page.js"], "matches": [], "run_at": "document_start", "all_frames": true, "world": "MAIN" },
+    { "js": ["link.js"], "matches": [], "run_at": "document_start", "all_frames": true }
+  ]
+}

@@ -22,9 +22,9 @@
 html, body, #root { height:100% }
 body { font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif; background:radial-gradient(900px 600px at 90% -10%,var(--glow),transparent) var(--ground); color:var(--ink); overflow:hidden; overflow-wrap:anywhere }
 button, input, select, textarea { font:inherit; color:inherit }
-button, a.button { background:var(--sheet); border:1px solid var(--line); border-radius:var(--r); padding:5px 15px; min-height:36px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap; text-decoration:none; transition:background .2s,transform .4s var(--spring) }
-button:hover:not(:disabled), a.button:hover { background:var(--fill) }
-button:active:not(:disabled), a.button:active { transform:scale(.97) }
+button, a:where(.button) { color:inherit; background:var(--sheet); border:1px solid var(--line); border-radius:var(--r); padding:5px 15px; min-height:36px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap; text-decoration:none; transition:background .2s,transform .4s var(--spring) }
+button:hover:not(:disabled), a:where(.button):hover { background:var(--fill) }
+button:active:not(:disabled), a:where(.button):active { transform:scale(.97) }
 button:disabled { opacity:.45; cursor:default }
 :focus-visible { outline:2.5px solid var(--accent); outline-offset:2px }
 input, select, textarea { background:var(--sheet); border:1px solid var(--line); border-radius:var(--r); padding:6px 13px; min-height:36px; min-width:0 }
@@ -188,3 +188,4 @@ dialog { margin:auto; border:0; border-radius:var(--r-l); padding:0; background:
 .source { display:inline-flex; min-height:0; padding:0 6px; margin:0 0 0 5px; font-size:11.5px; line-height:1.7; border:0; border-radius:var(--r-s); background:var(--pale); color:var(--accent-ink); font-variant-numeric:tabular-nums; vertical-align:baseline } .todos .ask form { padding:7px 8px 7px 10px; box-shadow:var(--card-shadow) } .todos .answer { background:var(--sheet); box-shadow:var(--card-shadow); padding:14px 20px 16px } .todos .answers { gap:14px }
 .left { display:flex; flex-direction:column; gap:2px } .left .note-text { margin:0; padding:3px 0 } .last .line select { max-width:min(360px,60vw) } .before { overflow-y:auto; min-height:92px } .before h3 { margin-bottom:6px }
 .follow h4 { display:flex; align-items:baseline; gap:8px } .follow h4 .link { min-height:0; padding:0; font-size:12px } .follow .note-text { margin:0; padding:4px 0 0 } .fate { font-size:13px; line-height:1.6; color:var(--soft); display:flex; gap:8px; align-items:baseline } .fate b { flex:none; font-weight:600; color:var(--faint) } .fate.done b { color:var(--ok) } .fate.open b { color:var(--warn) } .fate button { border:0; background:none; padding:0; min-height:0; text-align:left; white-space:normal; font-size:13px; line-height:1.6; color:inherit; display:inline } .fate button small { color:var(--accent-ink); font-size:11.5px; margin-left:7px; font-variant-numeric:tabular-nums }
+.install { list-style:decimal; padding-left:1.5em; display:flex; flex-direction:column; gap:14px; margin:4px 0 } .install li > span { display:block; margin-bottom:6px } .install code { user-select:all }

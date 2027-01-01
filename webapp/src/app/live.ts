@@ -43,6 +43,7 @@ export class Live {
   micLabel = ''
   remoteLabel = ''
   readonly interpreter: Interpreter
+  private echo: boolean
   private app: App
   private capture: Capture
   private asr!: AsrClient
@@ -68,7 +69,8 @@ export class Live {
     this.capture = capture
     this.id = s.id
     this.source = o.remote
-    this.interpreter = new Interpreter(app, s.id, () => this.time)
+    this.interpreter = new Interpreter(app, s.id, () => this.time, () => this.retune())
+    this.echo = app.settings.echo && !s.room
     const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
     this.connect()
@@ -271,12 +273,14 @@ export class Live {
 
   private brisk(): void { this.asr.speak(this.session.web?.language ?? '', this.interpreter.active) }
   // 浏览器去回声时，会把和念出来的声音同时说的话一起压掉，所以念的时候不去回声，靠耳机和 Spoken 防回录
-  private get deaf(): boolean { return this.app.settings.echo && !this.session.room && !this.interpreter.active }
+  private get deaf(): boolean { return this.app.settings.echo && !this.session.room && !this.interpreter.aloud }
   interpret(way: Way, on: boolean): void {
-    const was = this.deaf
     this.interpreter.set(way, on)
     if (this.model === 'ready') this.brisk()
-    if (this.has('mic') && this.deaf !== was) void this.useMic(this.app.settings.micId).catch(this.app.fail)
+    this.retune()
+  }
+  private retune(): void {
+    if (this.has('mic') && !this.stopping && this.deaf !== this.echo) void this.useMic(this.app.settings.micId).catch(this.app.fail)
   }
 
   private block(mic: Float32Array, remote: Float32Array): void {
@@ -492,7 +496,8 @@ export class Live {
   }
 
   async useMic(deviceId: string): Promise<void> {
-    const s = await openMic({ deviceId, echo: this.deaf, noise: this.app.settings.noise, gain: !this.app.onlyMe(this.session) })
+    this.echo = this.deaf
+    const s = await openMic({ deviceId, echo: this.echo, noise: this.app.settings.noise, gain: !this.app.onlyMe(this.session) })
     if (this.stopping) { stopAll(s); return }
     this.capture.attach('mic', s)
     this.capture.mute('mic', this.lanes.mic.muted)

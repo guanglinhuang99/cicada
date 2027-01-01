@@ -9,6 +9,7 @@ import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/expor
 import { CaptureError, meter, MAC_SOUND_SETTINGS, microphones, platform, soundSwitch } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
 import type { Way } from '../core/interpret.ts'
+import { SITE } from '../app/site.ts'
 import { AUTO } from '../core/languages.ts'
 import { typed } from '../core/spread.ts'
 import { heardWords } from '../core/heard.ts'
@@ -17,6 +18,7 @@ import { labels } from '../core/speakers.ts'
 import { active } from '../core/vocabulary.ts'
 import { Confirm, Icon, Modal, Pop, save, Segmented, SpokenSelect, Toggle } from './bits.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
+import { MicModal } from './MicModal.tsx'
 import { AfterModal, LeftList } from './Left.tsx'
 import { ready } from '../core/series.ts'
 import { OnePage } from './OnePage.tsx'
@@ -145,18 +147,25 @@ function LiveBar({ live }: { live: Live }) {
 function Interpreting({ live }: { live: Live }) {
   const app = useApp()
   const i = live.interpreter
+  const { mic } = i.plugin
+  const [install, setInstall] = useState(false)
   const lag = (way: Way) => (i.lag[way] === undefined ? null : <small>上一句说完 {i.lag[way]!.toFixed(1)} 秒后念出</small>)
   return (
     <section className="card interpreting">
       <header><h3>中英同声传译</h3><span className="tag">试用</span><span className="grow" />{i.active && <Segmented label="念的声音" value={app.settings.tone} options={[['male', '男声'], ['female', '女声']]} onChange={tone => app.set({ tone })} />}</header>
       <div className="line"><span className="grow"><b>我说中文，对方听英文</b>{i.on.out && lag('out')}</span><Toggle label="我说中文，对方听英文" on={i.on.out} onChange={v => live.interpret('out', v)} /></div>
-      {i.on.out && (i.page === 'closed' ? <button type="button" onClick={() => i.openPage()}>重新打开声音页</button>
-        : i.page === 'locked' ? <p className="help">还没有声音，请到弹出的声音页点一下“打开声音”。</p>
-          : i.lag.out === undefined && <ol className="help"><li>在会议软件里共享声音页或电脑声音</li><li>把会议软件的麦克风静音</li></ol>)}
+      {i.on.out && (mic === 'using' ? i.lag.out === undefined && <p className="help">会议正在用喵记麦克风，别在会议里静音，否则对方听不到英文</p>
+        : mic === 'locked' ? <p className="help">浏览器还没放行声音，请到会议网页的空白处点一下</p>
+          : i.page === 'locked' ? <p className="help">还没有声音，请到弹出的声音页点一下“打开声音”。</p>
+            : i.page === 'open' ? i.lag.out === undefined && <ol className="help"><li>在会议软件里共享声音页或电脑声音</li><li>把会议软件的麦克风静音</li></ol>
+              : mic === 'idle' ? <><p className="help">到会议网页的麦克风设置里，选“喵记麦克风”</p><button type="button" onClick={() => i.openPage()}>用会议软件开的会？改用声音页</button></>
+                : <button type="button" onClick={() => i.openPage()}>重新打开声音页</button>)}
       <div className="line"><span className="grow"><b>对方说英文，我听中文</b>{i.on.in && lag('in')}</span><Toggle label="对方说英文，我听中文" on={i.on.in} onChange={v => live.interpret('in', v)} /></div>
-      {i.on.in && i.on.out && <p className="help">共享电脑声音时，对方也会听到中文</p>}
-      {i.active && i.lag.out === undefined && i.lag.in === undefined && <p className="help"><b>请戴耳机</b>，不然念出来的声音会混进麦克风</p>}
+      {i.on.in && i.on.out && !i.piped && <p className="help">共享电脑声音时，对方也会听到中文</p>}
+      {i.aloud && i.lag.out === undefined && i.lag.in === undefined && <p className="help"><b>请戴耳机</b>，不然念出来的声音会混进麦克风</p>}
+      {i.on.out && SITE.mic && mic === 'none' && <button type="button" className="link" onClick={() => setInstall(true)}>在浏览器里开会？改用喵记麦克风</button>}
       {i.problem && <p className="help bad" role="status">{i.problem}</p>}
+      {install && <MicModal ready={mic !== 'none'} onClose={() => setInstall(false)} />}
     </section>
   )
 }
