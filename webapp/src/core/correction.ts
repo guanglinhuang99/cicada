@@ -56,6 +56,11 @@ export function apply(fixes: LineFix[] | undefined, src: string): { text: string
 }
 
 export const shown = (l: { src: string; fixes?: LineFix[] }): string => (l.fixes?.length ? apply(l.fixes, l.src).text : l.src)
+// 交给模型的原文：「円」「원」照抄进中文常变成人民币的「元」
+export const told = (l: { src: string; srcLang: string; fixes?: LineFix[] }): string => {
+  const text = shown(l)
+  return l.srcLang === 'ja' ? text.replace(/(?<=[\d〇一二三四五六七八九十百千万億兆])\s?円/g, '日元') : l.srcLang === 'ko' ? text.replace(/(?<=[\d일이삼사오육칠팔구십백천만억조])\s?원/g, '韩元') : text
+}
 
 export interface Edit { from: string; to: string; confidence: number }
 export type Verdict = 'apply' | 'ask' | 'drop'

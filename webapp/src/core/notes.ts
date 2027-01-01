@@ -1,7 +1,7 @@
 import { arr, num, obj, objs, parseObject, parsePartial, str, writeJson } from './json.ts'
 import { clock, emptyNotes, iso, notesEmpty, type Fishbone, type Layout, type Line, type NoteItem, type Notes, type NoteTerm, type NoteTopic, type Session } from './models.ts'
 import { labels, namedNotes, type Labels } from './speakers.ts'
-import { shown } from './correction.ts'
+import { shown, told } from './correction.ts'
 import { layoutFormat, readLayoutNotes, whenHeld } from './layout.ts'
 import { writtenIn } from './text.ts'
 import type { ChatOptions } from './llm.ts'
@@ -186,9 +186,10 @@ export function abroadSums(lines: Line[], from: number, layout = false): string 
 
 export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, ask: Ask, o: { final: boolean; frozen?: number; part?: [number, number] }): string {
   const { final, frozen = 0, part } = o
+  const chinese = ask.language.includes('Chinese')
   const line = (i: number) => {
     const l = lines[i]
-    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? (ask.template.layout ? '说话人0' : '你') : who.number(l) || !who.any ? who.name(l).replace('说话人 ', '说话人') : '未识别'}] ${shown(l)}`
+    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? (ask.template.layout ? '说话人0' : '你') : who.number(l) || !who.any ? who.name(l).replace('说话人 ', '说话人') : '未识别'}] ${(chinese ? told : shown)(l)}`
   }
   const task = part ? `that has just ended. It was long, so it is noted in parts: write the notes for part ${part[0]} of ${part[1]} only, from the lines below`
     : final ? 'that has just ended. Rewrite them from the whole transcript' : 'that is still going on. Update them with the new lines'

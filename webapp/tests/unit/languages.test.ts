@@ -6,6 +6,7 @@ import type { AsrEvent } from '../../src/asr/types.ts'
 import { SENTENCE, TURNS, type Speech, type Vad } from '../../src/asr/vad.ts'
 import { grams } from '../../src/core/ask.ts'
 import { figures } from '../../src/core/checks.ts'
+import { told } from '../../src/core/correction.ts'
 import { Fixes } from '../../src/core/fixes.ts'
 import { byLanguage, languageOf } from '../../src/core/languages.ts'
 import { LineBuilder, wordsText } from '../../src/core/lines.ts'
@@ -134,4 +135,10 @@ test('外语说的金额点名交给模型，免得只记中文说的那个', ()
     expect(abroadSums([zh, line(lang, src)], 0), src).toBe('')
   expect(abroadSums([line('en', 'Our budget is 3 million euros.')], 0)).toBe('')
   expect(abroadSums([line('en', 'Our budget is 3 million euros.'), zh], 1)).toBe('')
+})
+
+test('交给模型的日元、韩元写明币种，不会被当成人民币', () => {
+  expect(told(line('予算は三億円です。円高です。', 'ja'))).toBe('予算は三億日元です。円高です。')
+  expect(told(line('예산은 삼억 원입니다. 원칙은 같습니다.', 'ko'))).toBe('예산은 삼억韩元입니다. 원칙은 같습니다.')
+  expect(told(line('预算3000万元。', 'zh-CN'))).toBe('预算3000万元。')
 })

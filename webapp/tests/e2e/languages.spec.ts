@@ -15,7 +15,7 @@ const SAID: Record<string, [string, string][]> = {
   fr: [['Thomas', "Aujourd'hui, nous allons discuter du plan d'investissement pour l'année prochaine. Le budget est de trois millions d'euros."], ['Tingting', '好的，中方的预算是三千万元，由张敏负责。'], ['Thomas', 'Monsieur Dupont enverra le contrat avant vendredi prochain.']],
 }
 const WORDS: Record<string, string[]> = { ja: ['投資計画', '契約書'], ko: ['투자', '계약서'], de: ['Investitionsplan', 'Vertrag'], en: ['investment', 'contract'], fr: ['investissement', 'contrat'] }
-const BUDGET: Record<string, RegExp> = { ja: /[3三] ?[亿億]/, ko: /[3三] ?亿/, de: /(300|三百) ?万/, en: /(300|三百) ?万/, fr: /(300|三百) ?万/ }
+const BUDGET: Record<string, RegExp> = { ja: /[3三] ?[亿億] ?日元/, ko: /[3三] ?亿元? ?韩[元币]/, de: /(300|三百) ?万欧元/, en: /(300|三百) ?万欧元/, fr: /(300|三百) ?万欧元/ }
 const NAMES: Record<string, string> = { ja: '日语', ko: '韩语', de: '德语', en: '中文和英文', fr: '法语' }
 
 const dir = mkdtempSync(join(tmpdir(), 'cicada-say-'))

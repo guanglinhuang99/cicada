@@ -1,5 +1,5 @@
 import type { Chat } from './ask.ts'
-import { shown } from './correction.ts'
+import { told } from './correction.ts'
 import { objs, parseObject, str } from './json.ts'
 import { clock, recordName, type Follow, type Followed, type Line, type NoteItem, type Notes, type Session } from './models.ts'
 import { parts, shownNotes } from './notes.ts'
@@ -89,7 +89,7 @@ const FOLLOW = `You check what became of things left open at an earlier meeting.
 - evidence: the exact bracketed ids of the lines that say so. No evidence, no item.
 - same: the id of a new to-do that is the same task carried on, or null.`
 
-const lineOf = (l: Line, i: number, name: string): string => `[L${i + 1} ${clock(l.t)} ${name}] ${shown(l)}`
+const lineOf = (l: Line, i: number, name: string): string => `[L${i + 1} ${clock(l.t)} ${name}] ${told(l)}`
 
 export async function followed(chat: Chat, s: Session, from: Session, language: string, signal?: AbortSignal): Promise<Follow> {
   const left = leftOf(from).slice(0, MOST)

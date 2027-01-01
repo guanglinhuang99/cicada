@@ -1,5 +1,5 @@
 import type { ChatOptions } from './llm.ts'
-import { shown } from './correction.ts'
+import { told } from './correction.ts'
 import { parseObject, strs } from './json.ts'
 import { clock, displayTitle, type Line, type Session } from './models.ts'
 import { shownNotes, withOwner } from './notes.ts'
@@ -33,7 +33,7 @@ interface Row { s: Session; line: Line; i: number; who: string; text: string; si
 
 function rowsOf(s: Session): Row[] {
   const who = labels(s)
-  return s.lines.map((line, i) => { const text = shown(line); const name = who.name(line); return { s, line, i, who: name, text, size: text.length + name.length + HEAD } })
+  return s.lines.map((line, i) => { const text = told(line); const name = who.name(line); return { s, line, i, who: name, text, size: text.length + name.length + HEAD } })
 }
 
 export function score(rows: { who: string; text: string }[], words: string[]): number[] {
