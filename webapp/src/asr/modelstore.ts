@@ -15,10 +15,10 @@ const info = (file: string): ModelFile => { const m = MODELS.find(x => x.file ==
 
 export async function has(file: string): Promise<boolean> { return !!(await (await open()).match(keyOf(file))) }
 
-export async function read(file: string): Promise<Uint8Array> {
+export async function read(file: string): Promise<Blob> {
   const r = await (await open()).match(keyOf(file))
   if (!r) throw new Error(`${info(file).name}模型还没有下载`)
-  return new Uint8Array(await r.arrayBuffer())
+  return r.blob()
 }
 
 export async function remove(file: string): Promise<void> { await (await open()).delete(keyOf(file)) }

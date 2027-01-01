@@ -33,10 +33,10 @@ export function pack(parts: Partial<Record<Part, Uint8Array>>): Uint8Array {
   return out
 }
 
-export function unpack(b: Uint8Array): Partial<Record<Part, Uint8Array>> {
-  const n = new DataView(b.buffer, b.byteOffset).getUint32(0, true)
+export async function unpack(b: Blob): Promise<Partial<Record<Part, Blob>>> {
+  const n = new DataView(await b.slice(0, 4).arrayBuffer()).getUint32(0, true)
   let at = 4 + n
-  const out: Partial<Record<Part, Uint8Array>> = {}
-  for (const [k, size] of JSON.parse(new TextDecoder().decode(b.subarray(4, at))) as [Part, number][]) { out[k] = b.subarray(at, at + size); at += size }
+  const out: Partial<Record<Part, Blob>> = {}
+  for (const [k, size] of JSON.parse(await b.slice(4, at).text()) as [Part, number][]) { out[k] = b.slice(at, at + size); at += size }
   return out
 }

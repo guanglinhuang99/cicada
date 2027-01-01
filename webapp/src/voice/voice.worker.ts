@@ -1,5 +1,5 @@
 import * as ort from 'onnxruntime-web/wasm'
-import { openModel } from '../asr/outside.ts'
+import { openModel, release } from '../asr/outside.ts'
 import { even } from '../audio/level.ts'
 import { BINS, fbank } from './fbank.ts'
 import { SPAN, decode } from './turns.ts'
@@ -19,7 +19,10 @@ async function start(base: string, threads: number): Promise<Models> {
     if (!r.ok) throw new Error(`区分说话人的模型没有加载成功（${r.status}）`)
     return new Uint8Array(await r.arrayBuffer())
   }))
-  return { voice: await openModel(ort, voice), turns: await openModel(ort, turns) }
+  const made = { voice: await openModel(ort, voice), turns: await openModel(ort, turns) }
+  release(voice)
+  release(turns)
+  return made
 }
 
 async function embed(pcm: Float32Array): Promise<Float32Array | null> {

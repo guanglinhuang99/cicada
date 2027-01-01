@@ -110,7 +110,7 @@ export class Search {
         offer(zero + logit[base + k] - (k === 0 ? SKIP : 0) + (quiet ? 0 : steps.get(k)?.bonus ?? leave), i, k)
       }
     }
-    release(logit)
+    for (const b of [logit, e, d]) release(b)
     const next = new Map<string, Hyp>()
     for (const t of top) {
       const h = this.hyps[t.h]
@@ -192,6 +192,7 @@ export class Stream {
       for (const k in this.states) { release((this.states[k] as TypedTensor<'float32' | 'int64'>).data); this.states[k] = o[`new_${k}`] }
       const enc = (o.encoder_out as TypedTensor<'float32'>).data
       for (let i = 0; i < enc.length / DIM; i++) await this.search.frame(enc.subarray(i * DIM, (i + 1) * DIM), this.frames++ * STEP)
+      for (const b of [x, enc]) release(b)
     }
     return ready
   }
@@ -204,9 +205,12 @@ export async function encode(ort: Ort, parts: Parts, pcm: Float32Array, each: (e
   const f = features.frames
   const x = new Float32Array(f.length * BINS)
   f.forEach((v, i) => x.set(v, i * BINS))
-  const o = await parts.encoder.run({ x: new ort.Tensor('float32', x, [1, f.length, BINS]), x_lens: new ort.Tensor('int32', Int32Array.from([f.length]), [1]) })
+  f.length = 0
+  const size = x.length / BINS
+  const o = await parts.encoder.run({ x: new ort.Tensor('float32', x, [1, size, BINS]), x_lens: new ort.Tensor('int32', Int32Array.from([size]), [1]) })
   const enc = (o.encoder_out as TypedTensor<'float32'>).data
   const n = enc.length / DIM
   for (let i = 0; i < n; i++) await each(enc.subarray(i * DIM, (i + 1) * DIM), i * STEP)
+  for (const b of [x, enc]) release(b)
   return n
 }

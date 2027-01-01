@@ -42,6 +42,7 @@ import type { Live } from './live.ts'
 
 export const BASE = new URL(import.meta.env.BASE_URL, location.href).href
 const cores = navigator.hardwareConcurrency || 2
+const LET_GO = 3000
 export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
 
@@ -88,7 +89,7 @@ export class App {
   private saves = new Map<string, ReturnType<typeof setTimeout>>()
   private aborts = new Map<string, AbortController>()
   private voice?: VoiceClient
-  private fileAsr = new Map<string, AsrClient>()
+  private fileAsr = new Map<string, { asr: AsrClient; users: number }>()
   private work: Promise<unknown> = Promise.resolve()
   private channel = new BroadcastChannel('cicada')
 
@@ -385,18 +386,23 @@ export class App {
   async checkWords(words: string[]): Promise<Map<string, boolean>> {
     if (this.asrServer) { this.unencodable.clear(); this.changed(); return new Map(words.map(w => [w, true])) }
     if (!words.length || !(await models.has(LIVE))) return new Map()
-    const known = await (await this.asrForFiles()).check(words)
+    const known = await this.withAsr(asr => asr.check(words))
     for (const [i, w] of words.entries()) { if (known[i]) this.unencodable.delete(w); else this.unencodable.add(w) }
     this.changed()
     return new Map(words.map((w, i) => [w, known[i]]))
   }
 
-  private async asrForFiles(): Promise<AsrClient> {
+  private async withAsr<T>(use: (asr: AsrClient) => Promise<T>): Promise<T> {
     const key = JSON.stringify(this.asrServer ?? '')
-    let asr = this.fileAsr.get(key)
-    if (!asr || asr.dead) this.fileAsr.set(key, asr = this.asrClient())
-    await asr.ready
-    return asr
+    let had = this.fileAsr.get(key)
+    if (!had || had.asr.dead) this.fileAsr.set(key, had = { asr: this.asrClient(), users: 0 })
+    had.users++
+    try {
+      await had.asr.ready
+      return await use(had.asr)
+    } finally {
+      if (!--had.users) { had.asr.stop(); if (this.fileAsr.get(key) === had) this.fileAsr.delete(key) }
+    }
   }
 
   private job(id: string, kind: JobKind, text: string, done = 0): void { this.jobs.set(id, { kind, text, done }); this.changed() }
@@ -462,7 +468,7 @@ export class App {
         throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '过一会儿会自动接着转写' : '下次打开喵记会接着转写'}，也可以点「重新转写」。`)
       }
     }
-    if (this.settings.speakers !== 'off') await this.voicesPass(id, signal)
+    if (this.settings.speakers !== 'off') await this.voicesPass(id, signal).finally(() => { if (!this.live) this.voice?.quit() })
   }
 
   async finish(id: string): Promise<void> {
@@ -471,13 +477,18 @@ export class App {
     await this.settle(id)
   }
 
+  // 关掉识别程序后，浏览器要过一会儿才收回它的内存；不等就开下一个，两份会叠在一起
   private async transcribe(id: string, signal: AbortSignal): Promise<void> {
+    await this.withAsr(asr => this.write(id, asr, signal))
+    if (!this.asrServer) await new Promise(ok => setTimeout(ok, LET_GO))
+  }
+
+  private async write(id: string, asr: AsrClient, signal: AbortSignal): Promise<void> {
     const s = this.get(id)
     if (!s) return
     const tracks = await this.tracksOf(id)
     if (!tracks.length) throw new Error('这场会议没有录音，不能转写')
     this.job(id, 'model', '准备识别模型')
-    const asr = await this.asrForFiles()
     if (asr.server) signal.addEventListener('abort', () => asr.stop(), { once: true })
     if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const reader = new AudioReader(this.db, id)
@@ -873,7 +884,7 @@ export class App {
         await this.ensure([FULL], undefined, signal)
         await ear.ready
         await ear.load('full')
-        await this.listenAgain(id, ear, signal)
+        await this.withAsr(main => this.listenAgain(id, main, ear, signal))
       } catch (e) {
         if (signal.aborted) this.plan(id)
         else this.later()
@@ -881,13 +892,12 @@ export class App {
     })
   }
 
-  private async listenAgain(id: string, ear: AsrClient, signal: AbortSignal): Promise<void> {
+  private async listenAgain(id: string, main: AsrClient, ear: AsrClient, signal: AbortSignal): Promise<void> {
     const s = this.get(id)
     if (!s) return
     const words = await this.db.words(id)
     const reader = new AudioReader(this.db, id)
     const phrases = this.phrases(s.web?.context)
-    const main = await this.asrForFiles()
     const hear = async (asr: AsrClient, pcm: Float32Array<ArrayBuffer>) => {
       // 复查本来就要听两次互相印证，每次只听一遍
       await asr.fileOpen(phrases, this.settings.boost, { once: true })

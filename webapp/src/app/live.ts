@@ -197,7 +197,7 @@ export class Live {
     for (const b of early) this.feed(b.mic, b.remote)
     this.app.changed()
     if (this.asr.server) void this.draft()
-    if (this.app.settings.speakers === 'live') void this.app.voiceClient().ready.catch(() => {})
+    if (this.app.settings.speakers === 'live') void this.app.voiceClient().warm().catch(() => {})
   }
 
   private swapping = false

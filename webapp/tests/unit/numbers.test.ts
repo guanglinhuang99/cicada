@@ -22,7 +22,9 @@ it('合并后的数字带着整段时间', () => {
   expect(numbers([...'二十五个'].map((text, i) => ({ text, start: i, end: i + 1 })))[0]).toEqual({ text: '25', start: 0, end: 3 })
 })
 
-it('模型打包后能原样拆开', () => {
+it('模型打包后能原样拆开', async () => {
   const parts = { encoder: Uint8Array.of(1, 2, 3), tokens: Uint8Array.of(9) }
-  expect(unpack(pack(parts))).toEqual(parts)
+  const out = await unpack(new Blob([pack(parts) as Uint8Array<ArrayBuffer>]))
+  expect(Object.keys(out)).toEqual(['encoder', 'tokens'])
+  for (const k of ['encoder', 'tokens'] as const) expect(new Uint8Array(await out[k]!.arrayBuffer())).toEqual(parts[k])
 })

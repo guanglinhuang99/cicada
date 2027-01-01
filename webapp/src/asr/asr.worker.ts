@@ -43,23 +43,21 @@ let peek = true
 let base = ''
 let ears: ort.InferenceSession | undefined
 
-const open = (b: Uint8Array) => openModel(ort, b)
+const open = async (part?: Blob) => { const b = new Uint8Array(await part!.arrayBuffer()); try { return await openModel(ort, b) } finally { release(b) } }
+const tokensOf = async (part?: Blob) => readTokens(await part!.text())
 
 async function load(kind: Kind): Promise<Parts & { vad?: ort.InferenceSession }> {
   const had = loaded[kind]
   if (had) return had
-  const file = await read(kind === 'live' ? LIVE : FULL)
-  const p = unpack(file)
-  const made = { encoder: await open(p.encoder!), decoder: await open(p.decoder!), joiner: await open(p.joiner!), vad: p.vad && await open(p.vad), tokens: readTokens(new TextDecoder().decode(p.tokens)) }
-  release(file)
-  return (loaded[kind] = made)
+  const p = await unpack(await read(kind === 'live' ? LIVE : FULL))
+  return (loaded[kind] = { encoder: await open(p.encoder), decoder: await open(p.decoder), joiner: await open(p.joiner), vad: p.vad && await open(p.vad), tokens: await tokensOf(p.tokens) })
 }
 
 async function listen(): Promise<Vad> {
   if (!ears) {
     const r = await fetch(`${base}vad.onnx`)
     if (!r.ok) throw new Error('网页文件没有下载完整，请刷新后重试')
-    ears = await open(new Uint8Array(await r.arrayBuffer()))
+    ears = await open(await r.blob())
   }
   return new Vad(ort, ears, SENTENCE)
 }
@@ -118,7 +116,7 @@ async function serve(m: Request): Promise<unknown> {
     }
     case 'load': await load(m.kind); return
     case 'check': {
-      const { tokens } = loaded.live ?? loaded.full ?? await load('live')
+      const tokens = (loaded.live ?? loaded.full)?.tokens ?? await tokensOf((await unpack(await read(LIVE))).tokens)
       const known = new Set(tokens.flatMap(t => [...t.plain]))
       return m.phrases.map(p => [...plain(p)].length > 1 && [...plain(p)].every(c => known.has(c) || /\d/.test(c)))
     }
