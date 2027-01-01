@@ -1,5 +1,6 @@
 import type { InferenceSession, Tensor, TypedTensor } from 'onnxruntime-web'
 import { BINS, FRAME, SHIFT, banks, logMel } from '../audio/mel.ts'
+import { release } from './outside.ts'
 import { Hotwords, type State, type Token } from './hotwords.ts'
 
 export type Ort = { Tensor: typeof Tensor }
@@ -109,6 +110,7 @@ export class Search {
         offer(zero + logit[base + k] - (k === 0 ? SKIP : 0) + (quiet ? 0 : steps.get(k)?.bonus ?? leave), i, k)
       }
     }
+    release(logit)
     const next = new Map<string, Hyp>()
     for (const t of top) {
       const h = this.hyps[t.h]
@@ -187,7 +189,7 @@ export class Stream {
       for (let i = 0; i < this.size; i++) x.set(f[i], i * BINS)
       f.splice(0, this.hop)
       const o = await this.parts.encoder.run({ ...this.states, x: new this.ort.Tensor('float32', x, [1, this.size, BINS]) })
-      for (const k in this.states) this.states[k] = o[`new_${k}`]
+      for (const k in this.states) { release((this.states[k] as TypedTensor<'float32' | 'int64'>).data); this.states[k] = o[`new_${k}`] }
       const enc = (o.encoder_out as TypedTensor<'float32'>).data
       for (let i = 0; i < enc.length / DIM; i++) await this.search.frame(enc.subarray(i * DIM, (i + 1) * DIM), this.frames++ * STEP)
     }

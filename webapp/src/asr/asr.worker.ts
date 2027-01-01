@@ -3,6 +3,7 @@ import { FULL, LIVE, unpack } from './catalog.ts'
 import { LATE, Level, Near } from '../audio/level.ts'
 import { Hotwords, plain, readTokens } from './hotwords.ts'
 import { read } from './modelstore.ts'
+import { openModel, release } from './outside.ts'
 import { FileSession, LiveSession } from './session.ts'
 import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
 import type { AsrEvent, Word } from './types.ts'
@@ -42,13 +43,16 @@ let peek = true
 let base = ''
 let ears: ort.InferenceSession | undefined
 
-const open = (b: Uint8Array) => ort.InferenceSession.create(b, { executionProviders: ['wasm'], logSeverityLevel: 3 })
+const open = (b: Uint8Array) => openModel(ort, b)
 
 async function load(kind: Kind): Promise<Parts & { vad?: ort.InferenceSession }> {
   const had = loaded[kind]
   if (had) return had
-  const p = unpack(await read(kind === 'live' ? LIVE : FULL))
-  return (loaded[kind] = { encoder: await open(p.encoder!), decoder: await open(p.decoder!), joiner: await open(p.joiner!), vad: p.vad && await open(p.vad), tokens: readTokens(new TextDecoder().decode(p.tokens)) })
+  const file = await read(kind === 'live' ? LIVE : FULL)
+  const p = unpack(file)
+  const made = { encoder: await open(p.encoder!), decoder: await open(p.decoder!), joiner: await open(p.joiner!), vad: p.vad && await open(p.vad), tokens: readTokens(new TextDecoder().decode(p.tokens)) }
+  release(file)
+  return (loaded[kind] = made)
 }
 
 async function listen(): Promise<Vad> {
