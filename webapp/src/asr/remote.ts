@@ -3,7 +3,7 @@ import { byLanguage, foreign, languageOf, AUTO } from '../core/languages.ts'
 import { near } from '../core/correction.ts'
 import { wavHeader } from '../core/export.ts'
 import { plain, type Hotwords } from './hotwords.ts'
-import { SENTENCE, TURNS, type Speech, type Vad } from './vad.ts'
+import { BRISK, SENTENCE, TURNS, type Speech, type Vad } from './vad.ts'
 import { polish } from './words.ts'
 
 const RATE = 16000
@@ -166,7 +166,7 @@ export class RemoteLive {
     this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.offset = offset; this.out = out; this.trouble = trouble; this.wait = wait
   }
 
-  speak(spoken: string): void { this.spoken = spoken; this.vad.cut = spoken ? TURNS : SENTENCE }
+  speak(spoken: string, brisk = false): void { this.spoken = spoken; this.vad.cut = spoken ? TURNS : brisk ? BRISK : SENTENCE }
   setWords(hot: Hotwords, list: string[]): void { this.hot = hot; this.list = list }
   get heard(): number { return this.offset + (this.todo.length ? end(this.todo[0]) : this.n / RATE) }
 
@@ -226,7 +226,7 @@ export class RemoteFile {
 
   constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], once = false, wait = 2000) { this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.once = once; this.wait = wait }
 
-  speak(spoken: string): void { this.spoken = spoken; this.vad.cut = spoken ? TURNS : SENTENCE }
+  speak(spoken: string, brisk = false): void { this.spoken = spoken; this.vad.cut = spoken ? TURNS : brisk ? BRISK : SENTENCE }
   async push(pcm: Float32Array): Promise<Word[]> { return this.read(await this.vad.push(pcm)) }
   async finish(): Promise<Word[]> { return this.read(this.vad.finish()) }
 

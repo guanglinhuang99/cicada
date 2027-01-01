@@ -8,6 +8,8 @@ import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
 import { CaptureError, meter, MAC_SOUND_SETTINGS, microphones, platform, soundSwitch } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
+import type { Way } from '../core/interpret.ts'
+import { AUTO } from '../core/languages.ts'
 import { typed } from '../core/spread.ts'
 import { heardWords } from '../core/heard.ts'
 import { notesEmpty } from '../core/models.ts'
@@ -140,6 +142,25 @@ function LiveBar({ live }: { live: Live }) {
   )
 }
 
+function Interpreting({ live }: { live: Live }) {
+  const app = useApp()
+  const i = live.interpreter
+  const lag = (way: Way) => (i.lag[way] === undefined ? null : <small>上一句说完 {i.lag[way]!.toFixed(1)} 秒后念出</small>)
+  return (
+    <section className="card interpreting">
+      <header><h3>中英同声传译</h3><span className="tag">试用</span><span className="grow" />{i.active && <Segmented label="念的声音" value={app.settings.tone} options={[['male', '男声'], ['female', '女声']]} onChange={tone => app.set({ tone })} />}</header>
+      <div className="line"><span className="grow"><b>我说中文，对方听英文</b>{i.on.out && lag('out')}</span><Toggle label="我说中文，对方听英文" on={i.on.out} onChange={v => live.interpret('out', v)} /></div>
+      {i.on.out && (i.page === 'closed' ? <button type="button" onClick={() => i.openPage()}>重新打开声音页</button>
+        : i.page === 'locked' ? <p className="help">还没有声音，请到弹出的声音页点一下“打开声音”。</p>
+          : i.lag.out === undefined && <ol className="help"><li>在会议软件里共享声音页或电脑声音</li><li>把会议软件的麦克风静音</li></ol>)}
+      <div className="line"><span className="grow"><b>对方说英文，我听中文</b>{i.on.in && lag('in')}</span><Toggle label="对方说英文，我听中文" on={i.on.in} onChange={v => live.interpret('in', v)} /></div>
+      {i.on.in && i.on.out && <p className="help">共享电脑声音时，对方也会听到中文</p>}
+      {i.active && i.lag.out === undefined && i.lag.in === undefined && <p className="help"><b>请戴耳机</b>，不然念出来的声音会混进麦克风</p>}
+      {i.problem && <p className="help bad" role="status">{i.problem}</p>}
+    </section>
+  )
+}
+
 function LiveSide({ live, hot, onSettings }: { live: Live; hot: string[]; onSettings: () => void }) {
   const app = useApp()
   const [mic, setMic] = useState<DOMRect>()
@@ -156,6 +177,7 @@ function LiveSide({ live, hot, onSettings }: { live: Live; hot: string[]; onSett
         <div className="lane"><button type="button" className="pick" aria-label="选择麦克风" title={live.micLabel || '选择麦克风'} onClick={e => setMic(e.currentTarget.getBoundingClientRect())}><b>{mine}</b><Icon name="down" size={12} /></button><Wave read={() => loud(live, 'mic')} /><Toggle label="录我的麦克风" on={live.has('mic') && !live.lane('mic').muted} onChange={() => { if (live.has('mic')) live.mute('mic'); else void live.useMic(app.settings.micId).catch(app.fail) }} /></div>
       </section>
       <section className="card line wide-only"><b>边听边翻译</b><span className="grow" /><Toggle label="边听边翻译" on={app.settings.translate && app.canTranslate} onChange={v => { if (app.canTranslate) void app.setTranslate(v); else onSettings() }} /></section>
+      {app.canInterpret && !live.session.room && (!live.session.web?.language || live.session.web.language === AUTO) && <Interpreting live={live} />}
       {(had || left.length > 0) && <section className="card before"><h3>上次留下的事</h3><LeftList items={left} /></section>}
       {hot.length > 0 && <section className="card heard"><h3>听到的热词</h3>{heard.length ? <div className="chips">{heard.map(w => <span className="chip hit" key={w}>{w}</span>)}</div> : <p className="help">还没有听到</p>}</section>}
       {mic && <MicMenu live={live} at={mic} onClose={() => setMic(undefined)} />}

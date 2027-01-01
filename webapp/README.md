@@ -69,19 +69,24 @@ VITE_ASR_URL=/mini2/v1
 VITE_ASR_MODEL=local-asr/qwen3-asr-1.7b
 VITE_AI_URL=/mini2/v1
 VITE_AI_MODEL=local-mlx/qwen3.8-27b-abliterated
+VITE_TTS_URL=/mini2/v1
+VITE_TTS_MODEL=qwen3-tts-0.6b
+VITE_TTS_VOICES={"male":{"en":"Ryan","zh":"Uncle_Fu"},"female":{"en":"Vivian","zh":"Vivian"}}
 ```
+
+后三行是同声传译用的朗读服务，不写就不显示同声传译，见“中英同声传译”。
 
 本机识别模型也可以换成自己微调的版本（接口和原版一致的 `.bin` 包）：把分片放进 `webapp/public/models/`，在同一个文件里写 `VITE_LIVE_MODEL`、`VITE_FULL_MODEL`，值是 `{"file":"文件名","bytes":解包大小,"download":下载大小,"sha256":"校验值"}`。换了文件名，下载过旧模型的浏览器会在打开网页时换成新的；删掉这两行就换回公开模型。用自己录音训练的模型和这两行都不要提交。
 
 没填过的浏览器会自动用上，以后换了预设也会跟着换；填过别家接口的不会被改；预先填了识别服务的网站默认就用识别服务。接口只有 http 地址时，让网页服务器把同一网址下的一个路径转给它（上面是 `/mini2/v1/`），否则浏览器会拦住。
 
-想让大家打开网页就能用、不用填 Key，可以在放模型接口的那台电脑上运行 `scripts/relay.mjs`，再让网页服务器把 `/mini2/v1/` 转给它。它只听本机，只放行指定的一个对话模型和一个识别模型，接口里的其他模型用不了：
+想让大家打开网页就能用、不用填 Key，可以在放模型接口的那台电脑上运行 `scripts/relay.mjs`，再让网页服务器把 `/mini2/v1/` 转给它。它只听本机，只放行指定的一个对话模型、一个识别模型和一个朗读模型，接口里的其他模型用不了（没有朗读服务时，去掉两个 `TTS_` 开头的设置）：
 
 ```
-UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_MODEL=local-asr/qwen3-asr-1.7b PORT=43822 node scripts/relay.mjs
+UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_MODEL=local-asr/qwen3-asr-1.7b TTS_UPSTREAM=http://127.0.0.1:8082 TTS_MODEL=qwen3-tts-0.6b PORT=43822 node scripts/relay.mjs
 ```
 
-这样能打开网页的人都能用这两个模型，网址只应开放给信得过的人。
+这样能打开网页的人都能用这几个模型，网址只应开放给信得过的人。
 
 ## 开外语会议
 
@@ -94,6 +99,19 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 - 纪要仍按“纪要语言”写成中文或英文。
 - 词库的纠错、中文数字写法和会后复查只用在中文和英文的句子上，不改外语原文。
 - 两个人接话太紧、中间几乎没有停顿，而且说的是不同语言时，识别服务可能只写出其中一句。
+
+## 中英同声传译（试用）
+
+线上会议用，要有识别服务、AI 接口和朗读服务，手机上不能用。开会时在右边打开：
+
+- **我说中文，对方听英文**：会弹出一个“声音页”，你说完一句，英文就在那一页念出来。在会议软件里共享声音页并打开共享声音，再把会议软件的麦克风静音。声音页只有英文，看不到会议记录。只能共享窗口或屏幕的会议软件，改为共享电脑的声音。
+- **对方说英文，我听中文**：中文在喵记这一页念。共享的是电脑的声音时，对方也会听到中文。
+
+请戴耳机。浏览器去回声时会把同时说的话一起压掉，所以同声传译时不去回声；用外放的话，念出来的声音会混进麦克风。念出去的声音被录回来时会认出来，不写进会议记录。
+
+上一段还没念完时，后面说的几句会合在一起译、合在一起念；落后了会念得快一点，音调不变。说完到念出约 2 到 5 秒（macOS 朗读的录音，用上面的朗读服务实测，2027-01-01）。有口音、抢话和长会没有测过，也没有在真的会议软件里测过。
+
+朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 700 MB。
 
 ## 行业热词和公司热词
 
@@ -221,7 +239,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 不同窗口大小 | 通过。1720、1280、900、390 四种宽度，浅色和深色；2026-12-30 换新界面后重跑过 |
 | AI 接口 | 用真实接口跑通边开会边写纪要和翻译、会后五种模板和自定义模板、点纪要回到原文；Key 错误、跨域、服务器出错、断网都有说明，不影响录音和文字。测试接口不允许跨域，经本机转发 |
 
-识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts`。
+识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts interpret.spec.ts`。
 
 重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。自带翻译的用例要设 `REAL=1`，把下载过翻译组件的浏览器资料夹填进 `TRANSLATOR_PROFILE` 就不用每次重新下载。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
 
@@ -284,7 +302,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 导出 Markdown、Word、JSON、录音 | 已实现并验证 |
 | 导出 TXT、SRT | 已实现并验证（格式由单元测试核对） |
 | 自动存到文件夹 | 已实现但待实测（写入和改名已验证，系统选文件夹的窗口没有自动测试） |
-| 替你说话（同声传译到会议里） | 未实现，网页不能安装虚拟麦克风 |
+| 替你说话（同声传译到会议里） | 试用：中英互译，靠共享声音页让对方听到，不用装虚拟麦克风；没有克隆自己的声音，没有在真的会议软件里测过 |
 | 菜单栏、全局快捷键、发现会议自动提醒 | 浏览器限制 |
 | 分享会议 | 部分实现：可导出单个网页文件发给别人；在线链接需要服务器，没有做 |
 | 英、日、韩界面 | 未实现，只有中文界面 |

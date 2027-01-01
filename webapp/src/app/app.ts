@@ -34,6 +34,8 @@ import { blend, create, match, readProfiles, type Profile } from '../core/profil
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
+import { interpretPrompt, numbered, spokenLines, type Way } from '../core/interpret.ts'
+import { platform } from '../audio/capture.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, abroad, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
@@ -942,6 +944,7 @@ export class App {
   private paused = 0
   private toldDownload = false
 
+  get canInterpret(): boolean { return !!this.ai && !!this.asrServer && !!SITE.tts.baseUrl && platform() !== 'mobile' }
   get canTranslate(): boolean { return this.ai || localTranslation }
 
   async setTranslate(on: boolean): Promise<void> {
@@ -1095,6 +1098,20 @@ export class App {
       if (kind === 'key' || kind === 'config' || kind === 'cors' || kind === 'model') { this.waiting = []; return }
       if (job.tries < (kind === 'unreachable' ? 60 : 2)) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); this.paused = Date.now() + 5000 }
     }
+  }
+
+  async interpret(id: string, ids: string[], way: Way): Promise<string | undefined> {
+    const s = this.get(id)
+    const lines = s?.lines.filter(l => ids.includes(l.id)) ?? []
+    if (!s || !lines.length) return undefined
+    const texts = lines.map(shown)
+    const target = way === 'out' ? 'en' : 'zh-CN'
+    const terms = [...new Set(keptWords(texts.join('\n'), this.pairs(s), target).filter(k => k.word !== k.to).map(k => `${k.word} = ${k.to}`))]
+    const i = s.lines.indexOf(lines[0])
+    const reply = await chat(this.settings.ai, interpretPrompt(way, s.lines.slice(Math.max(0, i - 3), i), terms, lines.length), numbered(texts), { maxTokens: 800, timeout: 20 })
+    const said = spokenLines(reply, lines.length)
+    lines.forEach((l, k) => { if (said[k]) this.updateLine(id, l.id, x => (shown(x) === texts[k] ? { ...x, dst: said[k], dstLang: target, rough: undefined } : x)) })
+    return said.filter(Boolean).join(' ')
   }
 
   private rewrite(id: string, lines: Line[], notes?: Notes, done?: string[]): void {

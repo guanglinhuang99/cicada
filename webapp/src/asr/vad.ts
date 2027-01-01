@@ -13,6 +13,8 @@ export interface Cut { silence: number; eager: number; longest: number }
 export const SENTENCE: Cut = { silence: 0.6, eager: 12, longest: 20 }
 // 一段声音里先后有两种语言时，识别服务常只写出其中一种，所以停得更短就断开
 export const TURNS: Cut = { silence: 0.4, eager: 12, longest: 20 }
+// 同声传译时说长句也要早点断开，边说边译
+export const BRISK: Cut = { silence: 0.5, eager: 6, longest: 12 }
 export const PASSAGE: Cut = { silence: 3, eager: 20, longest: 30 }
 
 export interface Speech { pcm: Float32Array; at: number }

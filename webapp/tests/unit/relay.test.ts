@@ -9,7 +9,7 @@ const up = createServer(async (q, r) => { let body = ''; for await (const c of q
 let gate: Server
 let base = ''
 const listen = (s: Server) => new Promise<string>(ok => s.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)))
-beforeAll(async () => { gate = relay({ upstream: await listen(up), chat: 'chat-1', asr: 'asr-1' }) as Server; base = await listen(gate) })
+beforeAll(async () => { const upstream = await listen(up); gate = relay({ upstream, chat: 'chat-1', asr: 'asr-1', speech: upstream, tts: 'tts-1' }) as Server; base = await listen(gate) })
 afterAll(() => { gate.close(); up.close() })
 
 const chat = (body: string, headers: Record<string, string> = {}) => fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
@@ -32,4 +32,15 @@ test('同一个字段写两遍，传下去的就是检查过的那个', async ()
 test('别的网站不能借用', async () => {
   const status = await new Promise(ok => request(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } }, r => { r.resume(); ok(r.statusCode) }).end('{"model":"chat-1"}'))
   expect(status).toBe(403)
+})
+
+test('朗读只转要念的内容，不让别人借它读本机文件', async () => {
+  const say = (o: object) => fetch(`${base}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) })
+  expect((await say({ model: 'tts-1', input: 'Hi.', voice: 'Ryan', ref_audio: '/etc/passwd', ref_text: 'x' })).status).toBe(200)
+  expect(seen.at(-1)).toMatchObject({ path: '/v1/audio/speech', body: '{"model":"tts-1","input":"Hi.","voice":"Ryan"}' })
+  const n = seen.length
+  expect((await say({ model: 'paid', input: 'Hi.' })).status).toBe(404)
+  expect((await say({ model: 'tts-1', input: 'x'.repeat(3000) })).status).toBe(413)
+  expect((await say({ model: 'tts-1' })).status).toBe(413)
+  expect(seen.length).toBe(n)
 })

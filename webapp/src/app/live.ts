@@ -6,8 +6,10 @@ import { LIVE } from '../asr/catalog.ts'
 import { AUDIBLE, Capture, describe, level, openMic, platform, share, stopAll, type Source } from '../audio/capture.ts'
 import { aside, ownLevel, said, type Said } from '../audio/level.ts'
 import { Recorder } from '../audio/record.ts'
+import { Interpreter } from './interpreter.ts'
 import { AUTO, chineseName, foreign } from '../core/languages.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
+import type { Way } from '../core/interpret.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { defaultTitle, iso, sessionId, type Line, type MeetingContext, type Session, type Track } from '../core/models.ts'
 import type { Words } from '../store/db.ts'
@@ -40,6 +42,7 @@ export class Live {
   source: Source | 'none'
   micLabel = ''
   remoteLabel = ''
+  readonly interpreter: Interpreter
   private app: App
   private capture: Capture
   private asr!: AsrClient
@@ -65,6 +68,7 @@ export class Live {
     this.capture = capture
     this.id = s.id
     this.source = o.remote
+    this.interpreter = new Interpreter(app, s.id, () => this.time)
     const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
     this.connect()
@@ -261,7 +265,18 @@ export class Live {
     l.partial = ''
     l.tail = []
     this.asr.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t), this.session.web?.language)
+    this.brisk()
     this.openDraft(t, offset)
+  }
+
+  private brisk(): void { this.asr.speak(this.session.web?.language ?? '', this.interpreter.active) }
+  // 浏览器去回声时，会把和念出来的声音同时说的话一起压掉，所以念的时候不去回声，靠耳机和 Spoken 防回录
+  private get deaf(): boolean { return this.app.settings.echo && !this.session.room && !this.interpreter.active }
+  interpret(way: Way, on: boolean): void {
+    const was = this.deaf
+    this.interpreter.set(way, on)
+    if (this.model === 'ready') this.brisk()
+    if (this.has('mic') && this.deaf !== was) void this.useMic(this.app.settings.micId).catch(this.app.fail)
   }
 
   private block(mic: Float32Array, remote: Float32Array): void {
@@ -321,6 +336,7 @@ export class Live {
 
   private pieces(t: Track, pieces: Piece[]): void {
     for (const p of pieces) {
+      if (this.interpreter.echo(p)) continue
       const room = !!this.session.room
       const both = this.session.web?.tracks?.length === 2
       const dual = both && this.app.settings.dedupe
@@ -345,6 +361,7 @@ export class Live {
       if (foreign(line.srcLang)) this.widen(line.srcLang)
       if (heard && this.hush(line.id)) continue
       if (line.speaker === 'them' && this.app.settings.speakers === 'live' && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
+      if (this.interpreter.take(line, p.end)) continue
       if (this.app.settings.translate) this.app.translate(this.id, line.id)
     }
   }
@@ -354,7 +371,7 @@ export class Live {
     if (this.session.web?.language || this.session.lines.slice(-3).filter(l => foreign(l.srcLang)).length < 2) return
     this.app.mutate(this.id, s => ({ ...s, web: { ...s.web, language: AUTO } }))
     this.dropDrafts()
-    this.asr.speak(AUTO)
+    this.brisk()
     this.app.say(`听到了${chineseName(lang)}，已改成自动识别语言`)
   }
 
@@ -475,7 +492,7 @@ export class Live {
   }
 
   async useMic(deviceId: string): Promise<void> {
-    const s = await openMic({ deviceId, echo: this.app.settings.echo && !this.session.room, noise: this.app.settings.noise, gain: !this.app.onlyMe(this.session) })
+    const s = await openMic({ deviceId, echo: this.deaf, noise: this.app.settings.noise, gain: !this.app.onlyMe(this.session) })
     if (this.stopping) { stopAll(s); return }
     this.capture.attach('mic', s)
     this.capture.mute('mic', this.lanes.mic.muted)
@@ -504,6 +521,7 @@ export class Live {
     if (this.stopping) return
     this.stopping = true
     clearInterval(this.ticker)
+    this.interpreter.stop()
     this.app.changed()
     await this.capture.stop()
     removeEventListener('beforeunload', this.warn)

@@ -4,6 +4,7 @@ import type { Template } from '../core/notes.ts'
 import { AUTO } from '../core/languages.ts'
 import type { Line, Session } from '../core/models.ts'
 import type { Source } from '../audio/capture.ts'
+import type { Tone } from '../audio/speech.ts'
 import { SITE } from './site.ts'
 
 type Preset = Pick<AsrConfig, 'baseUrl' | 'model'>
@@ -35,6 +36,7 @@ export interface Settings {
   notesExtra: string
   translate: boolean
   target: string
+  tone: Tone
   translateExtra: string
   display: 'both' | 'source' | 'target'
   subtitleSize: number
@@ -48,7 +50,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   theme: 'system', room: false, mic: true, micId: '', engine: 'local', asrApi: { baseUrl: '', key: '', model: '' }, spoken: '', remote: 'app', heardOthers: false, echo: true, noise: true, onlyMe: true, dedupe: true, bias: true, boost: 2,
   speakers: 'after', memory: false, ai: { baseUrl: '', key: '', model: '' }, notesWhen: 'after', template: 'cicada', templates: [], notesLanguage: 'zh-CN', notesExtra: '',
-  translate: false, target: 'auto', translateExtra: '', display: 'both', subtitleSize: 28, textSize: 15, follow: true, hiddenNotes: false, hiddenList: false, skippedWords: [],
+  translate: false, target: 'auto', tone: 'male', translateExtra: '', display: 'both', subtitleSize: 28, textSize: 15, follow: true, hiddenNotes: false, hiddenList: false, skippedWords: [],
 }
 
 type Saved = Partial<Settings> & { autoNotes?: boolean; score?: number; voices?: boolean; asr?: string }
@@ -76,7 +78,7 @@ export function asrConfig(s: Settings): AsrConfig | undefined {
   return { baseUrl, model, key: key.trim() || (same ? s.ai.key : '') }
 }
 
-export function restore(saved?: Saved, site = SITE): Settings {
+export function restore(saved?: Saved, site: Omit<typeof SITE, 'tts'> = SITE): Settings {
   const { autoNotes, score, voices, asr, ...rest } = saved ?? {}
   return { ...DEFAULTS, ...(autoNotes === false ? { notesWhen: 'off' } : {}), ...(voices === false ? { speakers: 'off' } : {}), ...(score && BOOST[score] ? { boost: BOOST[score] } : {}), engine: asr === 'server' || site.asr.baseUrl ? 'server' : 'local', ...rest, asrApi: follow(rest.asrApi, site.asr, rest.preset?.asr), ai: follow(rest.ai, site.ai, rest.preset?.ai), preset: { asr: { baseUrl: site.asr.baseUrl, model: site.asr.model }, ai: { baseUrl: site.ai.baseUrl, model: site.ai.model } } }
 }

@@ -16,7 +16,7 @@ export type Request =
   | { type: 'load'; id: number; kind: Kind }
   | { type: 'check'; id: number; phrases: string[] }
   | { type: 'open'; name: string; phrases: string[]; score: number; offset: number; hold?: boolean; spoken?: string }
-  | { type: 'speak'; spoken: string }
+  | { type: 'speak'; spoken: string; brisk: boolean }
   | { type: 'phrases'; phrases: string[]; score: number }
   | { type: 'peek'; on: boolean }
   | { type: 'guess'; name: string; text: string }
@@ -83,7 +83,7 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
       return
     }
     case 'phrases': { const hot = new Hotwords(m.phrases, 0, []); for (const s of far.values()) s.setWords(hot, m.phrases); return }
-    case 'speak': for (const s of far.values()) s.speak(m.spoken); return
+    case 'speak': for (const s of far.values()) s.speak(m.spoken, m.brisk); return
     case 'peek': peek = m.on; for (const s of far.values()) s.peek = peek; return
     case 'guess': { const s = far.get(m.name); if (s) s.guess = m.text; return }
     case 'push': { const s = far.get(m.name); if (!s) return; await s.push(m.pcm); return post({ type: 'events', name: m.name, events: [], heard: s.heard }) }

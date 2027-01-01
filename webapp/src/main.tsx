@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client'
 import { app } from './app/app.ts'
 import { App, Guard } from './ui/App.tsx'
+import { VoicePage } from './ui/VoicePage.tsx'
+import { VOICE_PAGE } from './app/voicepage.ts'
 import './ui/style.css'
 
 const offline = import.meta.env.PROD && 'serviceWorker' in navigator
@@ -35,8 +37,9 @@ async function install(): Promise<void> {
   else navigator.serviceWorker.addEventListener('controllerchange', go, { once: true })
 }
 
-createRoot(document.getElementById('root')!).render(<Guard><App /></Guard>)
-void (async () => {
+const voice = location.hash === VOICE_PAGE
+createRoot(document.getElementById('root')!).render(<Guard>{voice ? <VoicePage /> : <App />}</Guard>)
+if (!voice) void (async () => {
   if (offline && await updated().catch(() => false)) return
   await app.start()
   if (offline) void install().catch(() => {})

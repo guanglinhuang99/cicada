@@ -53,7 +53,7 @@ export class AsrClient {
     this.post({ type: 'open', name, phrases, score, offset, hold, spoken })
   }
   phrases(phrases: string[], score: number): void { this.post({ type: 'phrases', phrases, score }) }
-  speak(spoken: string): void { this.post({ type: 'speak', spoken }) }
+  speak(spoken: string, brisk = false): void { this.post({ type: 'speak', spoken, brisk }) }
   peek(on: boolean): void { this.post({ type: 'peek', on }) }
   guess(name: string, text: string): void { this.post({ type: 'guess', name, text }) }
   push(name: string, pcm: Float32Array): void { this.sent.set(name, (this.sent.get(name) ?? 0) + pcm.length / 16000); this.post({ type: 'push', name, pcm }) }
