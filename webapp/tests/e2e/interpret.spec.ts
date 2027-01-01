@@ -102,6 +102,9 @@ test('对方说英文，我这边听到中文', async () => {
   await tab.route('http://media.test/', r => r.fulfill({ contentType: 'text/html', body: `<title>PLAYING</title><audio id="a" src="data:audio/wav;base64,${readFileSync(them).toString('base64')}"></audio>` }))
   await tab.goto('http://media.test/')
   await page.bringToFront()
+  // 前一句慢时后面几句会合在一起念，所以看念了什么，不数念了几次
+  const spoken: string[] = []
+  context.on('request', r => { if (r.url().endsWith('/audio/speech')) spoken.push((r.postDataJSON() as { input: string }).input) })
   await open(page)
   await page.locator('.start').getByText('浏览器标签页').click()
   await page.getByRole('button', { name: '开始听' }).click()
@@ -109,7 +112,7 @@ test('对方说英文，我这边听到中文', async () => {
   await page.getByLabel('对方说英文，我听中文').first().click()
   await lags(page, 'in')
   await tab.evaluate(() => (document.getElementById('a') as HTMLAudioElement).play())
-  await expect.poll(async () => (await page.evaluate(() => (globalThis as unknown as { lags: number[] }).lags)).length, { timeout: 60000 }).toBeGreaterThanOrEqual(3)
+  await expect.poll(() => spoken.join(''), { timeout: 60000 }).toMatch(/(?:500 ?|五百)万.*(?:3 ?|三)月.*负责/)
   await shot(page, 'interpret-in')
   const got = await rows(page)
   console.log('每句延迟：', await page.evaluate(() => (globalThis as unknown as { lags: number[] }).lags), '\n' + got.map(l => `${l.speaker} ${l.src}\n   ${l.dst}`).join('\n'))
