@@ -37,6 +37,7 @@ export interface Settings {
   translate: boolean
   target: string
   tone: Tone
+  cable: boolean
   translateExtra: string
   display: 'both' | 'source' | 'target'
   subtitleSize: number
@@ -50,7 +51,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   theme: 'system', room: false, mic: true, micId: '', engine: 'local', asrApi: { baseUrl: '', key: '', model: '' }, spoken: '', remote: 'app', heardOthers: false, echo: true, noise: true, onlyMe: true, dedupe: true, bias: true, boost: 2,
   speakers: 'after', memory: false, ai: { baseUrl: '', key: '', model: '' }, notesWhen: 'after', template: 'cicada', templates: [], notesLanguage: 'zh-CN', notesExtra: '',
-  translate: false, target: 'auto', tone: 'male', translateExtra: '', display: 'both', subtitleSize: 28, textSize: 15, follow: true, hiddenNotes: false, hiddenList: false, skippedWords: [],
+  translate: false, target: 'auto', tone: 'male', cable: false, translateExtra: '', display: 'both', subtitleSize: 28, textSize: 15, follow: true, hiddenNotes: false, hiddenList: false, skippedWords: [],
 }
 
 type Saved = Partial<Settings> & { autoNotes?: boolean; score?: number; voices?: boolean; asr?: string }

@@ -9,7 +9,7 @@ import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/expor
 import { CaptureError, meter, MAC_SOUND_SETTINGS, microphones, platform, soundSwitch } from '../audio/capture.ts'
 import { shown } from '../core/correction.ts'
 import type { Way } from '../core/interpret.ts'
-import { SITE } from '../app/site.ts'
+import { isCable } from '../app/cable.ts'
 import { AUTO } from '../core/languages.ts'
 import { typed } from '../core/spread.ts'
 import { heardWords } from '../core/heard.ts'
@@ -158,14 +158,16 @@ function Interpreting({ live }: { live: Live }) {
         : mic === 'locked' ? <p className="help">浏览器还没放行声音，请到会议网页的空白处点一下</p>
           : i.page === 'locked' ? <p className="help">还没有声音，请到弹出的声音页点一下“打开声音”。</p>
             : i.page === 'open' ? i.lag.out === undefined && <ol className="help"><li>在会议软件里共享声音页或电脑声音</li><li>把会议软件的麦克风静音</li></ol>
+              : i.cable ? <>{isCable(live.micLabel) ? <p className="help bad">喵记的麦克风也选成了“{i.cable.mic}”，请点上面的“我”换成平时的麦克风</p>
+                : i.lag.out === undefined && <p className="help">在会议软件里把麦克风选成“{i.cable.mic}”，别静音，否则对方听不到英文</p>}</>
               : mic === 'idle' ? <><p className="help">到会议网页的麦克风设置里，选“喵记麦克风”</p><button type="button" onClick={() => i.openPage()}>用会议软件开的会？改用声音页</button></>
                 : <button type="button" onClick={() => i.openPage()}>重新打开声音页</button>)}
       <div className="line"><span className="grow"><b>对方说英文，我听中文</b>{i.on.in && lag('in')}</span><Toggle label="对方说英文，我听中文" on={i.on.in} onChange={v => live.interpret('in', v)} /></div>
-      {i.on.in && i.on.out && !i.piped && <p className="help">共享电脑声音时，对方也会听到中文</p>}
+      {i.on.in && i.on.out && i.route === 'page' && <p className="help">共享电脑声音时，对方也会听到中文</p>}
       {i.aloud && i.lag.out === undefined && i.lag.in === undefined && <p className="help"><b>请戴耳机</b>，不然念出来的声音会混进麦克风</p>}
-      {i.on.out && SITE.mic && mic === 'none' && <button type="button" className="link" onClick={() => setInstall(true)}>在浏览器里开会？改用喵记麦克风</button>}
+      {i.on.out && !i.cable && mic === 'none' && <button type="button" className="link" onClick={() => setInstall(true)}>不想共享声音？让对方从麦克风听英文</button>}
       {i.problem && <p className="help bad" role="status">{i.problem}</p>}
-      {install && <MicModal ready={mic !== 'none'} onClose={() => setInstall(false)} />}
+      {install && <MicModal plugin={mic !== 'none'} cable={i.cable?.mic} onClose={() => setInstall(false)} />}
     </section>
   )
 }

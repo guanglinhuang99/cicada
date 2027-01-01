@@ -7,6 +7,9 @@ const LIMIT = 64 << 20
 const SAY = ['model', 'input', 'voice', 'lang_code', 'response_format', 'stream', 'streaming_interval']
 const LONGEST = 2000
 
+// 朗读模型偶尔念到停不下来（实测一句念了 11 分钟，后面的都等着），按字数给上限。模型每秒 12.5 步；正常念得最慢的一句是每个字母 0.25 秒
+export const steps = text => { const han = (text.match(/\p{Script=Han}/gu) ?? []).length; return Math.ceil(12.5 * (4 + 0.5 * han + 0.2 * (text.length - han))) }
+
 export async function modelOf(path, type, body) {
   if (path !== '/v1/audio/transcriptions') return JSON.parse(body.toString('utf8'))?.model
   const names = (await new Response(body, { headers: { 'content-type': type } }).formData()).getAll('model')
@@ -32,7 +35,7 @@ export function relay({ upstream, chat, asr, speech, tts }) {
     if (path === '/v1/audio/speech') {
       const asked = JSON.parse(body.toString('utf8'))
       if (typeof asked.input !== 'string' || asked.input.length > LONGEST) return stop(413, '内容太长')
-      body = Buffer.from(JSON.stringify(Object.fromEntries(SAY.filter(k => k in asked).map(k => [k, asked[k]]))))
+      body = Buffer.from(JSON.stringify({ ...Object.fromEntries(SAY.filter(k => k in asked).map(k => [k, asked[k]])), max_tokens: steps(asked.input) }))
     }
     const { hostname, port } = new URL(path === '/v1/audio/speech' ? speech : upstream)
     const up = request({ hostname, port, path, method: 'POST', headers: { 'content-type': type, 'content-length': body.length } }, r => {

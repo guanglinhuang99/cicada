@@ -37,7 +37,9 @@ test('别的网站不能借用', async () => {
 test('朗读只转要念的内容，不让别人借它读本机文件', async () => {
   const say = (o: object) => fetch(`${base}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) })
   expect((await say({ model: 'tts-1', input: 'Hi.', voice: 'Ryan', ref_audio: '/etc/passwd', ref_text: 'x' })).status).toBe(200)
-  expect(seen.at(-1)).toMatchObject({ path: '/v1/audio/speech', body: '{"model":"tts-1","input":"Hi.","voice":"Ryan"}' })
+  expect(seen.at(-1)).toMatchObject({ path: '/v1/audio/speech', body: '{"model":"tts-1","input":"Hi.","voice":"Ryan","max_tokens":58}' })
+  expect((await say({ model: 'tts-1', input: '我们这边的预算是三千万元。', max_tokens: 99999 })).status).toBe(200)
+  expect(JSON.parse((seen.at(-1) as { body: string }).body).max_tokens, '念多久由字数定，不听网页的').toBe(128)
   const n = seen.length
   expect((await say({ model: 'paid', input: 'Hi.' })).status).toBe(404)
   expect((await say({ model: 'tts-1', input: 'x'.repeat(3000) })).status).toBe(413)

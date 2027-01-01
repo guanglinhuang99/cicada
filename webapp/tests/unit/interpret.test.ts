@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { Trim, Wavs } from '../../src/audio/speech.ts'
 import { aloud } from '../../src/audio/aloud.ts'
+import { findCable } from '../../src/app/cable.ts'
 import { Faster } from '../../src/audio/faster.ts'
 import { interpretPrompt, numbered, Spoken, spokenLines, wayOf } from '../../src/core/interpret.ts'
 import { wavHeader } from '../../src/core/export.ts'
@@ -106,4 +107,13 @@ test('英文里的数字写成单词再念，金额、日期、年份、编号�
     ['No figures here.', 'No figures here.'],
   ]
   for (const [text, want] of said) expect(aloud(text)).toBe(want)
+})
+
+test('认得出虚拟声卡，并说得出会议软件里该选哪个麦克风', () => {
+  const d = (kind: MediaDeviceKind, deviceId: string, label: string) => ({ kind, deviceId, label })
+  const usual = [d('audioinput', 'default', 'Default - MacBook Air Microphone'), d('audiooutput', 's', 'MacBook Air Speakers'), d('audioinput', 't', 'Microsoft Teams Audio Device (Virtual)'), d('audiooutput', 't', 'Microsoft Teams Audio Device (Virtual)')]
+  expect(findCable(usual)).toBeUndefined()
+  expect(findCable([...usual, d('audioinput', 'bi', 'BlackHole 2ch (Virtual)'), d('audiooutput', 'bo', 'BlackHole 2ch (Virtual)')])).toEqual({ id: 'bo', mic: 'BlackHole 2ch' })
+  expect(findCable([d('audioinput', 'default', 'Default - CABLE Output (VB-Audio Virtual Cable)'), d('audioinput', 'i', 'CABLE Output (VB-Audio Virtual Cable)'), d('audiooutput', 'default', 'Default - CABLE Input (VB-Audio Virtual Cable)'), d('audiooutput', 'o', 'CABLE Input (VB-Audio Virtual Cable)')])).toEqual({ id: 'o', mic: 'CABLE Output' })
+  expect(findCable([d('audioinput', 'i', 'CABLE Output (VB-Audio Virtual Cable)')])).toBeUndefined()
 })

@@ -114,11 +114,13 @@ export interface Saying { began: () => void; soon: () => void; pipe?: (pcm: Floa
 
 // 按先后念。快念完时先说一声（soon），好让下一段赶上
 export class Mouth {
-  private ctx = new AudioContext()
+  private ctx: AudioContext
   private at = 0
   private last: Promise<unknown> = Promise.resolve()
   private stopped = new AbortController()
 
+  // sink：从哪个扬声器出声，默认是电脑平时用的
+  constructor(sink?: string) { this.ctx = new AudioContext(sink ? { sinkId: sink } as AudioContextOptions : {}) }
   get locked(): boolean { return this.ctx.state !== 'running' }
   unlock(): Promise<void> { return this.ctx.resume() }
   onState(f: () => void): void { this.ctx.onstatechange = f }

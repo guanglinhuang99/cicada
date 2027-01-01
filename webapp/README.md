@@ -105,23 +105,32 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 
 线上会议用，要有识别服务、AI 接口和朗读服务，手机上不能用。开会时在右边打开：
 
-- **我说中文，对方听英文**：会议在浏览器里开时，装上“喵记麦克风”插件，对方直接从你的麦克风听到英文（见下）。没装插件，或用会议软件的桌面版时，会弹出一个“声音页”，你说完一句，英文就在那一页念出来。在会议软件里共享声音页并打开共享声音，再把会议软件的麦克风静音。声音页只有英文，看不到会议记录。只能共享窗口或屏幕的会议软件，改为共享电脑的声音。
+- **我说中文，对方听英文**：会议在浏览器里开时，装上“喵记麦克风”插件，对方直接从你的麦克风听到英文（见下）。用 Teams、Webex 等会议软件时，装虚拟声卡也一样。都没装时，会弹出一个“声音页”，你说完一句，英文就在那一页念出来。在会议软件里共享声音页并打开共享声音，再把会议软件的麦克风静音。声音页只有英文，看不到会议记录。只能共享窗口或屏幕的会议软件，改为共享电脑的声音。
 - **对方说英文，我听中文**：中文在喵记这一页念。共享的是电脑的声音时，对方也会听到中文。
 
 英文走喵记麦克风时不从电脑放出来，只开这个方向可以不戴耳机。其他情况请戴耳机。浏览器去回声时会把同时说的话一起压掉，所以同声传译时不去回声；用外放的话，念出来的声音会混进麦克风。念出去的声音被录回来时会认出来，不写进会议记录。
 
 上一段还没念完时，后面说的几句会合在一起译、合在一起念；落后了会念得快一点，音调不变。说完到念出约 2 到 5 秒（macOS 朗读的录音，用上面的朗读服务实测，2027-01-01）。有口音、抢话和长会没有测过，也没有在真的会议软件里测过。
 
+### 用 Teams、Webex 等会议软件：虚拟声卡
+
+电脑上装的会议软件用不了浏览器插件。装一个虚拟声卡，喵记把英文送进去，会议软件把它当麦克风：Mac 用 [BlackHole 2ch](https://existential.audio/blackhole/)，麦克风选“BlackHole 2ch”；Windows 用 [VB-CABLE](https://vb-audio.com/Cable/)，麦克风选“CABLE Output”。两个都要管理员密码，装完重启。喵记会自己认出来，不再弹声音页。
+
+- 第一次用过以后，每场会一开始就把平时的麦克风传过去；打开“我说中文，对方听英文”换成英文，关掉换回来。
+- 喵记没在开会时它没有声音，所以结束会议时会提醒把会议软件的麦克风换回平时的。
+- 喵记自己的麦克风不要选它，选了会提示。
+- 用 Linux 的虚拟声卡和另一个浏览器测过全程；没有在装了 BlackHole 或 VB-CABLE 的电脑上、也没有在真的 Teams 和 Webex 里测过。
+
 ### 喵记麦克风插件
 
 给 Chrome 和 Edge 用（116 或更新），源码在 `plugin/`，打包后是网站上的 `miuji-mic.zip`，同声传译卡片里有下载和安装步骤。装好后，会议网页的麦克风列表里多一个“喵记麦克风”：没开同声传译时，它就是你平时的麦克风；打开“我说中文，对方听英文”后，对方只听到英文；关掉开关、结束会议或关掉喵记的网页，就换回你自己的声音。
 
-- 只对网页会议有效：Google Meet、Zoom、Teams、腾讯会议、Webex、飞书、钉钉的网页版。会议软件的桌面版用的是系统里的麦克风，浏览器插件加不进去，仍用声音页。
+- 只对网页会议有效：Google Meet、Zoom、Teams、腾讯会议、Webex、飞书、钉钉的网页版。会议软件的桌面版用的是系统里的麦克风，浏览器插件加不进去，要用虚拟声卡或声音页。
 - 插件只在这些会议网站和喵记的网页上运行，不录音，也不往别处发东西。
 - 用模拟的网页会议测过全程。真的 Zoom 网页版里测到能选中、能用上，没有进会和别人通话测过；其他几家没有测过。
 - 没有上架应用商店，要打开“开发者模式”自己加载；公司统一管理的浏览器可能不让装。更新插件要重新下载，再在扩展程序页点“重新加载”。
 
-朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 700 MB。
+朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 2 GB。这个模型偶尔会念到停不下来，`relay.mjs` 会按字数限定最长念多久；不要调低 `temperature`，调低后反而更容易停不下来（120 句里 3 句）。
 
 ## 行业热词和公司热词
 
@@ -249,7 +258,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 不同窗口大小 | 通过。1720、1280、900、390 四种宽度，浅色和深色；2026-12-30 换新界面后重跑过 |
 | AI 接口 | 用真实接口跑通边开会边写纪要和翻译、会后五种模板和自定义模板、点纪要回到原文；Key 错误、跨域、服务器出错、断网都有说明，不影响录音和文字。测试接口不允许跨域，经本机转发 |
 
-识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts interpret.spec.ts`。插件那项要写了 `VITE_MIC_SITE` 再构建，用 `npx playwright install chromium` 装测试浏览器，运行 `PW_CHANNEL=chromium npx playwright test mic.spec.ts`。
+识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts interpret.spec.ts`。插件那项要写了 `VITE_MIC_SITE` 再构建，用 `npx playwright install chromium` 装测试浏览器，运行 `PW_CHANNEL=chromium npx playwright test mic.spec.ts`。虚拟声卡那项在 Linux 上跑 `cable.spec.ts`，要有 PulseAudio 和录音 `cable-zh.wav`（内容写在测试文件开头）。
 
 重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。自带翻译的用例要设 `REAL=1`，把下载过翻译组件的浏览器资料夹填进 `TRANSLATOR_PROFILE` 就不用每次重新下载。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
 
@@ -312,7 +321,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 导出 Markdown、Word、JSON、录音 | 已实现并验证 |
 | 导出 TXT、SRT | 已实现并验证（格式由单元测试核对） |
 | 自动存到文件夹 | 已实现但待实测（写入和改名已验证，系统选文件夹的窗口没有自动测试） |
-| 替你说话（同声传译到会议里） | 试用：中英互译，网页会议用浏览器插件当麦克风，其他会议共享声音页；没有克隆自己的声音，没有在真的会议软件里测过 |
+| 替你说话（同声传译到会议里） | 试用：中英互译，网页会议用浏览器插件、会议软件用虚拟声卡当麦克风，都没装时共享声音页；没有克隆自己的声音，没有在真的会议软件里测过 |
 | 菜单栏、全局快捷键、发现会议自动提醒 | 浏览器限制 |
 | 分享会议 | 部分实现：可导出单个网页文件发给别人；在线链接需要服务器，没有做 |
 | 英、日、韩界面 | 未实现，只有中文界面 |

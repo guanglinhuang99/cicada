@@ -69,7 +69,7 @@ export class Live {
     this.capture = capture
     this.id = s.id
     this.source = o.remote
-    this.interpreter = new Interpreter(app, s.id, () => this.time, () => this.retune())
+    this.interpreter = new Interpreter(app, s.id, () => this.time, () => this.retune(), () => this.capture.stream('mic'))
     this.echo = app.settings.echo && !s.room
     const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
@@ -161,6 +161,7 @@ export class Live {
     app.fixes.started()
     void navigator.locks.request(`cicada-${s.id}`, () => new Promise<void>(ok => { live.release = ok }))
     live.micLabel = describe(mic)?.label ?? ''
+    if (app.canInterpret && !o.room) void live.interpreter.look().catch(() => {})
     live.remoteLabel = describe(remote)?.label ?? ''
     capture.onBlock = b => live.block(b.mic, b.remote)
     capture.onEnded = t => live.ended(t)
@@ -502,6 +503,7 @@ export class Live {
     this.capture.attach('mic', s)
     this.capture.mute('mic', this.lanes.mic.muted)
     this.micLabel = describe(s)?.label ?? ''
+    this.interpreter.carry()
     this.app.set({ micId: deviceId })
     this.enable('mic')
     this.back('mic')
