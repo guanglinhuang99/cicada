@@ -130,7 +130,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 - 用模拟的网页会议测过全程。真的 Zoom 网页版里测到能选中、能用上，没有进会和别人通话测过；其他几家没有测过。
 - 没有上架应用商店，要打开“开发者模式”自己加载；公司统一管理的浏览器可能不让装。更新插件要重新下载，再在扩展程序页点“重新加载”。
 
-朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 2 GB。这个模型偶尔会念到停不下来，`relay.mjs` 会按字数限定最长念多久；不要调低 `temperature`，调低后反而更容易停不下来（120 句里 3 句）。
+朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 2 GB。这个模型约 3% 的句子会多念出怪声、编出没有的话，甚至停不下来（234 句里 7 句，2027-01-01），调取样设置治不好，调低 `temperature` 更容易停不下来。多念的都明显偏长，所以 `relay.mjs` 等一句念完、看过长度才交给网页，太长就重念。
 
 ## 行业热词和公司热词
 

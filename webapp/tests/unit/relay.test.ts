@@ -2,7 +2,7 @@ import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 // @ts-expect-error 没有类型声明的脚本
-import { relay } from '../../scripts/relay.mjs'
+import { relay, seconds } from '../../scripts/relay.mjs'
 
 const seen: { path?: string; auth?: string; body: string }[] = []
 const up = createServer(async (q, r) => { let body = ''; for await (const c of q) body += c; seen.push({ path: q.url, auth: q.headers.authorization, body }); r.setHeader('content-type', 'application/json'); r.end('{"ok":true}') })
@@ -37,12 +37,44 @@ test('别的网站不能借用', async () => {
 test('朗读只转要念的内容，不让别人借它读本机文件', async () => {
   const say = (o: object) => fetch(`${base}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) })
   expect((await say({ model: 'tts-1', input: 'Hi.', voice: 'Ryan', ref_audio: '/etc/passwd', ref_text: 'x' })).status).toBe(200)
-  expect(seen.at(-1)).toMatchObject({ path: '/v1/audio/speech', body: '{"model":"tts-1","input":"Hi.","voice":"Ryan","max_tokens":58}' })
+  expect(seen.at(-1)).toMatchObject({ path: '/v1/audio/speech', body: '{"model":"tts-1","input":"Hi.","voice":"Ryan","max_tokens":29}' })
   expect((await say({ model: 'tts-1', input: '我们这边的预算是三千万元。', max_tokens: 99999 })).status).toBe(200)
-  expect(JSON.parse((seen.at(-1) as { body: string }).body).max_tokens, '念多久由字数定，不听网页的').toBe(128)
+  expect(JSON.parse((seen.at(-1) as { body: string }).body).max_tokens, '念多久由字数定，不听网页的').toBe(72)
   const n = seen.length
   expect((await say({ model: 'paid', input: 'Hi.' })).status).toBe(404)
   expect((await say({ model: 'tts-1', input: 'x'.repeat(3000) })).status).toBe(413)
   expect((await say({ model: 'tts-1' })).status).toBe(413)
   expect(seen.length).toBe(n)
+})
+
+// 每秒 12.5 步，一段一段返回，每段是完整的 WAV
+const wav = (sec: number) => { const n = Math.round(sec * 24000) * 2; const h = Buffer.alloc(44 + n); h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40); return h }
+
+test('一句念得明显太长就重念，不把怪声送出去；第三次放宽，念成什么样都给', async () => {
+  const text = 'Can we receive the contract by next Friday?'
+  let takes: number[] = []
+  const limits: number[] = []
+  const voice = createServer(async (q, r) => {
+    let body = ''; for await (const c of q) body += c
+    const max = (JSON.parse(body) as { max_tokens: number }).max_tokens
+    limits.push(max)
+    const sec = Math.min(takes.shift()!, max * 0.08)
+    r.setHeader('content-type', 'audio/wav')
+    r.end(Buffer.concat([wav(0.4), wav(sec - 0.4)]))
+  })
+  const speech = await listen(voice)
+  const own = relay({ upstream: speech, chat: 'chat-1', asr: 'asr-1', speech, tts: 'tts-1' }) as Server
+  const at = await listen(own)
+  const length = async (...t: number[]) => {
+    takes = t; limits.length = 0
+    const r = await fetch(`${at}/v1/audio/speech`, { method: 'POST', body: JSON.stringify({ model: 'tts-1', input: text }) })
+    return [Math.round(seconds(Buffer.from(await r.arrayBuffer())) * 10) / 10, limits.length]
+  }
+  expect(await length(3.8)).toEqual([3.8, 1])
+  expect(await length(11.4, 3.5)).toEqual([3.5, 2])
+  expect(await length(600, 600, 3.2)).toEqual([3.2, 3])
+  const [worst, tries] = await length(600, 600, 600)
+  expect(tries).toBe(3)
+  expect(worst).toBeLessThan(13)
+  own.close(); voice.close()
 })

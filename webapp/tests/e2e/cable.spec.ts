@@ -54,6 +54,12 @@ async function hears(page: Page, name: string, seconds: number): Promise<string>
   console.log(name, '：', text)
   return text
 }
+// 新浏览器头一次开会要先下载识别用的基础文件，离服务器远时要十几秒，下完再说话，免得把下载时间算成没声音
+async function first(page: Page): Promise<void> {
+  const ready = page.waitForEvent('requestfinished', { predicate: r => r.url().endsWith('.wasm'), timeout: 60000 })
+  await start(page)
+  await ready
+}
 async function start(page: Page): Promise<void> {
   await open(page)
   await page.locator('.start').getByText('不采集').click()
@@ -66,7 +72,7 @@ const ways = (page: Page) => page.getByLabel('我说中文，对方听英文').f
 test('会议软件的麦克风选虚拟声卡：开着只听到英文，关掉是自己的声音，结束时提醒换回来', async () => {
   cable()
   const { context, page } = await browser({ args: ['--use-fake-ui-for-media-stream'] })
-  await start(page)
+  await first(page)
   const pages = context.pages().length
   await ways(page).click()
   await expect(page.getByText('在会议软件里把麦克风选成“CABLE Output”，别静音，否则对方听不到英文')).toBeVisible()
@@ -93,7 +99,7 @@ test('会议软件的麦克风选虚拟声卡：开着只听到英文，关掉�
 
 test('开会中途装好虚拟声卡，不用重开会', async () => {
   const { context, page } = await browser({ args: ['--use-fake-ui-for-media-stream'] })
-  await start(page)
+  await first(page)
   const [voice] = await Promise.all([context.waitForEvent('page'), ways(page).click()])
   await page.bringToFront()
   await page.getByText('不想共享声音？让对方从麦克风听英文').click()
