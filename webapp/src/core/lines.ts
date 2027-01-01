@@ -1,7 +1,7 @@
 import type { Word } from '../asr/types.ts'
 import { isCjk, joinWords } from './text.ts'
 
-export interface TimedWord { text: string; start: number; end: number; join?: boolean }
+export interface TimedWord { text: string; start: number; end: number; join?: boolean; lang?: string }
 export interface Piece { text: string; start: number; end: number; words: TimedWord[]; voice?: number }
 
 export function wordsText(ws: TimedWord[]): string {
@@ -10,7 +10,7 @@ export function wordsText(ws: TimedWord[]): string {
   return out.trim()
 }
 
-const ENDS = /[。！？!?]["”’」』）)]*$|(?<![A-Z0-9]|\b(?:Mr|Ms|Mrs|Dr|vs|etc))\.["”’)]*$/
+const ENDS = /[。！？!?]["”’」』）)]*$|(?<![A-Z0-9]|\b(?:Mr|Ms|Mrs|Dr|vs|etc|Hr|Fr|Nr|ca|bzw|usw|inkl|Mio|Mrd|M|Mme|Mlle))\.["”’)]*$/
 const PAUSE = 1.2
 const FULL = 60
 
@@ -23,7 +23,7 @@ export class LineBuilder {
     const out: Piece[] = []
     for (const w of words) {
       const last = this.open.at(-1)
-      if (last && w.start - last.end > PAUSE) out.push(...this.flush())
+      if (last && (w.start - last.end > PAUSE || w.lang !== last.lang)) out.push(...this.flush())
       this.open.push(w)
       const n = size(this.open)
       if (ENDS.test(w.text) ? n >= 4 : n >= FULL && /[，,、；;：:]$/.test(w.text) || n >= FULL * 2) out.push(...this.flush())

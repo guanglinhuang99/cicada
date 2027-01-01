@@ -1,5 +1,6 @@
 import type { Line, LineFix, Notes, Session } from './models.ts'
 import { applied, apply, core, decide, findWord, homophones, isTranslation, label, merge, shown, touchesFacts, userEdit, type Edit } from './correction.ts'
+import { foreign } from './languages.ts'
 import { reviewNotes } from './review.ts'
 import { mapNotes, places, replaced, swapsOf, type Pick, type Swap } from './spread.ts'
 import { active, learnable, type Vocabulary, type Term } from './vocabulary.ts'
@@ -36,9 +37,10 @@ export class Fixes {
     return out
   }
 
-  settle(l: Line): Line { const fixes = this.known(l.src, l.fixes); return fixes.length && !same(l.fixes, fixes) ? { ...l, fixes } : l }
+  settle(l: Line): Line { if (foreign(l.srcLang)) return l; const fixes = this.known(l.src, l.fixes); return fixes.length && !same(l.fixes, fixes) ? { ...l, fixes } : l }
 
   heard(l: Line, edits: Edit[]): Line {
+    if (foreign(l.srcLang)) return l
     const fresh: LineFix[] = []
     for (const e of edits) {
       const v = decide(e, (a, b) => this.vocabulary.knows(a, b), (a, b) => this.refused.has(pair(a, b)))
@@ -80,7 +82,7 @@ export class Fixes {
       return { lines: this.with(s, new Map([[l.id, l.fixes!.map(f => (f === fix ? now : f))]])), say: yes ? `已改 ${from} → ${to}` : '' }
     }
     const touched = s.lines.filter(l => l.fixes?.some(f => f.ask && !f.review && keyOf(f) === k))
-    const others = yes ? s.lines.filter(l => l.src.includes(from) && !touched.includes(l)) : []
+    const others = yes ? s.lines.filter(l => l.src.includes(from) && !foreign(l.srcLang) && !touched.includes(l)) : []
     this.remember(s, [...touched, ...others].map(l => l.id))
     if (yes) this.vocabulary.confirm(from, to, 'user')
     else this.refused.add(k)

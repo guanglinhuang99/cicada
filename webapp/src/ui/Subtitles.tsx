@@ -31,7 +31,7 @@ function Lines({ s, count }: { s: Session; count: number }) {
   useEffect(() => { if (app.settings.follow && box.current) box.current.scrollTop = box.current.scrollHeight })
   return (
     <div ref={box} className="sub-lines" style={{ fontSize: app.settings.subtitleSize }} aria-live="off">
-      {list.map((l, i) => <div key={l.id}>{who.any && (!i || who.name(l) !== who.name(list[i - 1])) && <small>{who.name(l)}</small>}{(show !== 'target' || !l.dst) && <p className={l.dst && show === 'both' ? 'src' : ''}>{shown(l)}</p>}{show !== 'source' && l.dst && <p>{l.dst}</p>}</div>)}
+      {list.map((l, i) => <div key={l.id}>{who.any && (!i || who.name(l) !== who.name(list[i - 1])) && <small>{who.name(l)}</small>}{(show !== 'target' || !l.dst) && <p lang={l.srcLang || undefined} className={l.dst && show === 'both' ? 'src' : ''}>{shown(l)}</p>}{show !== 'source' && l.dst && <p lang={l.dstLang || undefined}>{l.dst}</p>}</div>)}
       {partials.map(p => <div key={p.t} className="partial"><p>{p.text}</p></div>)}
       {!list.length && !partials.length && <div className="partial"><p>{live ? '正在听…' : '没有文字'}</p></div>}
     </div>

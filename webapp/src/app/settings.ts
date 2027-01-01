@@ -1,6 +1,8 @@
 import type { AsrConfig } from '../asr/remote.ts'
 import type { AiConfig } from '../core/llm.ts'
 import type { Template } from '../core/notes.ts'
+import { AUTO } from '../core/languages.ts'
+import type { Line, Session } from '../core/models.ts'
 import type { Source } from '../audio/capture.ts'
 import { SITE } from './site.ts'
 
@@ -13,6 +15,7 @@ export interface Settings {
   micId: string
   engine: 'local' | 'server'
   asrApi: AsrConfig
+  spoken: string
   preset?: { asr: Preset; ai: Preset }
   remote: Source | 'none'
   heardOthers: boolean
@@ -43,7 +46,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  theme: 'system', room: false, mic: true, micId: '', engine: 'local', asrApi: { baseUrl: '', key: '', model: '' }, remote: 'app', heardOthers: false, echo: true, noise: true, onlyMe: true, dedupe: true, bias: true, boost: 2,
+  theme: 'system', room: false, mic: true, micId: '', engine: 'local', asrApi: { baseUrl: '', key: '', model: '' }, spoken: '', remote: 'app', heardOthers: false, echo: true, noise: true, onlyMe: true, dedupe: true, bias: true, boost: 2,
   speakers: 'after', memory: false, ai: { baseUrl: '', key: '', model: '' }, notesWhen: 'after', template: 'cicada', templates: [], notesLanguage: 'zh-CN', notesExtra: '',
   translate: false, target: 'auto', translateExtra: '', display: 'both', subtitleSize: 28, textSize: 15, follow: true, hiddenNotes: false, hiddenList: false, skippedWords: [],
 }
@@ -78,4 +81,12 @@ export function restore(saved?: Saved, site = SITE): Settings {
   return { ...DEFAULTS, ...(autoNotes === false ? { notesWhen: 'off' } : {}), ...(voices === false ? { speakers: 'off' } : {}), ...(score && BOOST[score] ? { boost: BOOST[score] } : {}), engine: asr === 'server' || site.asr.baseUrl ? 'server' : 'local', ...rest, asrApi: follow(rest.asrApi, site.asr, rest.preset?.asr), ai: follow(rest.ai, site.ai, rest.preset?.ai), preset: { asr: { baseUrl: site.asr.baseUrl, model: site.asr.model }, ai: { baseUrl: site.ai.baseUrl, model: site.ai.model } } }
 }
 
-export const targetFor = (s: Settings, lang: string): string => (s.target !== 'auto' ? s.target : /^zh/.test(lang) ? 'en' : 'zh-CN')
+// 中文译成会上的外语：选了哪种就用哪种，没选就看会上说得最多的是哪种
+export function abroad(spoken: string | undefined, lines: Line[] = []): string {
+  if (spoken && spoken !== AUTO) return spoken
+  const n = new Map<string, number>()
+  for (const l of lines) if (l.srcLang && !/^zh/.test(l.srcLang)) n.set(l.srcLang, (n.get(l.srcLang) ?? 0) + 1)
+  return [...n].reduce((a, b) => (b[1] > a[1] ? b : a), ['en', n.get('en') ?? 0])[0]
+}
+
+export const targetFor = (s: Settings, lang: string, at?: Session): string => (s.target !== 'auto' ? s.target : /^zh/.test(lang) ? abroad(at?.web?.language, at?.lines) : 'zh-CN')

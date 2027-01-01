@@ -1,6 +1,7 @@
 import { applied, apply, shown, touchesFacts } from './correction.ts'
 import { hits } from './heard.ts'
 import type { Line, LineFix, Notes } from './models.ts'
+import { foreign } from './languages.ts'
 import { mapNotes, places, replaced } from './spread.ts'
 import { isCjk } from './text.ts'
 
@@ -102,7 +103,7 @@ const LONGEST = 8
 const keys = (s: string): string => unitsOf(s).map(u => u.key).join('')
 
 export function worth(l: Line, other: string, words: string[]): Doubt[] {
-  if (l.fixes?.some(f => f.user)) return []
+  if (foreign(l.srcLang) || l.fixes?.some(f => f.user)) return []
   const kept = hits(l.src, words)
   return doubts(l.src, other).filter(d => d.first && d.second && Math.max(keys(d.first).length, keys(d.second).length) <= LONGEST && keys(d.first) !== keys(d.second)
     && !kept.some(h => h.start < d.end && h.end > d.start) && !l.fixes?.some(f => { const at = l.src.indexOf(f.from); return at < d.end && at + f.from.length > d.start }))

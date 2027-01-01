@@ -13,7 +13,7 @@ import { heardWords } from '../core/heard.ts'
 import { notesEmpty } from '../core/models.ts'
 import { labels } from '../core/speakers.ts'
 import { active } from '../core/vocabulary.ts'
-import { Confirm, Icon, Modal, Pop, save, Segmented, Toggle } from './bits.tsx'
+import { Confirm, Icon, Modal, Pop, save, Segmented, SpokenSelect, Toggle } from './bits.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
 import { AfterModal, LeftList } from './Left.tsx'
 import { ready } from '../core/series.ts'
@@ -61,9 +61,11 @@ function ExportMenu({ s, at, onPicture, onClose }: { s: Session; at: DOMRect; on
 
 function Again({ s, onClose }: { s: Session; onClose: () => void }) {
   const app = useApp()
+  const [spoken, setSpoken] = useState(s.web?.language ?? '')
   return <Modal title="重新转写" onClose={onClose}>
     <p className="body">用录音重新识别整场会议，并按现在的词库加强热词。{s.lines.length > 0 && '现在的文字、改动和纪要会被替换。'}</p>
-    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { player.release(); void app.retranscribe(s.id); onClose() }}>开始</button></footer>
+    {app.asrServer && <label className="line"><span>会上说的语言</span><span className="grow" /><SpokenSelect value={spoken} onChange={setSpoken} /></label>}
+    <footer><button type="button" onClick={onClose}>取消</button><button type="button" className="primary" onClick={() => { player.release(); void app.retranscribe(s.id, spoken || undefined); onClose() }}>开始</button></footer>
   </Modal>
 }
 

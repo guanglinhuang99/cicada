@@ -173,6 +173,17 @@ function compact(n: Notes, from: number, layout?: Layout): string {
   }, false)
 }
 
+// 不说明时，模型常只记中文说的数字，漏掉外方用外语说的
+const SUM = /[\d〇一二三四五六七八九十百千][\d.,\s]*[万億兆円]|[\d일이삼사오육칠팔구십백천]\s?[만억조]|[\d만억조천]\s?원|[%％€£$¥]|パーセント|퍼센트|\b(?:millions?|millionen|mio|milliards?|milliarden|mrd|billions?|euros?|dollars?|yen|won|percent|prozent|pour cent)\b/i
+const MAX_NAMED = 12
+
+export function abroadSums(lines: Line[], from: number, layout = false): string {
+  const zh = (l: Line) => l.srcLang.startsWith('zh')
+  if (!lines.some(zh)) return ''
+  const ids = lines.flatMap((l, i) => (i >= from && !zh(l) && SUM.test(l.src) ? [`L${i + 1}`] : []))
+  return ids.length && ids.length <= MAX_NAMED ? ` People spoke different languages here. Lines ${ids.join(', ')} give figures in a foreign language: put each of those figures in the ${layout ? 'notes' : 'points'} too, with its currency and whose it is. A figure another side gives is a second figure, not a correction of the first.` : ''
+}
+
 export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, ask: Ask, o: { final: boolean; frozen?: number; part?: [number, number] }): string {
   const { final, frozen = 0, part } = o
   const line = (i: number) => {
@@ -336,7 +347,7 @@ async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?
   const known = () => `${ask.context}\n${lines.map(shown).join('\n')}`
   let next = mode !== 'live' ? await inParts(chat, lines, who, ask, times, start, opts, draft) : undefined
   for (let attempt = 0; !next && attempt < (mode === 'live' ? 1 : 2); attempt++) {
-    const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.`, draft ? { ...opts, onText: t => draft(() => parse(t, times, start, sections, layout, known(), true)) } : opts), times, start, sections, layout, known())
+    const parsed = parse(await chat(prompt(base, lines, from, who, ask, { final, frozen }), `Update the notes. Write them in ${ask.language}.${abroadSums(lines, from, !!layout)}`, draft ? { ...opts, onText: t => draft(() => parse(t, times, start, sections, layout, known(), true)) } : opts), times, start, sections, layout, known())
     if (parsed && written(parsed, ask.language)) next = parsed
   }
   if (!next) return undefined
@@ -369,7 +380,7 @@ async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: 
   const known = `${ask.context}\n${lines.map(shown).join('\n')}`
   const got: string[] = ranges.map(() => '')
   const replies: string[] = []
-  for (const [i, [a, b]] of ranges.entries()) replies.push(await chat(prompt(emptyNotes(), lines.slice(0, b), a, who, ask, { final: true, part: [i + 1, ranges.length] }), `Write the notes for this part. Write them in ${ask.language}.`,
+  for (const [i, [a, b]] of ranges.entries()) replies.push(await chat(prompt(emptyNotes(), lines.slice(0, b), a, who, ask, { final: true, part: [i + 1, ranges.length] }), `Write the notes for this part. Write them in ${ask.language}.${abroadSums(lines.slice(0, b), a, !!layout)}`,
       draft ? { ...opts, onText: t => { got[i] = t; draft(() => together(got.map(x => parse(x, times, start, sections, layout, known, true)))) } } : opts))
   const topics: NoteTopic[] = []
   const rest: string[] = []

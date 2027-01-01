@@ -4,6 +4,7 @@ import { parseObject, strs } from './json.ts'
 import { clock, displayTitle, type Line, type Session } from './models.ts'
 import { shownNotes, withOwner } from './notes.ts'
 import { labels } from './speakers.ts'
+import { isCjk } from './text.ts'
 import { isDone } from './todos.ts'
 
 export interface Ref { sid: string; t: number }
@@ -20,8 +21,8 @@ export const NONE = 'NONE'
 
 export function grams(text: string): string[] {
   const out: string[] = []
-  for (const run of text.normalize('NFKC').toLowerCase().match(/[\p{Script=Han}]+|[\p{L}\p{N}.%]+/gu) ?? []) {
-    if (!/\p{Script=Han}/u.test(run)) out.push(run)
+  for (const run of text.normalize('NFKC').toLowerCase().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+|[\p{L}\p{N}.%]+/gu) ?? []) {
+    if (!isCjk(run[0])) out.push(run)
     else if (run.length === 1) out.push(run)
     else for (let i = 0; i < run.length - 1; i++) out.push(run.slice(i, i + 2))
   }

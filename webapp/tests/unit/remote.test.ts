@@ -30,7 +30,7 @@ describe('在服务器上识别', () => {
   it('断线时不丢话，连上后按顺序补上', async () => {
     let fails = 3
     let n = 0
-    const hear: Hear = async () => { if (fails-- > 0) throw new ServerError('x'); return `第${'甲乙丙'[n++]}句。` }
+    const hear: Hear = async () => { if (fails-- > 0) throw new ServerError('x'); return { text: `第${'甲乙丙'[n++]}句。` } }
     const got: AsrEvent[] = []
     const away: boolean[] = []
     const s = new RemoteLive(hear, vad([[speech(0)], [speech(2)]], [speech(4)]), none, [], 10, e => got.push(...e), a => away.push(a), 1)
@@ -57,14 +57,14 @@ describe('只发读音相近的热词', () => {
   const run = async (hear: Hear, guess: string) => { const s = new RemoteLive(hear, once(), none, list, 0, () => {}, () => {}, 1); s.peek = false; s.guess = guess; await s.push(new Float32Array(1)); await s.finish() }
   it('开会时按临时文字挑，只发一次；都不像就发整张表', async () => {
     const sent: string[][] = []
-    const hear: Hear = async (_, words) => { sent.push(words); return '好。' }
+    const hear: Hear = async (_, words) => { sent.push(words); return { text: '好。' } }
     await run(hear, '我们去大很勤看看')
     await run(hear, '今天天气')
     expect(sent).toEqual([['大横琴'], list])
   })
   it('导入时有词听着像却没写对，才带着它重听一遍；会后复查只听一遍', async () => {
     const sent: string[][] = []
-    const file = (first: string, single = false) => new RemoteFile(async (_, words) => { sent.push(words); return words.length === 1 ? '去大横琴。' : first }, once(), none, list, single, 1).push(new Float32Array(1))
+    const file = (first: string, single = false) => new RemoteFile(async (_, words) => { sent.push(words); return { text: words.length === 1 ? '去大横琴。' : first } }, once(), none, list, single, 1).push(new Float32Array(1))
     expect(wordsText(await file('去大很勤。'))).toBe('去大横琴。')
     expect(sent).toEqual([list, ['大横琴']])
     sent.length = 0
@@ -103,7 +103,7 @@ describe('本机出临时文字，识别服务定稿', () => {
     const got: AsrEvent[] = []
     let open: Speech | undefined = speech(0, 2)
     const v = { push: async () => (open ? [] : [speech(0, 3)]), finish: () => [], get current() { return open } } as unknown as Vad
-    const s = new RemoteLive(async pcm => { sent.push(pcm.length / 16000); return '好。' }, v, none, [], 10, e => got.push(...e), () => {}, 1)
+    const s = new RemoteLive(async pcm => { sent.push(pcm.length / 16000); return { text: '好。' } }, v, none, [], 10, e => got.push(...e), () => {}, 1)
     const tick = () => new Promise(ok => setTimeout(ok, 5))
     s.peek = false
     await s.push(new Float32Array(1)); await tick()

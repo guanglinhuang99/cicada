@@ -1,4 +1,5 @@
-import { englishName, inScript } from './text.ts'
+import { inScript } from './text.ts'
+import { englishName } from './languages.ts'
 import { parseFixing, type Edit } from './correction.ts'
 import { hits } from './heard.ts'
 
@@ -50,7 +51,7 @@ export function keptWords(text: string, pairs: Pair[], target: string): Kept[] {
   for (const { word, english } of pairs) {
     if (!english || !HAN.test(word)) continue
     if (toEnglish) { to.set(word, english); continue }
-    if (!distinct(english)) continue
+    if (!target.startsWith('zh') || !distinct(english)) continue
     for (const form of english.endsWith('s') ? [english] : [english, english + 's']) if ((to.get(form)?.length ?? 0) < word.length || to.get(form) === form) to.set(form, word)
   }
   return hits(text, [...to.keys()]).filter(h => /[ -]|\p{Script=Han}/u.test(h.word) || text.slice(h.start, h.end) === h.word).map(h => ({ ...h, to: to.get(h.word)! }))
@@ -63,6 +64,7 @@ const HALF: Record<string, string> = { ',': '，', '?': '？', '!': '！', ';': 
 const PLAIN_START = /^\p{Ll}(?=\p{Ll}*(?![\p{L}\d]))/u
 
 function tidy(text: string, target: string): string {
+  if (!/^(en|zh)/.test(target)) return text.trim()
   if (!target.startsWith('en')) return text.replace(/(?<=\p{Script=Han}) *([,?!;:])(?=\s*(?:\p{Script=Han}|$)) */gu, (_, c: string) => HALF[c]).replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})| +(?=[，。；：？！、])/gu, '')
   return text.replace(/ *([，、⼌？⼟！。；：]) */g, (_, c: string) => `${WIDE[c]} `).replace(/ +(?=[,.;:?!])/g, '').trim().replace(PLAIN_START, c => c.toUpperCase())
 }

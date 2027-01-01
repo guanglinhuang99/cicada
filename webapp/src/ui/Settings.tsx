@@ -5,6 +5,7 @@ import * as models from '../asr/modelstore.ts'
 import { server } from '../asr/remote.ts'
 import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
+import { chineseName, SPOKEN } from '../core/languages.ts'
 import { chat, endpoint } from '../core/llm.ts'
 import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, chinese, COMPANY, goodEnglish, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
@@ -202,7 +203,7 @@ function Asr() {
   return <>
     <h3>语音转文字</h3>
     <section className="card">
-      <Row title="识别模型" help={s.engine === 'local' ? '录音不离开这台电脑。' : app.asrServer ? '录音会传给下面的识别服务。开会时，正在说的话先由这台电脑识别出临时文字，说完一句再换成识别服务的结果；第一次要下载约 128 MB。连不上时，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.engine} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ engine: v })} /></Row>
+      <Row title="识别模型" help={s.engine === 'local' ? '录音不离开这台电脑，只能听中文和英文。' : app.asrServer ? '录音会传给下面的识别服务，日语、韩语等外语要用它。开会时，正在说的话先由这台电脑识别出临时文字，说完一句再换成识别服务的结果；第一次要下载约 128 MB。连不上时，会先录音，连上后补上文字。' : '填好地址和模型后生效，现在仍用本机识别。'}><Segmented label="识别模型" value={s.engine} options={[['local', '本机 X-ASR'], ['server', '识别服务']]} onChange={v => app.set({ engine: v })} /></Row>
     </section>
     {s.engine === 'server' && <section className="card info">
       <label>识别地址<input type="url" value={s.asrApi.baseUrl} onChange={e => change({ baseUrl: e.target.value })} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
@@ -248,7 +249,7 @@ function Ai() {
     <h3>翻译</h3>
     <section className="card">
       <Row title="边听边翻译" help={!app.canTranslate ? '需要先填 AI 接口，或改用新版电脑版 Chrome。' : !localTranslation ? undefined : app.ai ? '开会时用浏览器自带的翻译，速度快，译文比较粗。会后在“字幕和显示”里点“翻译全文”，由 AI 重新翻译。' : '用浏览器自带的翻译，文字不离开这台电脑。'}><Toggle label="边听边翻译" on={s.translate && app.canTranslate} disabled={!app.canTranslate} onChange={v => void app.setTranslate(v)} /></Row>
-      <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文译英文，英文译中文</option><option value="zh-CN">中文</option><option value="en">英文</option></select></Row>
+      <Row title="译成"><select aria-label="译成" value={s.target} onChange={e => app.set({ target: e.target.value })}><option value="auto">中文和外语互译</option><option value="zh-CN">中文</option><option value="en">英文</option>{SPOKEN.map(l => <option key={l} value={l}>{chineseName(l)}</option>)}</select></Row>
       {app.ai && <label className="stack">AI 翻译的额外要求<textarea rows={2} value={s.translateExtra} onChange={e => app.set({ translateExtra: e.target.value })} placeholder="例如：公司名保留英文" /></label>}
     </section>
     {learning && <LearnTemplate onClose={() => setLearning(false)} />}

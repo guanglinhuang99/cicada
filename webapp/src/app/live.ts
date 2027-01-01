@@ -6,6 +6,7 @@ import { LIVE } from '../asr/catalog.ts'
 import { AUDIBLE, Capture, describe, level, openMic, platform, share, stopAll, type Source } from '../audio/capture.ts'
 import { aside, ownLevel, said, type Said } from '../audio/level.ts'
 import { Recorder } from '../audio/record.ts'
+import { AUTO, chineseName, foreign } from '../core/languages.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { defaultTitle, iso, sessionId, type Line, type MeetingContext, type Session, type Track } from '../core/models.ts'
@@ -84,7 +85,7 @@ export class Live {
   }
 
   private async draft(): Promise<void> {
-    if (platform() === 'mobile') return
+    if (platform() === 'mobile' || this.session.web?.language) return
     const { asr } = this
     const d = this.app.draftClient()
     try {
@@ -92,7 +93,7 @@ export class Live {
       await d.ready
       await d.load('live')
     } catch { d.stop(); return }
-    if (this.asr !== asr || this.stopping || this.model !== 'ready') { d.stop(); return }
+    if (this.asr !== asr || this.stopping || this.model !== 'ready' || this.session.web?.language) { d.stop(); return }
     d.onEvents = (name, events) => { const l = this.lanes[name as Track]; l.draft.add(events); asr.guess(name, wordsText(l.draft.words)); this.show(l); this.app.changed() }
     d.onError = () => { if (this.drafter === d) this.dropDrafts() }
     this.dropDrafts()
@@ -144,7 +145,7 @@ export class Live {
     at.setMilliseconds(0)
     while (app.get(sessionId(at))) at = new Date(at.getTime() + 1000)
     const title = o.title.trim()
-    const s: Session = { id: sessionId(at), title: title || defaultTitle(at), renamed: !!title || undefined, startedAt: iso(at), lines: [], hasAudio: true, room: o.room || undefined, web: { context: o.context, tracks: TRACKS.filter(t => (t === 'mic' ? o.mic : o.remote !== 'none')) } }
+    const s: Session = { id: sessionId(at), title: title || defaultTitle(at), renamed: !!title || undefined, startedAt: iso(at), lines: [], hasAudio: true, room: o.room || undefined, web: { context: o.context, language: app.spoken, tracks: TRACKS.filter(t => (t === 'mic' ? o.mic : o.remote !== 'none')) } }
     const live = new Live(app, capture, s, o)
     app.sessions.set(s.id, s)
     app.live = live
@@ -259,7 +260,7 @@ export class Live {
     l.builder = new LineBuilder()
     l.partial = ''
     l.tail = []
-    this.asr.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t))
+    this.asr.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t), this.session.web?.language)
     this.openDraft(t, offset)
   }
 
@@ -341,10 +342,20 @@ export class Live {
         return { ...s, lines }
       })
       for (const e of echoes ?? []) this.loud.delete(e)
+      if (foreign(line.srcLang)) this.widen(line.srcLang)
       if (heard && this.hush(line.id)) continue
       if (line.speaker === 'them' && this.app.settings.speakers === 'live' && t === this.app.voiceTrack(this.session)) { this.unnamed.push({ ...p, id: line.id }); void this.listen() }
       if (this.app.settings.translate) this.app.translate(this.id, line.id)
     }
+  }
+
+  // 本机识别只会中文和英文，听到外语后临时文字也改由识别服务出
+  private widen(lang: string): void {
+    if (this.session.web?.language || this.session.lines.slice(-3).filter(l => foreign(l.srcLang)).length < 2) return
+    this.app.mutate(this.id, s => ({ ...s, web: { ...s.web, language: AUTO } }))
+    this.dropDrafts()
+    this.asr.speak(AUTO)
+    this.app.say(`听到了${chineseName(lang)}，已改成自动识别语言`)
   }
 
   private volume(words: Word[]): Said {

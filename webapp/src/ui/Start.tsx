@@ -9,7 +9,7 @@ import { readText, type Material } from '../core/materials.ts'
 import type { MeetingContext, Session } from '../core/models.ts'
 import { fill, type Found, type Form } from '../core/prep.ts'
 import { candidates, key } from '../core/vocabulary.ts'
-import { Icon, megabytes, pick, Segmented, Toggle } from './bits.tsx'
+import { Icon, megabytes, pick, Segmented, SpokenSelect, Toggle } from './bits.tsx'
 import { previous, ready, seriesKey, leftOf } from '../core/series.ts'
 import { isRenamed } from '../core/models.ts'
 import { AfterSelect, LeftList } from './Left.tsx'
@@ -134,6 +134,11 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         {mic && <select aria-label="麦克风" value={mics.some(m => m.deviceId === s.micId) ? s.micId : ''} onChange={e => app.set({ micId: e.target.value })}><option value="">系统默认</option>{mics.filter(m => m.deviceId && m.deviceId !== 'default' && m.label).map(m => <option key={m.deviceId} value={m.deviceId}>{m.label}</option>)}</select>}
         {mode === 'online' && remote !== 'none' && <Toggle label="录我的麦克风" on={s.mic} onChange={v => app.set({ mic: v })} />}
       </section>
+      {app.asrServer && <section className="card line">
+        <span><b>会上说的语言</b>{s.spoken && <small className="help">也能夹着中文和英文说</small>}</span>
+        <span className="grow" />
+        <SpokenSelect value={s.spoken} onChange={v => app.set({ spoken: v })} />
+      </section>}
       <section className="card line papers">
         <span role="status"><b>会议邀请和材料</b>{reading > 0 ? <small className="help busy"><i className="spin" />正在找人名和专有词，可以先开始听</small> : <small className="help">{read || '放进来，自动填好会议信息和本场热词'}</small>}</span>
         <span className="grow" />
@@ -158,7 +163,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         {found.length > 0 && <div className="field"><span>从上面找到的词</span><div className="chips">{found.map(w => <span className="chip add" key={w}><button type="button" onClick={() => add([w])}>＋ {w}</button><button type="button" aria-label={`不要 ${w}`} onClick={() => setSkipped([...skipped, w])}><Icon name="close" size={11} /></button></span>)}<button type="button" className="link" onClick={() => add(found)}>全部加入</button></div></div>}
       </section>}
       {problem && <p className="alert" role="alert">{problem}</p>}
-      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字；也可以改用本机识别。' : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}</div>}
+      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}</div>}
       <div className="go">
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>

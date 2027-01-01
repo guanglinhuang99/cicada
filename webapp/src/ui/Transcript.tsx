@@ -67,8 +67,8 @@ const LineView = memo(function LineView({ sid, line, face, name, number, head, s
       <div className="said">
         {named && <button type="button" className={line.speaker === 'me' ? 'who me' : hue(number)} onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })}>{name}</button>}{named && time}
         {editing ? <Editor sid={sid} line={line} onDone={() => onEdit(null)} /> : <div className={canPlay ? 'text can' : 'text'} onClick={() => { if (canPlay && !getSelection()?.toString()) void player.play(sid, line.t) }}>
-          {source && <p className={line.dst && show === 'both' ? 'src' : ''}><Text line={line} find={find} hot={hot} onFix={(f, at) => onFix(line, f, at)} /></p>}
-          {show !== 'source' && line.dst && line.dst !== text && <p className="dst">{line.dst}</p>}
+          {source && <p lang={line.srcLang || undefined} className={line.dst && show === 'both' ? 'src' : ''}><Text line={line} find={find} hot={hot} onFix={(f, at) => onFix(line, f, at)} /></p>}
+          {show !== 'source' && line.dst && line.dst !== text && <p className="dst" lang={line.dstLang || undefined}>{line.dst}</p>}
         </div>}
       </div>
       {!editing && <span className="line-acts">{!named && <IconButton icon="person" label="这段是谁说的" onClick={e => onWho({ voice: line.voice, lineId: line.id, at: e.currentTarget.getBoundingClientRect() })} />}<IconButton icon="edit" label="修改文字" onClick={() => onEdit(line.id)} /></span>}

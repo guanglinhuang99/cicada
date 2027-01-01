@@ -1,5 +1,6 @@
 import type { Line, Session } from './models.ts'
 import { applied, apply, shown } from './correction.ts'
+import { foreign } from './languages.ts'
 import { places, similar, swapsOf, type Swap } from './spread.ts'
 import { candidates, key, own, type Term } from './vocabulary.ts'
 
@@ -22,7 +23,7 @@ const read = new WeakMap<Line, Swap[]>()
 function mended(l: Line): Swap[] {
   let out = read.get(l)
   if (!out) {
-    out = (l.fixes ?? []).filter(f => (f.user || f.review) && applied(f)).flatMap(f => swapsOf(l.src, apply([f], l.src).text, { src: l.src }))
+    out = (foreign(l.srcLang) ? [] : l.fixes ?? []).filter(f => (f.user || f.review) && applied(f)).flatMap(f => swapsOf(l.src, apply([f], l.src).text, { src: l.src }))
       .filter(w => w.learn && w.slip && w.to.length > 1)
     read.set(l, out)
   }

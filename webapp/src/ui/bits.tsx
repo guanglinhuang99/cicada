@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { AUTO, chineseName, SPOKEN } from '../core/languages.ts'
 import { Thumb } from './motion.tsx'
 
 const PATHS: Record<string, string> = {
@@ -54,6 +55,10 @@ export function Pop({ at, onClose, children, label, wide }: { at: DOMRect; onClo
     return () => { removeEventListener('keydown', key, true); before?.focus?.({ preventScroll: true }) }
   }, [])
   return <><div className="pop-back" onMouseDown={onClose} /><div ref={ref} role="dialog" aria-label={label} className={`pop ${wide ? 'wide' : ''}`} style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' }}>{children}</div></>
+}
+
+export function SpokenSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return <select aria-label="会上说的语言" value={value} onChange={e => onChange(e.target.value)}><option value="">中文和英文</option>{SPOKEN.map(l => <option key={l} value={l}>{chineseName(l)}</option>)}<option value={AUTO}>自动识别</option></select>
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {

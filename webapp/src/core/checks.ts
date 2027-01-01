@@ -1,5 +1,6 @@
 import type { Line, LineFix, Session } from './models.ts'
 import { apply, applied, core, findWord } from './correction.ts'
+import { foreign } from './languages.ts'
 import type { TimedWord } from './lines.ts'
 
 export interface Check { key: string; line: string; t: number; start: number; end: number; now: string; other: string[]; fix?: LineFix }
@@ -8,11 +9,12 @@ const MOST = 30
 const HAN = '零〇一二两三四五六七八九十百千'
 const UNIT = '(?:个?百分点|个?基点|个点|亿元?|万亿元?|万元?|千元|元|块钱?|美元|港币|倍|年|月份?|日|号|天|期|季度|%|％|bp\\b|BP\\b)'
 const FIGURE = new RegExp(`(?<![A-Za-z\\d.])(?:第[${HAN}\\d]+[次期季届名批]|百分之[${HAN}\\d]+(?:[点.][${HAN}\\d]+)?|\\d[\\d,]*(?:\\.\\d+)?\\s?(?:[万亿]${UNIT}?|${UNIT})?|[${HAN}]+点[${HAN}]+(?:[万亿]${UNIT}?|${UNIT})?|[${HAN}]+(?:[万亿]${UNIT}?|${UNIT})|(?:A{2,3}|BBB|BB|CCC)[+-]?(?![A-Za-z]))`, 'g')
+const ABROAD = new RegExp(`(?<![A-Za-z\\d.])(?:[\\d${HAN}][\\d${HAN}.,]*\\s?(?:[兆億万]+円?|円|パーセント|ポイント|年度?|月|日)|\\d+(?:[.,\\s]\\d+)*\\s?(?:[조억만]+\\s?원?|원|퍼센트|년|월|일|%|％|€|Prozent|Mio\\.?|Mrd\\.?|Millionen|Milliarden|Euro|pour cent|millions?|milliards?|euros?)?)`, 'g')
 const PLAIN = /^(?:\d|[一二两三四五六七八九十]|百分之百|[一两三几](?:年|天|月|号|日|倍|期|季度|块|元)|第[一二三]名)$/
 
-export function figures(text: string): [number, number][] {
+export function figures(text: string, lang?: string): [number, number][] {
   const out: [number, number][] = []
-  for (const m of text.matchAll(FIGURE)) {
+  for (const m of text.matchAll(foreign(lang) ? ABROAD : FIGURE)) {
     if (PLAIN.test(m[0])) continue
     const last = out.at(-1)
     if (last && last[1] === m.index) last[1] += m[0].length
@@ -51,7 +53,7 @@ export function unchecked(s: Session): Check[] {
   return s.lines.flatMap(l => {
     const { text } = apply(l.fixes, l.src)
     const said = l.fixes?.filter(f => (f.user && applied(f)) || f.ask).map(f => (f.ask ? f.from : f.to)) ?? []
-    return figures(text).flatMap(([start, end]): Check[] => {
+    return figures(text, l.srcLang).flatMap(([start, end]): Check[] => {
       const now = text.slice(start, end)
       if (l.sure?.includes(near(text, start, end)) || said.some(x => { const at = text.indexOf(x); return at >= 0 && at < end && at + x.length > start })) return []
       return [{ key: `${l.id}|${start}|${now}`, line: l.id, t: l.t, start, end, now, other: [] }]

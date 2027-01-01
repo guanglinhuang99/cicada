@@ -11,6 +11,8 @@ const SHORT = 0.15
 
 export interface Cut { silence: number; eager: number; longest: number }
 export const SENTENCE: Cut = { silence: 0.6, eager: 12, longest: 20 }
+// 一段声音里先后有两种语言时，识别服务常只写出其中一种，所以停得更短就断开
+export const TURNS: Cut = { silence: 0.4, eager: 12, longest: 20 }
 export const PASSAGE: Cut = { silence: 3, eager: 20, longest: 30 }
 
 export interface Speech { pcm: Float32Array; at: number }
@@ -18,7 +20,7 @@ export interface Speech { pcm: Float32Array; at: number }
 export class Vad {
   private ort: Ort
   private model: InferenceSession
-  private cut: Cut
+  cut: Cut
   private state = new Float32Array(256)
   private context = new Float32Array(CONTEXT)
   private rest = new Float32Array(0)

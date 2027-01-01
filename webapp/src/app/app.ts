@@ -14,7 +14,7 @@ import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
 import { away, chat, configured, serving, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
 import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslation, sameLanguage, type Pair } from '../core/translate.ts'
-import { englishName, lineLang } from '../core/text.ts'
+import { englishName, foreign, languageOf } from '../core/languages.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { isEcho } from '../core/echo.ts'
@@ -35,7 +35,7 @@ import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
-import { asrConfig, DEFAULTS, restore, targetFor, type Settings } from './settings.ts'
+import { asrConfig, DEFAULTS, restore, abroad, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
 import { FolderExport } from './folder.ts'
 import type { Live } from './live.ts'
@@ -377,6 +377,7 @@ export class App {
   }
 
   get asrServer(): AsrConfig | undefined { return asrConfig(this.settings) }
+  get spoken(): string | undefined { return (this.asrServer && this.settings.spoken) || undefined }
   asrClient(): AsrClient { return new AsrClient(BASE, ASR_THREADS, this.asrServer) }
 
   draftClient(): AsrClient { return new AsrClient(BASE, ASR_THREADS) }
@@ -425,7 +426,7 @@ export class App {
     let at = new Date(Math.min(Date.now(), file.lastModified || Date.now()))
     while (this.sessions.has(sessionId(at))) at = new Date(at.getTime() + 1000)
     const id = sessionId(at)
-    const s: Session = { id, title: o.title?.trim() || defaultTitle(at), startedAt: iso(at), lines: [], hasAudio: false, sourceFile: file.name, importing: true, renamed: !!o.title?.trim() || undefined, web: { context: o.context, tracks: ['remote'] } }
+    const s: Session = { id, title: o.title?.trim() || defaultTitle(at), startedAt: iso(at), lines: [], hasAudio: false, sourceFile: file.name, importing: true, renamed: !!o.title?.trim() || undefined, web: { context: o.context, tracks: ['remote'], language: this.spoken } }
     this.sessions.set(id, s)
     this.selected = id
     await this.db.putSession(s)
@@ -452,10 +453,13 @@ export class App {
     return id
   }
 
-  retranscribe(id: string): Promise<void> {
+  retranscribe(id: string, language = this.get(id)?.web?.language): Promise<void> {
     return this.run(id, async signal => {
       const kept = !!this.get(id)?.lines.length
-      try { await this.transcribe(id, signal) } catch (e) { throw kept && !signal.aborted ? new Error(`重新转写没有完成，原来的文字没有改动。${(e as Error).message}`) : e }
+      const before = this.get(id)?.web?.language
+      const speak = (x?: string) => this.mutate(id, s => ({ ...s, web: { ...s.web, language: x } }))
+      speak(language)
+      try { await this.transcribe(id, signal) } catch (e) { speak(before); throw kept && !signal.aborted ? new Error(`重新转写没有完成，原来的文字没有改动。${(e as Error).message}`) : e }
       await this.passes(id, signal)
     }).then(() => this.settle(id))
   }
@@ -505,7 +509,7 @@ export class App {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
         if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
-      await asr.fileOpen(phrases, this.settings.boost, { hold: track === 'mic' && this.onlyMe(s) })
+      await asr.fileOpen(phrases, this.settings.boost, { hold: track === 'mic' && this.onlyMe(s), spoken: s.web?.language })
       for (let i = 0; i < n; i++) {
         if (signal.aborted) throw new DOMException('已取消', 'AbortError')
         const r = await asr.filePush(await reader.slice(track, i * 5, i * 5 + 5))
@@ -537,7 +541,7 @@ export class App {
 
   lineOf(p: Piece, track: Track, room: boolean): Line {
     const me = track === 'mic' && !room
-    return { id: newId(), t: Math.round(p.start * 100) / 100, speaker: me ? 'me' : 'them', src: p.text, srcLang: lineLang(p.text), dstLang: 'zh-CN', via: room ? 'room' : undefined }
+    return { id: newId(), t: Math.round(p.start * 100) / 100, speaker: me ? 'me' : 'them', src: p.text, srcLang: p.words.find(w => w.lang)?.lang ?? languageOf(p.text), dstLang: 'zh-CN', via: room ? 'room' : undefined }
   }
 
   async tracksOf(id: string): Promise<Track[]> {
@@ -875,6 +879,7 @@ export class App {
 
   private review(id: string): Promise<void> {
     if (this.busy || this.jobs.size) { this.later(); return Promise.resolve() }
+    if (!this.get(id)?.lines.some(l => !foreign(l.srcLang))) { this.plan(id); return this.saveNow(id) }
     return this.run(id, async signal => {
       const ear = this.draftClient()
       const stop = () => ear.stop()
@@ -909,7 +914,7 @@ export class App {
       if (t <= after || !words[line]?.length) continue
       if (signal.aborted || this.busy) break
       const l = this.get(id)?.lines.find(x => x.id === line)
-      if (l) {
+      if (l && !foreign(l.srcLang)) {
         const track: Track = l.speaker === 'me' ? 'mic' : this.voiceTrack(s)
         const cut = () => reader.slice(track, words[line][0].start - EDGE, words[line].at(-1)!.end + EDGE)
         const doubts = worth(l, await hear(ear, await cut()), phrases)
@@ -963,16 +968,26 @@ export class App {
       }, 2000)
       return translator(from, to).finally(() => clearTimeout(slow))
     }
-    const [first, second] = this.settings.target.startsWith('zh') ? [['en', 'zh'], ['zh', 'en']] : [['zh', 'en'], ['en', 'zh']]
+    const [first, ...rest] = this.directions().filter(([from, to]) => !translatorReady(from, to))
+    if (!first) return true
     await get(first[0], first[1])
-    return get(second[0], second[1]).then(() => true, () => false)
+    for (const [from, to] of rest) if (!await get(from, to).then(() => true, () => false)) return false
+    return true
+  }
+
+  private directions(): [string, string][] {
+    const s = this.live?.session ?? this.current
+    const { target } = this.settings
+    const other = s ? abroad(s.web?.language, s.lines) : abroad(this.spoken)
+    if (target !== 'auto' && !target.startsWith('zh')) return [['zh', target], ...(other === target ? [] : [[other, target] as [string, string]])]
+    return target === 'auto' ? [['zh', other], [other, 'zh']] : [[other, 'zh']]
   }
 
   private warmOnClick(): void {
     if (!localTranslation) return
     const warm = () => {
-      if (!this.settings.translate) return
-      this.warmTranslation().then(all => { if (all) removeEventListener('click', later, true) }, () => {})
+      if (!this.settings.translate || this.directions().every(([from, to]) => translatorReady(from, to))) return
+      this.warmTranslation().catch(() => {})
     }
     // 准备组件会用掉这次点击的许可，共享屏幕、选文件也要用它，所以晚一秒，让它们先用
     const later = () => { setTimeout(warm, 1000) }
@@ -993,7 +1008,7 @@ export class App {
     if (!(await this.prepareTranslation())) return
     const s = this.get(id)
     if (!s) return
-    const todo = s.lines.filter(l => (!l.dst || (this.ai && l.rough)) && !sameLanguage(l.srcLang, targetFor(this.settings, l.srcLang)))
+    const todo = s.lines.filter(l => (!l.dst || (this.ai && l.rough)) && !sameLanguage(l.srcLang, targetFor(this.settings, l.srcLang, s)))
     if (!todo.length) { this.say('没有需要翻译的句子'); return }
     this.paused = 0
     for (const l of todo) this.translate(id, l.id, true)
@@ -1008,8 +1023,9 @@ export class App {
 
   private inBrowser(j: Translating): boolean {
     if (!this.ai) return true
-    const l = this.get(j.id)?.lines.find(x => x.id === j.line)
-    return !j.ai && !!l && translatorReady(l.srcLang, targetFor(this.settings, l.srcLang))
+    const s = this.get(j.id)
+    const l = s?.lines.find(x => x.id === j.line)
+    return !j.ai && !!l && translatorReady(l.srcLang, targetFor(this.settings, l.srcLang, s))
   }
 
   private pump(): void {
@@ -1038,7 +1054,7 @@ export class App {
     const s = this.get(job.id)
     const l = s?.lines.find(x => x.id === job.line)
     if (!s || !l) return
-    const target = targetFor(this.settings, l.srcLang)
+    const target = targetFor(this.settings, l.srcLang, s)
     const text = shown(l)
     if (sameLanguage(l.srcLang, target)) return
     try {
@@ -1057,7 +1073,7 @@ export class App {
     const i = s ? s.lines.findIndex(l => l.id === job.line) : -1
     if (!s || i < 0) return
     const l = s.lines[i]
-    const target = targetFor(this.settings, l.srcLang)
+    const target = targetFor(this.settings, l.srcLang, s)
     const text = shown(l)
     if (sameLanguage(l.srcLang, target)) return
     const who = labels(s)
