@@ -63,7 +63,8 @@ export function dueOf(text: string | undefined, held: Date): Due | undefined {
     const q = /[一二三四1-4]$/.test(m[1]) ? value(m[1].at(-1)!) - 1 : Math.floor(month / 3) + (m[1].startsWith('下') ? 1 : 0)
     add(near(y => end(y, q * 3 + 2)), false)
   })
-  take(/(明年|今年)?(?:年底|年末|年内)/g, m => add(end(year + (m[1] === '明年' ? 1 : 0), 11), false))
+  take(/(明年|今年)?(上|下)半年/g, m => { const make = (y: number) => end(y, m[2] === '上' ? 5 : 11); add(near(make, m[1]), false) })
+  take(/(明|今)?年?年(?:底|末|内)/g, m => add(end(year + (m[1] === '明' ? 1 : 0), 11), false))
   take(/(下下个?|下个?|本|这个?)?(?:周|星期|礼拜)([一二三四五六日天1-6])(?!个|\d)/g, m => {
     const k = /\d/.test(m[2]) ? Number(m[2]) - 1 : WEEK.indexOf(m[2] === '天' ? '日' : m[2])
     const monday = plus(today, -weekday(today))

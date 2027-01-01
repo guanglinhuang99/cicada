@@ -107,7 +107,7 @@ test('自定义模板的纪要也能做成一页图，长句和表格不溢出',
   const part = (title: string, style: string, more = {}) => ({ title, style, guide: '', ...more })
   const layout = { title: '纪要', head: ['会议时间', '主持人'], foot: [], number: 'cn', parts: [part('会议内容', 'cn'), part('风险清单', 'table', { columns: ['序号', '主体', '措施'] }), part('后续工作', 'text', { todo: true })] }
   const item = (text: string, more = {}) => ({ text, support: 1, ...more })
-  const notes = { summary: '摘要', heading: '风险管理委员会会议纪要', info: { 会议时间: '2026年11月6日' }, layout, topics: [], conclusions: [], terms: [], covered: 4, final: true, todos: [item('报送名单', { owner: '李强', due: '周五' })], sections: [{ title: '会议内容', items: [item(long), item('LongEnglishWordWithoutAnySpaces'.repeat(6))] }, { title: '风险清单', items: [item('甲', { cells: ['1', '甲公司 & <乙>', long] })] }] }
+  const notes = { summary: '摘要', heading: '风险管理委员会会议纪要', info: { 会议时间: '2026年11月6日' }, layout, topics: [], conclusions: [], terms: [], covered: 4, final: true, todos: [item('报送名单', { owner: '说话人1', due: '周五' })], sections: [{ title: '会议内容', items: [item(long), item('LongEnglishWordWithoutAnySpaces'.repeat(6))] }, { title: '风险清单', items: [item('甲', { cells: ['1', '甲公司 & <乙>', long] })] }] }
   const file = test.info().outputPath('session.json')
   writeFileSync(file, JSON.stringify({ ...SESSION, id: '20261106-150000', notes }))
   await page.getByRole('button', { name: '设置', exact: true }).click()
@@ -119,6 +119,7 @@ test('自定义模板的纪要也能做成一页图，长句和表格不溢出',
   await page.getByRole('button', { name: /^一页图/ }).click()
   const box = page.getByRole('dialog', { name: '一页图' })
   await expect(box.getByRole('checkbox')).toHaveCount(3)
+  await expect(box.locator('.alert')).toContainText('先在文字记录里改成人名')
   const [picture] = await Promise.all([page.waitForEvent('download'), box.getByRole('button', { name: '保存图片' }).click()])
   await picture.saveAs('test-results/one-page-form.png')
   await context.close()
