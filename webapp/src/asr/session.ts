@@ -1,7 +1,7 @@
 import type { AsrEvent, Word } from './types.ts'
 import type { Hotwords } from './hotwords.ts'
 import { toWords } from './words.ts'
-import { STEP, Search, Stream, encode, type Heard, type Ort, type Parts } from './xasr.ts'
+import { STEP, Search, Stream, encode, type Heard, type Ort, type FileParts, type Parts } from './xasr.ts'
 import { Vad } from './vad.ts'
 
 const PAUSE = 1.2
@@ -72,10 +72,10 @@ export class LiveSession {
 export class FileSession {
   private vad: Vad
   private ort: Ort
-  private parts: Parts
+  private parts: FileParts
   private words: Hotwords
 
-  constructor(ort: Ort, parts: Parts, words: Hotwords, vad: Vad) { this.ort = ort; this.parts = parts; this.words = words; this.vad = vad }
+  constructor(ort: Ort, parts: FileParts, words: Hotwords, vad: Vad) { this.ort = ort; this.parts = parts; this.words = words; this.vad = vad }
 
   async push(pcm: Float32Array): Promise<Word[]> { return this.read(await this.vad.push(pcm)) }
   async finish(): Promise<Word[]> { return this.read(this.vad.finish()) }

@@ -3,12 +3,12 @@ import { FULL, LIVE, unpack } from './catalog.ts'
 import { LATE, Level, Near } from '../audio/level.ts'
 import { Hotwords, plain, readTokens } from './hotwords.ts'
 import { read } from './modelstore.ts'
-import { openModel, release } from './outside.ts'
+import { openInPieces, openModel, release } from './outside.ts'
 import { FileSession, LiveSession } from './session.ts'
 import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
 import type { AsrEvent, Word } from './types.ts'
 import { PASSAGE, SENTENCE, Vad } from './vad.ts'
-import type { Parts } from './xasr.ts'
+import type { FileParts, Parts } from './xasr.ts'
 
 export type Kind = 'live' | 'full'
 export type Request =
@@ -32,7 +32,7 @@ export type Reply =
   | { type: 'away'; name: string; away: boolean }
 
 const post = (m: Reply) => self.postMessage(m)
-const loaded: { [K in Kind]?: Parts & { vad?: ort.InferenceSession } } = {}
+const loaded: { live?: Parts; full?: FileParts } = {}
 const live = new Map<string, { s: LiveSession; heard: number }>()
 const far = new Map<string, RemoteLive>()
 let file: FileSession | RemoteFile | undefined
@@ -43,14 +43,21 @@ let peek = true
 let base = ''
 let ears: ort.InferenceSession | undefined
 
-const open = async (part?: Blob) => { const b = new Uint8Array(await part!.arrayBuffer()); try { return await openModel(ort, b) } finally { release(b) } }
+const from = async <T>(part: Blob | undefined, make: (b: Uint8Array) => Promise<T>): Promise<T> => { const b = new Uint8Array(await part!.arrayBuffer()); try { return await make(b) } finally { release(b) } }
+const open = (part?: Blob) => from(part, b => openModel(ort, b))
 const tokensOf = async (part?: Blob) => readTokens(await part!.text())
+const rest = async (p: Awaited<ReturnType<typeof unpack>>) => ({ decoder: await open(p.decoder), joiner: await open(p.joiner), tokens: await tokensOf(p.tokens) })
 
-async function load(kind: Kind): Promise<Parts & { vad?: ort.InferenceSession }> {
-  const had = loaded[kind]
-  if (had) return had
-  const p = await unpack(await read(kind === 'live' ? LIVE : FULL))
-  return (loaded[kind] = { encoder: await open(p.encoder), decoder: await open(p.decoder), joiner: await open(p.joiner), vad: p.vad && await open(p.vad), tokens: await tokensOf(p.tokens) })
+async function loadLive(): Promise<Parts> {
+  if (loaded.live) return loaded.live
+  const p = await unpack(await read(LIVE))
+  return (loaded.live = { encoder: await open(p.encoder), ...await rest(p) })
+}
+
+async function loadFull(): Promise<FileParts> {
+  if (loaded.full) return loaded.full
+  const p = await unpack(await read(FULL))
+  return (loaded.full = { ...await from(p.encoder, b => openInPieces(ort, b)), ...await rest(p), vad: await open(p.vad) })
 }
 
 async function listen(): Promise<Vad> {
@@ -114,19 +121,19 @@ async function serve(m: Request): Promise<unknown> {
       ort.env.wasm.wasmPaths = { mjs: `${m.base}ort/ort-wasm-simd-threaded.mjs`, wasm: `${m.base}ort/ort-wasm-simd-threaded.wasm` }
       return post({ type: 'ready', threads })
     }
-    case 'load': await load(m.kind); return
+    case 'load': await (m.kind === 'live' ? loadLive() : loadFull()); return
     case 'check': {
       const tokens = (loaded.live ?? loaded.full)?.tokens ?? await tokensOf((await unpack(await read(LIVE))).tokens)
       const known = new Set(tokens.flatMap(t => [...t.plain]))
       return m.phrases.map(p => [...plain(p)].length > 1 && [...plain(p)].every(c => known.has(c) || /\d/.test(c)))
     }
     case 'open': {
-      const parts = await load('live')
+      const parts = await loadLive()
       live.set(m.name, { s: new LiveSession(ort, parts, new Hotwords(m.phrases, m.score, parts.tokens), m.offset), heard: m.offset })
       return
     }
     case 'phrases': {
-      const parts = await load('live')
+      const parts = await loadLive()
       const words = new Hotwords(m.phrases, m.score, parts.tokens)
       for (const x of live.values()) x.s.setWords(words)
       return
@@ -144,8 +151,8 @@ async function serve(m: Request): Promise<unknown> {
       return post({ type: 'events', name: m.name, events: await x.s.finish(), heard: x.heard })
     }
     case 'file-open': {
-      const parts = await load('full')
-      file = new FileSession(ort, parts, new Hotwords(m.phrases, m.score, parts.tokens), new Vad(ort, parts.vad!, PASSAGE))
+      const parts = await loadFull()
+      file = new FileSession(ort, parts, new Hotwords(m.phrases, m.score, parts.tokens), new Vad(ort, parts.vad, PASSAGE))
       return
     }
     case 'file-push': if (!file) throw new Error('没有打开的录音'); return file.push(m.pcm)

@@ -1,9 +1,10 @@
 import type { InferenceSession } from 'onnxruntime-web'
+import { divide } from './pieces.ts'
 
 const LARGE = 1024
 const text = new TextEncoder()
 
-interface Field { no: number; wire: number; from: number; at: number; to: number }
+export interface Field { no: number; wire: number; from: number; at: number; to: number }
 
 function varint(b: Uint8Array, at: number): [value: number, next: number] {
   let value = 0
@@ -15,7 +16,7 @@ function varint(b: Uint8Array, at: number): [value: number, next: number] {
   }
 }
 
-function* fields(b: Uint8Array, at: number, end: number): Generator<Field> {
+export function* fields(b: Uint8Array, at: number, end: number): Generator<Field> {
   while (at < end) {
     const from = at
     const [tag, body] = varint(b, at)
@@ -33,12 +34,19 @@ function* fields(b: Uint8Array, at: number, end: number): Generator<Field> {
 }
 
 const number = (n: number): number[] => { const out: number[] = []; for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) | 128); out.push(n); return out }
-const sized = (no: number, parts: Uint8Array[]): Uint8Array[] => [Uint8Array.from([...number(no * 8 + 2), ...number(parts.reduce((n, p) => n + p.length, 0))]), ...parts]
+export const sized = (no: number, parts: Uint8Array[]): Uint8Array[] => [Uint8Array.from([...number(no * 8 + 2), ...number(parts.reduce((n, p) => n + p.length, 0))]), ...parts]
 const entry = (key: string, value: string): Uint8Array[] => sized(13, [...sized(1, [text.encode(key)]), ...sized(2, [text.encode(value)])])
 
 function swap(b: Uint8Array, f: Field, no: number, change: (x: Field) => Uint8Array[] | undefined): Uint8Array[] {
   const out: Uint8Array[] = []
   for (const x of fields(b, f.at, f.to)) out.push(...(x.no === no && x.wire === 2 && change(x) || [b.subarray(x.from, x.to)]))
+  return out
+}
+
+export function joined(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const p of parts) { out.set(p, at); at += p.length }
   return out
 }
 
@@ -49,18 +57,19 @@ export function outside(b: Uint8Array, path: string): Uint8Array {
     const kept = swap(b, t, 9, () => [new Uint8Array()])
     return sized(5, [...kept, ...entry('location', path), ...entry('offset', String(raw.at)), ...entry('length', String(raw.to - raw.at)), Uint8Array.from([14 * 8, 1])])
   }
-  const parts = swap(b, { no: 0, wire: 2, from: 0, at: 0, to: b.length }, 7, g => sized(7, swap(b, g, 5, tensor)))
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
-  let at = 0
-  for (const p of parts) { out.set(p, at); at += p.length }
-  return out
+  return joined(swap(b, { no: 0, wire: 2, from: 0, at: 0, to: b.length }, 7, g => sized(7, swap(b, g, 5, tensor))))
 }
 
 type Runtime = Pick<typeof import('onnxruntime-web'), 'InferenceSession'>
+const PATH = 'weights'
 
-export function openModel(ort: Runtime, b: Uint8Array): Promise<InferenceSession> {
-  const path = 'weights'
-  return ort.InferenceSession.create(outside(b, path), { executionProviders: ['wasm'], logSeverityLevel: 3, externalData: [{ path, data: b }] })
+const create = (ort: Runtime, model: Uint8Array, data: Uint8Array) => ort.InferenceSession.create(model, { executionProviders: ['wasm'], logSeverityLevel: 3, externalData: [{ path: PATH, data }] })
+
+export const openModel = (ort: Runtime, b: Uint8Array): Promise<InferenceSession> => create(ort, outside(b, PATH), b)
+
+export async function openInPieces(ort: Runtime, b: Uint8Array): Promise<{ front: InferenceSession; encoder: InferenceSession }> {
+  const { front, rest } = divide(outside(b, PATH))
+  return { front: await create(ort, front, b), encoder: await create(ort, rest, b) }
 }
 
 export const release = (b: ArrayBufferView): void => { (b.buffer as ArrayBuffer & { transfer?(size: number): ArrayBuffer }).transfer?.(0) }

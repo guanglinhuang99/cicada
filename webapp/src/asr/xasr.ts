@@ -1,10 +1,12 @@
 import type { InferenceSession, Tensor, TypedTensor } from 'onnxruntime-web'
 import { BINS, FRAME, SHIFT, banks, logMel } from '../audio/mel.ts'
 import { release } from './outside.ts'
+import { FRONT } from './pieces.ts'
 import { Hotwords, type State, type Token } from './hotwords.ts'
 
 export type Ort = { Tensor: typeof Tensor }
 export interface Parts { encoder: InferenceSession; decoder: InferenceSession; joiner: InferenceSession; tokens: Token[] }
+export interface FileParts extends Parts { front: InferenceSession; vad: InferenceSession }
 export interface Heard { id: number; at: number }
 
 const BEAM = 4
@@ -198,19 +200,39 @@ export class Stream {
   }
 }
 
-export async function encode(ort: Ort, parts: Parts, pcm: Float32Array, each: (enc: Float32Array, at: number) => Promise<void>): Promise<number> {
+const PIECE = 200
+const EDGE = 3
+const REACH = 9
+
+async function opening(ort: Ort, front: InferenceSession, f: Float32Array[]): Promise<Tensor> {
+  const n = Math.floor((f.length - REACH) / 2) + 1
+  let all: Float32Array | undefined
+  let wide = 0
+  for (let a = 0; a < n; a += PIECE) {
+    const b = Math.min(n, a + PIECE)
+    const lo = Math.max(0, a - EDGE)
+    const size = (Math.min(n, b + EDGE) - lo - 1) * 2 + REACH
+    const x = new Float32Array(size * BINS)
+    for (let i = 0; i < size; i++) x.set(f[lo * 2 + i], i * BINS)
+    const o = (await front.run({ x: new ort.Tensor('float32', x, [1, size, BINS]) }))[FRONT] as TypedTensor<'float32'>
+    wide = o.dims[2]
+    all ??= new Float32Array(n * wide)
+    all.set(o.data.subarray((a - lo) * wide, (b - lo) * wide), a * wide)
+    for (const k of [x, o.data]) release(k)
+  }
+  return new ort.Tensor('float32', all!, [1, n, wide])
+}
+
+export async function encode(ort: Ort, parts: FileParts, pcm: Float32Array, each: (enc: Float32Array, at: number) => Promise<void>): Promise<number> {
   const features = new Features()
   features.push(pcm)
   features.push(new Float32Array(TAIL))
-  const f = features.frames
-  const x = new Float32Array(f.length * BINS)
-  f.forEach((v, i) => x.set(v, i * BINS))
-  f.length = 0
-  const size = x.length / BINS
-  const o = await parts.encoder.run({ x: new ort.Tensor('float32', x, [1, size, BINS]), x_lens: new ort.Tensor('int32', Int32Array.from([size]), [1]) })
+  const size = features.frames.length
+  const x = await opening(ort, parts.front, features.frames)
+  const o = await parts.encoder.run({ [FRONT]: x, x_lens: new ort.Tensor('int32', Int32Array.from([size]), [1]) })
   const enc = (o.encoder_out as TypedTensor<'float32'>).data
   const n = enc.length / DIM
   for (let i = 0; i < n; i++) await each(enc.subarray(i * DIM, (i + 1) * DIM), i * STEP)
-  for (const b of [x, enc]) release(b)
+  for (const b of [x.data as Float32Array, enc]) release(b)
   return n
 }
