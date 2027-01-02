@@ -34,7 +34,7 @@ test('在服务器上转写导入的录音，分出说话人，写出纪要', as
   await importAudio(page, audio('0-four-speakers-zh.wav'))
   console.log('导入用时', (Date.now() - t) / 1000)
   console.log(await said(page))
-  await expect(page.getByText(/一共 4 个人说话/)).toBeVisible()
+  await expect(page.getByText(/识别到 4 个人说话/)).toBeVisible()
   expect(await page.evaluate(async () => { let n = 0; for (const k of await caches.keys()) if (k.includes('model')) n += (await (await caches.open(k)).keys()).length; return n })).toBe(0)
   await noted(page)
   console.log('纪要完成', (Date.now() - t) / 1000)
