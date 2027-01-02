@@ -885,7 +885,7 @@ export class App {
   // 以前写的纪要里直接写着名字，没有记是哪个声音，只能按名字改
   private renameNotes(id: string, before: Session): boolean {
     const notes = before.notes
-    if (!notes || notes.voices) return false
+    if (!notes) return false
     const pairs = renamedIn(before, this.get(id)!)
     const next = mapNotes(notes, t => replacedAll(t, pairs))
     if (!pairs.size || noteTexts(next).join('\n') === noteTexts(notes).join('\n')) return false
@@ -894,7 +894,7 @@ export class App {
     this.mutate(id, s => ({ ...s, notes: next, web: { ...s.web, done: s.web?.done?.map(swap), follow: s.web?.follow && { ...s.web.follow, items: s.web.follow.items.map(i => ({ ...i, note: i.note && swap(i.note), same: i.same && swap(i.same) })) } } }))
     for (const o of linked) this.mutate(o.id, s => ({ ...s, web: { ...s.web, follow: { ...s.web!.follow!, items: s.web!.follow!.items.map(i => (i.sid === id ? { ...i, text: swap(i.text), show: swap(i.show), owner: i.owner && swap(i.owner) } : i)) } } }))
     this.say(`纪要里的${[...pairs].map(([a, b]) => `「${a}」也改成了「${b}」`).join('，')}`, { undo: () => {
-      this.mutate(id, s => ({ ...s, notes, web: { ...s.web, done: before.web?.done, follow: before.web?.follow } }))
+      this.mutate(id, s => ({ ...s, notes: { ...notes, voices: s.notes?.voices }, web: { ...s.web, done: before.web?.done, follow: before.web?.follow } }))
       for (const o of linked) this.mutate(o.id, s => ({ ...s, web: { ...s.web, follow: o.web?.follow } }))
     } })
     return true

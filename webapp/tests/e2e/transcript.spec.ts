@@ -67,6 +67,19 @@ test('改名后，纪要里写过的旧名字跟着改；撤销能改回来', as
   await context.close()
 })
 
+test('纪要里从原话抄来的名字，改名后也跟着改', async () => {
+  const { context, page } = await browser()
+  await open(page)
+  await load(page, [file('c.json', session('20261230-150000', '限额会', { summary: '风控部张三确认了限额，说话人2负责更新系统。', topics: [], conclusions: [], todos: [], terms: [], covered: 3, final: true, voices: [0, 1, 2] }))])
+  const summary = page.locator('.notes-side .summary')
+  await expect(summary).toHaveText('风控部张三确认了限额，张三负责更新系统。')
+  await page.getByRole('button', { name: '修改张三的名字' }).click()
+  await page.getByLabel('姓名').fill('李四')
+  await page.getByRole('button', { name: '改名' }).click()
+  await expect(summary).toHaveText('风控部李四确认了限额，李四负责更新系统。')
+  await context.close()
+})
+
 test('小猫按正在做的事换动作；系统要求减少动态效果时不动', async () => {
   const { context, page } = await browser({ mic: '0-four-speakers-zh.wav' })
   await open(page)
