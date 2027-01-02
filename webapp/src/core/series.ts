@@ -3,7 +3,7 @@ import { told } from './correction.ts'
 import { objs, parseObject, str } from './json.ts'
 import { clock, recordName, type Follow, type Followed, type Line, type NoteItem, type Notes, type Session } from './models.ts'
 import { parts, shownNotes } from './notes.ts'
-import { labels, renamer } from './speakers.ts'
+import { known, labels, namesFor, renamer, tagged, voicesOf } from './speakers.ts'
 import { tickText, todoKey } from './todos.ts'
 
 const GENERIC = /^(?:会议|例会|讨论|讨论会|录音|新录音|开会|未命名|会议纪要|会议记录|meeting|recording|newrecording|audio|untitled)?$/
@@ -98,9 +98,9 @@ export async function followed(chat: Chat, s: Session, from: Session, language: 
   if (left.length && s.lines.length) {
     const who = labels(s)
     const todos = shownNotes(s)?.todos ?? []
-    const head = `Left open at the earlier meeting:\n${left.map((i, k) => `P${k + 1}: ${i.question ? '(question) ' : ''}${i.show}${i.owner || i.due ? ` (${[i.owner, i.due].filter(Boolean).join(', ')})` : ''}`).join('\n')}\n\nNew to-dos:\n${todos.map((t, k) => `N${k + 1}: ${t.text}${t.owner ? ` (${t.owner})` : ''}`).join('\n') || 'none'}\n\n`
+    const head = `${who.names.size ? known(who) + '\n\n' : ''}Left open at the earlier meeting:\n${left.map((i, k) => `P${k + 1}: ${i.question ? '(question) ' : ''}${i.show}${i.owner || i.due ? ` (${[i.owner, i.due].filter(Boolean).join(', ')})` : ''}`).join('\n')}\n\nNew to-dos:\n${todos.map((t, k) => `N${k + 1}: ${t.text}${t.owner ? ` (${t.owner})` : ''}`).join('\n') || 'none'}\n\n`
     for (const [a, b] of parts(s.lines)) {
-      const reply = parseObject(await chat(FOLLOW, `${head}Transcript:\n${s.lines.slice(a, b).map((l, i) => lineOf(l, a + i, who.name(l))).join('\n')}\n\nWrite every note in ${language}.`, { json: true, maxTokens: 2500, timeout: 600, patient: true, signal, onText: () => {} }))
+      const reply = parseObject(await chat(FOLLOW, `${head}Transcript:\n${s.lines.slice(a, b).map((l, i) => lineOf(l, a + i, tagged(l, who))).join('\n')}\n\nWrite every note in ${language}.`, { json: true, maxTokens: 2500, timeout: 600, patient: true, signal, onText: () => {} }))
       for (const o of objs(reply?.items)) {
         const k = Number(/\d+/.exec(str(o.id) ?? '')?.[0]) - 1
         const seen = (Array.isArray(o.evidence) ? o.evidence : [o.evidence]).map(x => Number(/\d+/.exec(String(x))?.[0]) - 1).filter(i => i >= a && i < b)
@@ -112,7 +112,7 @@ export async function followed(chat: Chat, s: Session, from: Session, language: 
       }
     }
   }
-  return { from: from.id, at: from.startedAt, title: nameOf(from), items: [...over, ...items] }
+  return { from: from.id, at: from.startedAt, title: nameOf(from), items: [...over, ...items], voices: voicesOf(s) }
 }
 
 export const fate = (i: Followed): string => ({ done: i.question ? '已定' : '已完成', open: i.question ? '还没定' : '没完成', silent: '没提到' })[i.state]
@@ -120,7 +120,7 @@ export const FOLLOW_TITLE = '上次留下的事'
 
 export function shownFollow(s: Session): Followed[] {
   const items = s.web?.follow?.items ?? []
-  const swap = renamer(labels(s).names)
+  const swap = renamer(namesFor(s, s.web?.follow?.voices))
   return items.map(i => (i.note ? { ...i, note: swap(i.note) } : i))
 }
 

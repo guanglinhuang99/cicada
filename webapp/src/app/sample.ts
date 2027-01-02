@@ -10,14 +10,14 @@ function decode(b: Uint8Array): string {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(b) } catch { return new TextDecoder('gb18030').decode(b) }
 }
 
-async function readPdf(data: Uint8Array<ArrayBuffer>): Promise<string> {
+async function readPdf(data: Uint8Array<ArrayBuffer>, pages = 40): Promise<string> {
   const pdf = await import('pdfjs-dist/legacy/build/pdf.mjs')
   pdf.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).href
   const task = pdf.getDocument({ data, cMapUrl: new URL('cmaps/', document.baseURI).href, cMapPacked: true })
   try {
     const doc = await task.promise
     const out: string[] = []
-    for (let i = 1; i <= Math.min(doc.numPages, 40); i++) {
+    for (let i = 1; i <= Math.min(doc.numPages, pages); i++) {
       let line = ''
       let y: number | undefined
       for (const x of (await (await doc.getPage(i)).getTextContent()).items) {
@@ -34,6 +34,8 @@ async function readPdf(data: Uint8Array<ArrayBuffer>): Promise<string> {
 }
 
 export const MATERIALS = `${ACCEPT},.pptx,.eml,.ics`
+export const TRANSCRIPTS = `${ACCEPT},.srt,.vtt`
+export const mayBeTranscript = (f: { name: string }): boolean => new RegExp(`(?:${TRANSCRIPTS.split(',').map(x => `\\${x}`).join('|')})$`, 'i').test(f.name)
 export const isMaterial = (f: { name: string }): boolean => new RegExp(`(?:${[...MATERIALS.split(','), '.doc', '.ppt', '.msg', '.wps'].map(x => `\\${x}`).join('|')})$`, 'i').test(f.name)
 
 const kindOf = (f: File): string => f.name.toLowerCase().split('.').at(-1)!
@@ -53,6 +55,12 @@ export async function readSample(f: File): Promise<Sample> {
   try { sample = kind === 'docx' ? await readDocx(b) : { text: kind === 'pdf' ? await readPdf(b) : decode(b) } } catch (e) { throw broken(e) }
   if (sample.text.replace(/\s/g, '').length < 30) throw new Error(kind === 'pdf' ? '这份 PDF 里没有文字，可能是扫描件，请换成 Word 或能复制文字的 PDF。' : '文件里几乎没有文字，请换一份。')
   return sample
+}
+
+export async function readWords(f: File): Promise<string> {
+  const kind = kindOf(f)
+  const b = new Uint8Array(await f.arrayBuffer())
+  return kind === 'docx' ? (await readDocx(b)).paras!.map(p => p.text).join('\n') : kind === 'pdf' ? await readPdf(b, 400) : decode(b)
 }
 
 export async function readMaterial(f: File): Promise<Material[]> {

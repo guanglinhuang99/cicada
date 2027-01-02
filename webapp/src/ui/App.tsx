@@ -2,7 +2,7 @@ import { Component, useEffect, useState, type ReactNode } from 'react'
 import { log } from '../core/log.ts'
 import { ReportButton } from './Report.tsx'
 import { useApp } from '../app/app.ts'
-import { isMaterial, readMaterial } from '../app/sample.ts'
+import { isMaterial, mayBeTranscript, readMaterial } from '../app/sample.ts'
 import { displayTitle, type MeetingContext } from '../core/models.ts'
 import { Icon, IconButton, pick } from './bits.tsx'
 import { AskPage } from './Asking.tsx'
@@ -13,7 +13,7 @@ import { Sidebar } from './Sidebar.tsx'
 import { Start } from './Start.tsx'
 import { Todos } from './Todos.tsx'
 
-const AUDIO = 'audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.webm,.ogg,.opus,.mp4,.flac,.json,.miuji'
+const AUDIO = 'audio/*,video/mp4,video/webm,.wav,.mp3,.m4a,.aac,.webm,.ogg,.opus,.mp4,.flac,.json,.miuji,.docx,.pdf,.txt,.md,.srt,.vtt'
 
 export class Guard extends Component<{ children: ReactNode }, { problem?: string }> {
   state: { problem?: string } = {}
@@ -35,7 +35,11 @@ export function App() {
   const [at, setAt] = useState<{ t: number }>()
   const show = (id: string | null, q = '', t?: number) => { setAt(t === undefined ? undefined : { t }); setPage(null); setSide(false); setQuery(q); if (id !== app.selected) { app.select(id); player.release() } }
   const [papers, setPapers] = useState<File[]>([])
-  const take = async (dropped: File[], o: { context?: MeetingContext; title?: string } = {}, then?: (id: string) => void) => {
+  const take = async (all: File[], o: { context?: MeetingContext; title?: string } = {}, then?: (id: string) => void) => {
+    const dropped = await app.takeTranscripts(all, o, then)
+    if (dropped.length < all.length) { setPage(null); setSide(false) }
+    const captions = dropped.find(f => mayBeTranscript(f) && !isMaterial(f))
+    if (captions) throw new Error(`「${captions.name}」里没有找到谁在什么时候说了什么，不能当文字稿导入。`)
     const files = dropped.filter(f => !isMaterial(f))
     const about = dropped.filter(isMaterial)
     if (about.length && app.live) {

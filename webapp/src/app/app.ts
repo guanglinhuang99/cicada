@@ -21,7 +21,7 @@ import { log } from '../core/log.ts'
 import { addGap, gapText } from '../core/gaps.ts'
 import { isEcho } from '../core/echo.ts'
 import { confirmed, type Check } from '../core/checks.ts'
-import { spotsOf } from '../core/spread.ts'
+import { mapNotes, noteTexts, replacedAll, spotsOf } from '../core/spread.ts'
 import { agreed, reviewCount, reviewed, reviewNotes, slower, unsure, worth } from '../core/review.ts'
 import { related, shown } from '../core/correction.ts'
 import { Fixes } from '../core/fixes.ts'
@@ -33,7 +33,9 @@ import { answer, type Past, type Ref } from '../core/ask.ts'
 import { followed, leftOf, marked, prior, tickable, type Left } from '../core/series.ts'
 import { active, COMPANY, key as termKey, mergedTerms, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
-import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
+import { linesOf, readTranscript } from '../core/transcript.ts'
+import { mayBeTranscript, readWords } from './sample.ts'
+import { keepVoices, numbersOf, renamedIn, labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { inOrder, readBackup, writeBackup, type About } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { interpretPrompt, numbered, spokenLines, type Way } from '../core/interpret.ts'
@@ -555,6 +557,39 @@ export class App {
     return id
   }
 
+  async importTranscript(raw: string, file: { name?: string; lastModified?: number } = {}, o: { context?: MeetingContext; title?: string } = {}): Promise<string | undefined> {
+    const read = readTranscript(raw, file.name)
+    if (!read) return undefined
+    let at = read.at ?? new Date(Math.min(Date.now(), file.lastModified || Date.now()))
+    while (this.sessions.has(sessionId(at))) at = new Date(at.getTime() + 1000)
+    const id = sessionId(at)
+    const { lines, names, seconds } = linesOf(read, newId)
+    const s: Session = {
+      id, title: o.title?.trim() || defaultTitle(at), startedAt: iso(at), endedAt: iso(new Date(at.getTime() + seconds * 1000)), lines: lines.map(l => this.fixes.settle(l)), hasAudio: false, sourceFile: file.name, renamed: !!o.title?.trim() || undefined, room: true,
+      voiceNames: Object.keys(names).length ? names : undefined, web: { context: o.context, seconds, untimed: !read.timed || undefined, pending: { step: 'notes' } },
+    }
+    s.web!.confirmed = [...numbersOf(s).keys()].every(v => names[v])
+    if (!this.ai || this.settings.notesWhen === 'off') delete s.web!.pending
+    this.sessions.set(id, s)
+    this.selected = id
+    await this.db.putSession(s)
+    this.changed()
+    this.say(`从文字稿导入了 ${lines.length} 句话`)
+    if (s.web!.pending) void this.settle(id).catch(this.fail)
+    return id
+  }
+
+  async takeTranscripts(files: File[], o: { context?: MeetingContext; title?: string } = {}, then?: (id: string) => void): Promise<File[]> {
+    const rest: File[] = []
+    for (const f of files) {
+      const text = mayBeTranscript(f) && f.size < 30e6 ? await readWords(f).catch(() => '') : ''
+      const id = text && await this.importTranscript(text, f, files.length > 1 ? { context: o.context } : o)
+      if (id) then?.(id)
+      else rest.push(f)
+    }
+    return rest
+  }
+
   retranscribe(id: string, language = this.get(id)?.web?.language): Promise<void> {
     return this.run(id, async signal => {
       if (!this.get(id)?.lines.length) {
@@ -815,7 +850,7 @@ export class App {
     if (!s) return
     const r = applyVoices(s, words, d)
     const settled = r.lines.map(l => (r.split.has(l.id) ? this.fixes.settle(l) : l))
-    await this.replace(id, x => ({ ...x, lines: settled, web: { ...x.web, refined: true, confirmed: false } }), r.words, r.heard)
+    await this.replace(id, x => keepVoices(x, { ...x, lines: settled, web: { ...x.web, refined: true, confirmed: false } }), r.words, r.heard)
     this.matchVoices(id, r.heard)
     if (this.settings.translate) for (const l of r.lines) if (r.split.has(l.id)) this.translate(id, l.id)
   }
@@ -840,9 +875,29 @@ export class App {
     })
   }
 
-  nameVoice(id: string, voice: number | 'me', name: string): void {
+  nameVoice(id: string, voice: number | 'me', name: string, quiet = false): void {
     const n = name.trim()
+    const before = this.get(id)!
     this.mutate(id, s => { const voiceNames = { ...s.voiceNames }; if (n) voiceNames[voice] = n; else delete voiceNames[voice]; return { ...s, voiceNames: Object.keys(voiceNames).length ? voiceNames : undefined } })
+    if (!quiet) this.renameNotes(id, before)
+  }
+
+  // 以前写的纪要里直接写着名字，没有记是哪个声音，只能按名字改
+  private renameNotes(id: string, before: Session): boolean {
+    const notes = before.notes
+    if (!notes || notes.voices) return false
+    const pairs = renamedIn(before, this.get(id)!)
+    const next = mapNotes(notes, t => replacedAll(t, pairs))
+    if (!pairs.size || noteTexts(next).join('\n') === noteTexts(notes).join('\n')) return false
+    const swap = (t: string) => replacedAll(t, pairs)
+    const linked = this.list.filter(s => s.id !== id && s.web?.follow?.items.some(i => i.sid === id))
+    this.mutate(id, s => ({ ...s, notes: next, web: { ...s.web, done: s.web?.done?.map(swap), follow: s.web?.follow && { ...s.web.follow, items: s.web.follow.items.map(i => ({ ...i, note: i.note && swap(i.note), same: i.same && swap(i.same) })) } } }))
+    for (const o of linked) this.mutate(o.id, s => ({ ...s, web: { ...s.web, follow: { ...s.web!.follow!, items: s.web!.follow!.items.map(i => (i.sid === id ? { ...i, text: swap(i.text), show: swap(i.show), owner: i.owner && swap(i.owner) } : i)) } } }))
+    this.say(`纪要里的${[...pairs].map(([a, b]) => `「${a}」也改成了「${b}」`).join('，')}`, { undo: () => {
+      this.mutate(id, s => ({ ...s, notes, web: { ...s.web, done: before.web?.done, follow: before.web?.follow } }))
+      for (const o of linked) this.mutate(o.id, s => ({ ...s, web: { ...s.web, follow: o.web?.follow } }))
+    } })
+    return true
   }
 
   refuseMatch(id: string, voice: number): void {
@@ -862,7 +917,7 @@ export class App {
     this.mutate(id, s => {
       const move = <T,>(m?: Record<string, T>) => { if (!m) return m; const o = { ...m }; if (o[from] !== undefined && o[into] === undefined) o[into] = o[from]; delete o[from]; return o }
       const locks = Object.fromEntries(Object.entries(s.web?.locks ?? {}).map(([k, v]) => [k, v === from ? into : v]))
-      return { ...s, lines: s.lines.map(l => (l.voice === from ? { ...l, voice: into } : l)), voiceNames: move(s.voiceNames), voiceGuesses: move(s.voiceGuesses), voiceProfiles: move(s.voiceProfiles), web: { ...s.web, locks, merged: [...new Set([...(s.web?.merged ?? []).filter(v => v !== from), into])], suggested: move(s.web?.suggested) } }
+      return keepVoices(s, { ...s, lines: s.lines.map(l => (l.voice === from ? { ...l, voice: into } : l)), voiceNames: move(s.voiceNames), voiceGuesses: move(s.voiceGuesses), voiceProfiles: move(s.voiceProfiles), web: { ...s.web, locks, merged: [...new Set([...(s.web?.merged ?? []).filter(v => v !== from), into])], suggested: move(s.web?.suggested) } })
     })
     void this.db.voices(id).then(v => {
       if (v[from] && v[into]) { const a = v[from]; const b = v[into]; v[into] = { v: Array.from(normalized(b.v.map((x, i) => x * b.seconds + a.v[i] * a.seconds))), seconds: a.seconds + b.seconds } } else if (v[from]) v[into] = v[from]
@@ -870,7 +925,7 @@ export class App {
       return this.db.putVoices(id, v)
     })
     this.live?.merge(from, into)
-    this.say('已合并为同一个人', { undo: () => this.mutate(id, s => ({ ...s, lines: s.lines.map(l => { const o = before.lines.find(x => x.id === l.id); return o ? { ...l, voice: o.voice } : l }), voiceNames: before.voiceNames, voiceGuesses: before.voiceGuesses, voiceProfiles: before.voiceProfiles, web: { ...s.web, locks: before.web?.locks, merged: before.web?.merged, suggested: before.web?.suggested } })) })
+    this.say('已合并为同一个人', { undo: () => this.mutate(id, s => ({ ...s, lines: s.lines.map(l => { const o = before.lines.find(x => x.id === l.id); return o ? { ...l, voice: o.voice } : l }), notes: s.notes && { ...s.notes, voices: before.notes?.voices }, voiceNames: before.voiceNames, voiceGuesses: before.voiceGuesses, voiceProfiles: before.voiceProfiles, web: { ...s.web, locks: before.web?.locks, merged: before.web?.merged, suggested: before.web?.suggested, follow: s.web?.follow && { ...s.web.follow, voices: before.web?.follow?.voices } } })) })
   }
 
   assign(id: string, lineId: string, to: number | 'new' | 'me'): void {
@@ -879,7 +934,7 @@ export class App {
       const locks = { ...s.web?.locks }
       if (voice === undefined) delete locks[lineId]
       else locks[lineId] = voice
-      return { ...s, lines: s.lines.map(l => (l.id === lineId ? { ...l, speaker: to === 'me' ? 'me' as const : 'them' as const, voice } : l)), web: { ...s.web, locks } }
+      return keepVoices(s, { ...s, lines: s.lines.map(l => (l.id === lineId ? { ...l, speaker: to === 'me' ? 'me' as const : 'them' as const, voice } : l)), web: { ...s.web, locks } })
     })
   }
 
@@ -906,17 +961,20 @@ export class App {
   async confirmVoices(id: string, answers: { voice: number; name: string; keep: boolean }[]): Promise<void> {
     const named = answers.map(a => ({ ...a, name: a.name.trim() })).filter(a => a.name)
     const failed: string[] = []
+    const before = this.get(id)!
     for (const a of named.filter(a => a.keep)) {
       this.set({ memory: true })
       try { await this.remember(id, a.voice, a.name) } catch { failed.push(a.name) }
     }
     const first = new Map<string, number>()
+    for (const a of named) this.nameVoice(id, a.voice, a.name, true)
+    const fixed = this.renameNotes(id, before)
     for (const a of named) {
       const into = first.get(a.name)
-      if (into === undefined) { first.set(a.name, a.voice); this.nameVoice(id, a.voice, a.name) } else this.mergeVoice(id, a.voice, into)
+      if (into === undefined) { first.set(a.name, a.voice) } else this.mergeVoice(id, a.voice, into)
     }
     this.mutate(id, s => ({ ...s, web: { ...s.web, confirmed: true } }))
-    this.say(failed.length ? `名字已保存。${failed.join('、')}说得太少，声音没有存下来` : '说话人已确认')
+    if (!fixed || failed.length) this.say(failed.length ? `名字已保存。${failed.join('、')}说得太少，声音没有存下来` : '说话人已确认')
   }
 
   async saveProfile(name: string, v: ArrayLike<number>, into?: string): Promise<void> {
@@ -982,7 +1040,7 @@ export class App {
         if (!n) throw new AiError('reply', 'AI 的回答不能用，已保留原来的纪要。')
         const now = this.get(id)?.notes
         if (now !== old && (mode === 'live' || now?.edited)) { this.notesState.delete(id); if (mode === 'final') this.plan(id); return }
-        this.mutate(id, x => ({ ...x, notes: n, web: { ...x.web, done: carry(x.web?.done, tickable(n)), pending: mode !== 'final' ? x.web?.pending : prior(this.list, x) ? { step: 'follow' } : undefined } }))
+        this.mutate(id, x => ({ ...x, notes: keepVoices({ ...s, notes: n }, { ...x, notes: n }).notes, web: { ...x.web, done: carry(x.web?.done, tickable(n)), pending: mode !== 'final' ? x.web?.pending : prior(this.list, x) ? { step: 'follow' } : undefined } }))
         void this.saveNow(id)
         this.notesState.delete(id)
         this.failures = 0

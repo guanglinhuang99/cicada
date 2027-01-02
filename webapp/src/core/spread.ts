@@ -32,6 +32,14 @@ export function replaced(text: string, from: string, to: string): string {
   return out + text.slice(at)
 }
 
+export function replacedAll(text: string, pairs: Map<string, string>): string {
+  const spots = [...pairs].flatMap(([from, to]) => places(text, from).map(at => ({ at, from, to }))).sort((a, b) => a.at - b.at || b.from.length - a.from.length)
+  let out = ''
+  let at = 0
+  for (const s of spots) if (s.at >= at) { out += text.slice(at, s.at) + s.to; at = s.at + s.from.length }
+  return out + text.slice(at)
+}
+
 export function slip(heard: string, word: string): boolean {
   if (allHan(heard) && allHan(word)) return soundsAlike(heard, word)
   if (latin(heard) && latin(word)) return distance(heard.toLowerCase(), word.toLowerCase()) <= Math.max(1, Math.floor(word.length * 0.4))

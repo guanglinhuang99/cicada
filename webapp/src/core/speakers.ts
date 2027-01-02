@@ -44,8 +44,60 @@ export function labels(s: Session): Labels {
 }
 
 export function renamer(shownNames: Map<number, string>): (t: string) => string {
-  const list = [...shownNames].sort((a, b) => b[0] - a[0])
-  return t => list.reduce((x, [n, name]) => x.replace(new RegExp(`(?:说话人|Speaker) ?${n}(?!\\d)`, 'g'), () => name), t)
+  return t => (shownNames.size ? t.replace(/(?:说话人|Speaker) ?(\d+)/g, (m, n: string) => shownNames.get(Number(n)) ?? m) : t)
+}
+
+export function renamedIn(before: Session, after: Session): Map<string, string> {
+  const [a, b] = [labels(before), labels(after)]
+  const out = new Map<string, string>()
+  for (const [v, n] of a.numbers) {
+    const [was, now] = [a.names.get(n), b.names.get(b.numbers.get(v) ?? 0)]
+    if (was && now && was.length > 1) out.set(was, now)
+  }
+  return new Map([...out].filter(([was, now]) => was !== now))
+}
+
+export const tag = (n: number): string => `说话人${n}`
+export const tagged = (l: Line, who: Labels): string => { const n = who.number(l); return n ? tag(n) : who.name(l) }
+
+export function known(who: Labels): string {
+  const list = [...who.names]
+  if (!list.length) return ''
+  const [n, name] = list[0]
+  return `Who they are, as far as is known: ${list.map(([k, v]) => `${tag(k)} = ${v}`).join('; ')}. Always write the label, never the name, for what these people said, think or took on (${tag(n)}, not ${name}): the app shows the name in its place, and the name may still be corrected.`
+}
+
+export const voicesOf = (s: Session): number[] => [...numbersOf(s).keys()]
+
+export function namesFor(s: Session, voices?: number[]): Map<number, string> {
+  const who = labels(s)
+  if (!voices) return who.names
+  return new Map(voices.flatMap((v, i): [number, string][] => {
+    const n = who.numbers.get(v)
+    if (!n) return [[i + 1, '未识别']]
+    const name = who.names.get(n) ?? (n === i + 1 ? undefined : tag(n))
+    return name ? [[i + 1, name]] : []
+  }))
+}
+
+function traced(voices: number[], before: Line[], after: Line[]): number[] {
+  const now = new Map(after.map(l => [l.id, l.voice]))
+  return voices.map(v => {
+    const votes = new Map<number, number>()
+    for (const l of before) { const to = l.voice === v ? now.get(l.id) : undefined; if (to !== undefined) votes.set(to, (votes.get(to) ?? 0) + 1) }
+    return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? v
+  })
+}
+
+export function keepVoices(before: Session, after: Session): Session {
+  const moved = (voices = voicesOf(before)) => (voices.length ? traced(voices, before.lines, after.lines) : undefined)
+  const follow = after.web?.follow
+  return { ...after, notes: after.notes && { ...after.notes, voices: moved(after.notes.voices) }, web: follow ? { ...after.web, follow: { ...follow, voices: moved(follow.voices) } } : after.web }
+}
+
+export function retag(raw: string, text: string, shownNames: Map<number, string>): string {
+  const used = [...raw.matchAll(/说话人 ?(\d+)/g)].flatMap(([label, n]): [string, string][] => { const name = shownNames.get(Number(n)); return name && name.length > 1 ? [[name, label]] : [] }).sort((a, b) => b[0].length - a[0].length)
+  return used.reduce((t, [name, label]) => t.replaceAll(name, label), text)
 }
 
 export function namedNotes(notes: Notes, shownNames: Map<number, string>): Notes {
@@ -121,6 +173,33 @@ export function readNaming(reply: string, s: Session): Record<string, VoiceGuess
 export interface Person { voice: number; number: number; seconds: number; clip?: [number, number]; name: string; from?: 'mine' | 'print' | 'like' | 'talk' }
 
 const CLIP = 8
+
+export interface Quote { id: string; t: number; text: string }
+
+const QUOTE = 46
+const SELF = /我(?:叫|姓)|我是(?!说|想|觉得|认为|不是|这样|在|这么|希望|怕)|^这里是|\b(?:I'm|I am|my name is|this is) [A-Z]/
+const ROLE = /我[^，。！？]{0,10}负责|我们?[^，。！？]{0,4}(?:这边|部门?|团队|中心|公司|组|处)|(?:由|让)?我来(?:汇报|介绍|讲|说|补充|回答|主持|跟进)|我代表|\b(?:my team|our team|our department|I lead|I run)\b/i
+const VIEW = /我(?:个人)?(?:认为|觉得|建议|同意|不同意|反对|担心|理解)|\bI (?:think|suggest|agree|disagree)\b/i
+const CHAT = /^(?:大家好|喂|你好|谢谢|好的?|嗯|对|可以|能听到|听得到|听见|hello|hi|thanks)/i
+
+export function quotes(s: Session, voice: number, count = 2): Quote[] {
+  const people = [s.voiceNames?.[voice], s.voiceGuesses?.[voice]?.name, ...(s.web?.context?.attendees ?? '').split(/[\s、,，;；]+/)].filter((x): x is string => !!x && x.length > 1)
+  const from = s.voiceGuesses?.[voice]?.evidence.split(' ')[0]
+  const scored = s.lines.flatMap((l, i) => {
+    if (l.speaker !== 'them' || l.voice !== voice) return []
+    const text = shown(l).trim()
+    if (!substantive(text)) return []
+    const last = s.lines[i - 1]
+    const called = !!last && last.voice !== voice && people.some(p => shown(last).slice(-24).includes(p))
+    const score = (clock(l.t) === from ? 6 : 0) + (SELF.test(text) ? 6 : 0) + (ROLE.test(text) ? 4 : 0) + (called ? 4 : 0) + (VIEW.test(text) ? 2 : 0) - (CHAT.test(text) && text.length < 16 ? 4 : 0) + Math.min(text.length, 40) / 40
+    return [{ l, text, score }]
+  })
+  return scored.sort((a, b) => b.score - a.score || a.l.t - b.l.t).slice(0, count).sort((a, b) => a.l.t - b.l.t).map(({ l, text }) => {
+    const at = Math.max(0, (SELF.exec(text) ?? ROLE.exec(text) ?? VIEW.exec(text))?.index ?? 0)
+    const start = text.length > QUOTE && at > 12 ? Math.min(at - 6, text.length - QUOTE) : 0
+    return { id: l.id, t: l.t, text: (start ? '…' : '') + text.slice(start, start + QUOTE) + (start + QUOTE < text.length ? '…' : '') }
+  })
+}
 
 export function roster(s: Session, words: Record<string, { start: number; end: number }[]>): Person[] {
   const span = (l: Line): [number, number] => { const w = words[l.id]; return w?.length ? [w[0].start, w.at(-1)!.end] : [l.t, l.t + Math.max(1, l.src.length / 5)] }

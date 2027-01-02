@@ -22,14 +22,14 @@ export interface Layout {
 }
 export interface Notes {
   title?: string; summary: string; topics: NoteTopic[]; conclusions: NoteItem[]; todos: NoteItem[]; terms: NoteTerm[]
-  sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string; edited?: boolean
+  sections?: NoteSection[]; layout?: Layout; heading?: string; info?: Record<string, string>; template?: string; covered: number; final: boolean; updatedAt?: string; edited?: boolean; voices?: number[]
 }
 export interface MeetingContext { attendees: string; agenda: string; background: string; words: string[]; speakers?: number; after?: string }
 export interface Followed { sid: string; text: string; show: string; owner?: string; due?: string; question?: boolean; state: 'done' | 'open' | 'silent'; note?: string; t?: number; same?: string }
-export interface Follow { from: string; at: string; title: string; items: Followed[] }
+export interface Follow { from: string; at: string; title: string; items: Followed[]; voices?: number[] }
 export interface Pending { step: 'text' | 'voices' | 'notes' | 'follow' | 'review'; template?: string; after?: number }
 export interface Gap { track: Track; from: number; to: number }
-export interface WebExtra { gaps?: Gap[]; heard?: Partial<Record<Track, number>>; context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean; follow?: Follow }
+export interface WebExtra { gaps?: Gap[]; heard?: Partial<Record<Track, number>>; context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean; follow?: Follow; untimed?: boolean }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes
@@ -85,7 +85,7 @@ export function readNotes(o: Obj): Notes {
     conclusions: objs(o.conclusions).map(readItem), todos: objs(o.todos).map(readItem),
     terms: objs(o.terms).map(t => ({ name: str(t.name) ?? '', note: str(t.note) ?? '', heard: strs(t.heard) })),
     sections: sections.length ? sections : undefined, layout: obj(o.layout) && readLayout(obj(o.layout)!), heading: str(o.heading), info: obj(o.info) as Record<string, string> | undefined, template: str(o.template),
-    covered: num(o.covered) ?? 0, final: bool(o.final) ?? false, updatedAt: str(o.updatedAt), edited: bool(o.edited),
+    covered: num(o.covered) ?? 0, final: bool(o.final) ?? false, updatedAt: str(o.updatedAt), edited: bool(o.edited), voices: Array.isArray(o.voices) ? o.voices.map(x => num(x) ?? -1) : undefined,
   }
 }
 

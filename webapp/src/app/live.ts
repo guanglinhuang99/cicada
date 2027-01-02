@@ -19,6 +19,7 @@ import type { Words } from '../store/db.ts'
 import { assign, clean, windows } from '../voice/cluster.ts'
 import { LiveVoices } from '../voice/live.ts'
 import { applyVoices, divide, fixedLine } from '../voice/refine.ts'
+import { keepVoices } from '../core/speakers.ts'
 import { SPAN, STEP } from '../voice/turns.ts'
 import { applied } from '../core/correction.ts'
 
@@ -504,7 +505,7 @@ export class Live {
   private place(split: Set<string>, words: Words, lines: Line[]): void {
     Object.assign(this.words_, words)
     this.dirty = true
-    this.app.mutate(this.id, s => ({ ...s, lines: lines.map(l => (split.has(l.id) ? this.app.fixes.settle(l) : l)).sort((a, b) => a.t - b.t) }))
+    this.app.mutate(this.id, s => keepVoices(s, { ...s, lines: lines.map(l => (split.has(l.id) ? this.app.fixes.settle(l) : l)).sort((a, b) => a.t - b.t) }))
     if (this.app.settings.translate) for (const id of split) this.app.translate(this.id, id)
   }
 

@@ -1,6 +1,6 @@
 import { arr, num, obj, objs, parseObject, parsePartial, str, writeJson } from './json.ts'
 import { clock, emptyNotes, iso, notesEmpty, type Fishbone, type Layout, type Line, type NoteItem, type Notes, type NoteTerm, type NoteTopic, type Session } from './models.ts'
-import { labels, namedNotes, type Labels } from './speakers.ts'
+import { known as knownNames, labels, namedNotes, namesFor, tag, tagged, voicesOf, type Labels } from './speakers.ts'
 import { shown, told } from './correction.ts'
 import { layoutFormat, readLayoutNotes, whenHeld } from './layout.ts'
 import { writtenIn } from './text.ts'
@@ -189,19 +189,20 @@ export function prompt(notes: Notes, lines: Line[], from: number, who: Labels, a
   const chinese = ask.language.includes('Chinese')
   const line = (i: number) => {
     const l = lines[i]
-    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? (ask.template.layout ? '说话人0' : '你') : who.number(l) || !who.any ? who.name(l).replace('说话人 ', '说话人') : '未识别'}] ${(chinese ? told : shown)(l)}`
+    return `[L${i + 1} ${clock(l.t)} ${l.speaker === 'me' ? (ask.template.layout ? '说话人0' : '你') : tagged(l, who)}] ${(chinese ? told : shown)(l)}`
   }
   const task = part ? `that has just ended. It was long, so it is noted in parts: write the notes for part ${part[0]} of ${part[1]} only, from the lines below`
     : final ? 'that has just ended. Rewrite them from the whole transcript' : 'that is still going on. Update them with the new lines'
   let p = `You keep notes for a meeting ${task}.\nWrite the notes in ${ask.language}. Return JSON only.\n`
   if (ask.context) p += ask.context + '\n'
+  if (who.names.size) p += knownNames(who) + '\n'
   if (!final) {
     if (frozen) p += 'Earlier topics (settled: kept as they are, do not return them):\n' + notes.topics.slice(0, frozen).map(t => `- ${clock(t.start)} ${t.title}: ${t.summary}`).join('\n') + '\n\n'
     p += `Current notes (JSON${frozen ? ', latest topics only' : ''}):\n${notesEmpty(notes) ? '{}' : compact(notes, frozen, ask.template.layout)}\n\n`
   }
   const context = Math.max(0, from - 2)
   if (context < from) p += 'Already covered (context only):\n' + Array.from({ length: from - context }, (_, i) => line(context + i)).join('\n') + '\n\n'
-  p += `${final ? 'Transcript' : 'New lines'} (exact line id as shown in brackets${from ? `, starting at L${from + 1}` : ''}, mm:ss, speaker 对方=the other side / 现场=people in the room / ${ask.template.layout ? '说话人0=the user' : '你=me'} / a name or 说话人N=one person on the other side, told apart by voice and possibly wrong when several people share a mic / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context (when several known terms could fit, or none clearly does, keep what the transcript says; never pick one by guess; never change an amount, date, rating, rate or percentage), and write a public figure's name as the news spells it. Distinguish greetings ("大家好，X老师好，我是Y" means the speaker is Y, not X), and if a new person introduces themselves under an existing 说话人N, attribute their remarks to their own name.\n`
+  p += `${final ? 'Transcript' : 'New lines'} (exact line id as shown in brackets${from ? `, starting at L${from + 1}` : ''}, mm:ss, speaker 对方=the other side / 现场=people in the room / ${ask.template.layout ? '说话人0=the user' : '你=me'} / 说话人N=one person on the other side, told apart by voice and possibly wrong when several people share a mic / 未识别=someone on the other side not identified, text). Speech recognition makes mistakes, often in names: correct them from context (when several known terms could fit, or none clearly does, keep what the transcript says; never pick one by guess; never change an amount, date, rating, rate or percentage), and write a public figure's name as the news spells it. Distinguish greetings ("大家好，X老师好，我是Y" means the speaker is Y, not X), and if a new person introduces themselves under an existing 说话人N, attribute their remarks to their own name.\n`
   p += lines.slice(from).map((_, i) => line(from + i)).join('\n')
   if (ask.template.layout) return p + '\n\n' + format(ask, who.any, final, frozen)
   if (final && from < lines.length) {
@@ -225,7 +226,7 @@ function format(ask: Ask, voices: boolean, final: boolean, frozen: number, concl
  "topics": [{"start": seconds, "title": "short title", "summary": "one sentence on the whole topic", "points": [{"text": "key point", "evidence": ["L4"]}], "evidence": ["L3"],
              "fishbone": null or {"question": "the problem or question", "branches": [{"label": "2-6 words", "detail": "one short line", "t": seconds, "evidence": ["L5"]}]}}],
  "conclusions": [{"text": "...", "evidence": ["L7", "L8"]}],
- "todos": [{"text": "...", "owner": ${voices ? 'the person\'s label from the transcript (a name like "George", or "说话人2"), "你", or null when unclear' : '"对方" or "你" or null'}, "due": "the deadline as said, or null", "evidence": ["L9"]}],
+ "todos": [{"text": "...", "owner": ${voices ? 'the person\'s label from the transcript ("说话人2"), the name of somebody else who was given the task, "你", or null when unclear' : '"对方" or "你" or null'}, "due": "the deadline as said, or null", "evidence": ["L9"]}],
  "terms": [{"name": "correct spelling", "note": "who or what, a few words", "heard": ["how it was misrecognised"]}]${sections}}
 Rules (be brief: these notes are read at a glance during the meeting):
 - title: a name for the whole meeting, like a calendar entry (at most 12 Chinese characters or 6 words; no date, no quotes, not "会议" alone). Keep the current title unless the meeting's subject has clearly changed.
@@ -329,9 +330,15 @@ export async function writeNotes(chat: Chat, session: Session, ask: Ask, mode: M
   try { return await write(chat, session, ask, mode, o.signal, f => { latest = f; timer ??= setTimeout(tell, DRAFT_EVERY) }) } finally { clearTimeout(timer) }
 }
 
+function renumbered(s: Session): Notes {
+  const n = s.notes ?? emptyNotes()
+  const now = labels(s).numbers
+  return n.voices ? namedNotes(n, new Map(n.voices.flatMap((v, i): [number, string][] => { const k = now.get(v); return k && k !== i + 1 ? [[i + 1, tag(k)]] : [] }))) : n
+}
+
 async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?: AbortSignal, draft?: (raw: () => Notes | undefined) => void): Promise<Notes | undefined> {
   const final = mode === 'final'
-  const prior = session.notes ?? emptyNotes()
+  const prior = renumbered(session)
   const base = mode === 'live' && (prior.template ?? 'cicada') === ask.template.id ? prior : emptyNotes()
   let lines = session.lines
   if (mode === 'live') lines = lines.slice(0, Math.min(lines.length, Math.min(base.covered, lines.length) + LIVE_BATCH))
@@ -357,6 +364,7 @@ async function write(chat: Chat, session: Session, ask: Ask, mode: Mode, signal?
   carryTimes(base, next)
   next.title ??= base.title ?? prior.title
   next.covered = lines.length
+  next.voices = voicesOf(session)
   next.updatedAt = iso(new Date())
   next.final = final
   next.layout = layout
@@ -403,6 +411,6 @@ async function inParts(chat: Chat, lines: Line[], who: Labels, ask: Ask, times: 
   return undefined
 }
 
-export const namesIn = (s: Session, layout = s.notes?.layout): Map<number, string> => (layout ? new Map([[0, s.voiceNames?.me || '我'], ...labels(s).names]) : labels(s).names)
+export const namesIn = (s: Session, layout = s.notes?.layout): Map<number, string> => { const names = namesFor(s, s.notes?.voices); return layout ? new Map([[0, s.voiceNames?.me || '我'], ...names]) : names }
 export const shownNotes = (s: Session): Notes | undefined => (s.notes && !notesEmpty(s.notes) ? namedNotes(s.notes, namesIn(s)) : undefined)
 export const withOwner = (i: NoteItem): string => i.text + (i.owner || i.due ? `（${[i.owner, i.due].filter(Boolean).join('，')}）` : '')

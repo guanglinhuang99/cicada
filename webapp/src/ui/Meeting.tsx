@@ -252,7 +252,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
   const own = s.web?.context?.words
   const hot = useMemo(() => [...(own ?? []), ...terms.filter(active).map(t => t.word)], [terms, own])
   const [ask, setAsk] = useState(false)
-  const asking = !live && !job && s.hasAudio && who.any && (ask || s.web?.confirmed === false)
+  const asking = !live && !job && who.any && (ask || s.web?.confirmed === false)
   const go = (t: number) => { setTab('text'); setTimeout(() => setJump({ t, n: Date.now() }), 0) }
   useEffect(() => { if (at) go(at.t) }, [at])
   const anyDst = s.lines.some(l => l.dst)
@@ -281,6 +281,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
             {review && <div className="line" role="status"><span>{review.text}{review.done > 0 && ` ${Math.round(review.done * 100)}%`}</span><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <div className="alert"><p>翻译没有成功：{app.translateProblem}</p><ReportButton what={`翻译没有成功：${app.translateProblem}`} /></div>}
+            {s.web?.untimed && <p className="help">这份文字稿里没有时间，左边的时间是按字数估的。</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
             <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} onCheck={() => setDialog('check')} /></div>
             <div className="notes-inline"><NotesPanel s={s} onJump={go} onOpen={onOpen} onSettings={() => onSettings('ai')} /></div>
@@ -311,7 +312,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         {!live && app.ai && s.lines.length > 0 && app.list.some(x => x.startedAt < s.startedAt && ready(x)) && <button type="button" disabled={!!running || app.catching.has(s.id)} onClick={act(() => setDialog('after'))}>接着哪场会</button>}
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('again'))}>重新转写</button>}
         {!live && s.hasAudio && s.lines.length > 0 && <button type="button" disabled={!!running} onClick={act(() => setDialog('regroup'))}>重新区分说话人</button>}
-        {!live && s.hasAudio && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
+        {!live && who.any && <button type="button" disabled={!!job} onClick={act(() => setAsk(true))}>确认说话人</button>}
         {!live && who.any && app.ai && <button type="button" onClick={act(() => void app.guessNames(s.id).then(() => app.say('已按谈话内容猜过名字')))}>按内容猜名字</button>}
         {!live && s.hasAudio && <button type="button" disabled={!!running} onClick={act(() => setDialog('audio'))}>只删录音</button>}
         {!live && <button type="button" className="red" onClick={act(() => setDialog('delete'))}>删除会议</button>}

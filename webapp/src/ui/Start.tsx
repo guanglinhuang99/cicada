@@ -39,7 +39,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
   const put = (change: Partial<Form>) => setForm(f => ({ ...f, ...change }))
   const [maybe, setMaybe] = useState<string[]>([])
   const [reading, setReading] = useState(0)
-  const [read, setRead] = useState('')
+  const [told, setRead] = useState('')
   const pending = useRef<Promise<Found>[]>([])
   const [picked, setPicked] = useState<string>()
   const [skipped, setSkipped] = useState<string[]>([])
@@ -97,13 +97,14 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
       void app.checkWords(got.words).catch(() => {})
     } catch (e) { log.bad(e, '读材料'); setProblem((e as Error).message) } finally { pending.current = pending.current.filter(x => x !== job); setReading(n => n - 1) }
   }
-  const take = (files: File[]) => void prepare(Promise.all(files.map(readMaterial)).then(x => x.flat()))
+  const read = (files: File[]) => void prepare(Promise.all(files.map(readMaterial)).then(x => x.flat()))
+  const take = (files: File[]) => void app.takeTranscripts(files, { context: context(), title }, later()).then(rest => { if (rest.length) read(rest) }).catch(app.fail)
   const paste = async () => {
     const text = await navigator.clipboard.readText().catch(() => undefined)
     if (text === undefined) { setOpen(true); setProblem('浏览器没有允许读取剪贴板，请把文字粘贴到「背景材料」里。') } else if (text.trim().length < 2) setProblem('剪贴板里没有文字，请先复制会议邀请。')
-    else void prepare(Promise.resolve([readText(text)]))
+    else if (!await app.importTranscript(text, {}, { context: context(), title })) void prepare(Promise.resolve([readText(text)]))
   }
-  useEffect(() => { if (papers.length) { take(papers); onPapers() } }, [papers])
+  useEffect(() => { if (papers.length) { read(papers); onPapers() } }, [papers])
   const later = () => { const jobs = [...pending.current]; return (id: string) => { for (const p of jobs) void p.then(f => app.enrich(id, f)).catch(() => {}) } }
   const context = (): MeetingContext => { const n = Number(count); return { attendees, agenda, background, words: typed.trim() ? [...words, ...typed.split(/[、,，;；\n]/).map(x => x.trim()).filter(Boolean)] : words, speakers: n >= 1 && n <= 20 ? Math.floor(n) : undefined, after: last?.id ?? picked } }
 
@@ -145,7 +146,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         <SpokenSelect value={s.spoken} onChange={v => app.set({ spoken: v })} />
       </section>}
       <section className="card line papers">
-        <span role="status"><b>会议邀请和材料</b>{reading > 0 ? <small className="help busy"><i className="spin" />正在找人名和专有词，可以先开始听</small> : <small className="help">{read || '放进来，自动填好会议信息和本场热词'}</small>}</span>
+        <span role="status"><b>会议邀请和材料</b>{reading > 0 ? <small className="help busy"><i className="spin" />正在找人名和专有词，可以先开始听</small> : <small className="help">{told || '放进来，自动填好会议信息和本场热词'}</small>}</span>
         <span className="grow" />
         <button type="button" onClick={() => pick(MATERIALS, take, { multiple: true })}>选择文件</button>
         <button type="button" onClick={() => void paste()}>粘贴文字</button>
@@ -172,7 +173,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         {!can.mic && <p className="alert">{can.secure ? '这个浏览器不能录音，请用新版 Chrome 或 Edge。' : '当前网址不能录音，请换用 https:// 开头的网址打开。'}</p>}
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>
-        <button type="button" className="link" onClick={() => onImport({ context: context(), title }, later())}>导入录音</button>
+        <button type="button" className="link" onClick={() => onImport({ context: context(), title }, later())}>导入录音或文字稿</button>
         {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), {})).catch(app.fail)}>听一段英文示例</button>}
       </div>
       {toLoad > 0 && !app.asrServer && <p className="hint">第一次使用需要下载识别模型（约 {megabytes(toLoad)}），之后不用联网。下载时也可以先开始，录音不会漏。</p>}
