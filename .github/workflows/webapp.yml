@@ -4,10 +4,10 @@ name: webapp
 # (webapp/README.md).
 on:
   push:
-    branches: [main]
-    paths: ["webapp/**", "Resources/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
+    branches: [main, webapp]
+    paths: ["webapp/**", "linux/cicada/core/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
   pull_request:
-    paths: ["webapp/**", "Resources/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
+    paths: ["webapp/**", "linux/cicada/core/pinyin.tsv", "Tests/fixtures/**", ".github/workflows/webapp.yml"]
 
 permissions:
   contents: read
