@@ -5,6 +5,7 @@ import { useApp } from '../app/app.ts'
 import { ASR_THREADS } from '../app/app.ts'
 import { AUDIBLE, browserInfo, Capture, describe, level, MAC_SOUND_SETTINGS, openMic, platform, share, stopAll, support, type Block, type Source } from '../audio/capture.ts'
 import { wavHeader } from '../core/export.ts'
+import { Cat } from './Cat.tsx'
 
 type Which = 'mic' | 'remote'
 const WHO: Record<Which, string> = { mic: '麦克风', remote: '对方的声音' }
@@ -101,7 +102,7 @@ export function AudioCheck() {
       <p className="help">{b.name} {b.version} · {os}{app.live && ' · 正在开会，结束后再检查'}</p>
       {(['mic', 'remote'] as Which[]).map(w => { const [k, text] = status(w); const i = on[w] ? describe(cap.current?.stream(w)) : undefined; return (
         <section className="card" key={w}>
-          <div className="line"><b>{WHO[w]}</b><span className={`tag ${k}`}>{text}</span><span className="grow" />
+          <div className="line"><Cat size={56} mood={!on[w] ? 'rest' : k === 'good' ? 'listen' : 'think'} level={on[w] ? () => Math.min(1, (waves.current[w].at(-1) ?? 0) * 8) : undefined} /><b>{WHO[w]}</b><span className={`tag ${k}`}>{text}</span><span className="grow" />
             {w === 'remote' && !on.remote && <select aria-label="共享来源" value={source} onChange={e => setSource(e.target.value as Source)}><option value="app">会议软件的窗口</option><option value="tab">浏览器标签页</option><option value="system">整个系统的声音</option></select>}
             <button type="button" disabled={!!app.live} onClick={() => (on[w] ? stop(w) : void start(w))}>{on[w] ? '停止' : '打开'}</button></div>
           {i && <><canvas ref={canvas[w]} width={300} height={36} aria-hidden="true" /><p className="help">{i.label}<br />{i.tracks} 条音轨 · {i.rate ?? '未知'} Hz · {i.channels ?? '未知'} 声道</p></>}

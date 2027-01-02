@@ -20,7 +20,7 @@ import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
 import { ReportPage } from './Report.tsx'
 import { Suggested } from './Suggested.tsx'
-import { Roll, Thumb } from './motion.tsx'
+import { Empty, Roll, Thumb } from './motion.tsx'
 import { EditTemplate, LearnTemplate } from './Templates.tsx'
 
 export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['report', '报告问题'], ['about', '关于']]
@@ -121,7 +121,7 @@ function Words() {
       <form className="add-word" onSubmit={e => { e.preventDefault(); add() }}><input value={text} onChange={e => setText(e.target.value)} placeholder={'加一个词，或写成“词 | 英文 = 常被听成的写法”'} aria-label="新词" /><button className="primary" disabled={!text.trim()}>添加</button><button type="button" onClick={() => setPaste(true)}>批量粘贴</button></form>
       {app.unencodable.size > 0 && v.terms.some(t => app.unencodable.has(t.word)) && <p className="alert">标红的词，识别模型不认识，不会优先听成它。可以换一种写法，或填上“常被听成”。</p>}
       <div className="chips words" key={app.industry}>{shown.map((t, i) => <button type="button" className={`chip ${active(t) ? '' : 'off'} ${app.unencodable.has(t.word) ? 'bad' : ''}`} key={t.word} style={{ animationDelay: `${Math.min(i, 60) * 9}ms` }} title={[app.englishOf(t), t.heard.length && `听成 ${t.heard.join('、')}`, t.category].filter(Boolean).join(' · ') || undefined} onClick={() => setEdit(t)}>{t.word}</button>)}</div>
-      {!shown.length && <p className="empty">{q || cat ? '没有找到' : '还没有词'}</p>}
+      {!shown.length && <Empty mood={q || cat ? 'search' : 'rest'}>{q || cat ? '没有找到' : '还没有词'}</Empty>}
     </section>
     {edit && <EditWord term={edit} onClose={() => setEdit(undefined)} onRemove={() => { setEdit(undefined); undo(() => v.remove([edit.word]), `已删除「${edit.word}」`) }} />}
     {paste && <Modal title="批量粘贴" onClose={() => setPaste(false)}><form onSubmit={e => { e.preventDefault(); add() }}><textarea autoFocus rows={10} value={text} onChange={e => setText(e.target.value)} aria-label="要添加的词" placeholder={'一行一个，也可以用顿号隔开\n敞口 | exposure = 长口、厂口'} /><footer><button type="button" onClick={() => setPaste(false)}>取消</button><button className="primary" disabled={!text.trim()}>添加</button></footer></form></Modal>}
@@ -191,7 +191,7 @@ function Voices() {
           : <span className="grow"><b>{p.name}</b><small>{p.sampleCount} 段声音 · {new Date(p.createdAt).toLocaleDateString('zh-CN')} 保存</small></span>}
         <IconButton icon="edit" label={`给 ${p.name} 改名`} onClick={() => setRenaming({ id: p.id, name: p.name })} /><IconButton icon="mic" label={`给 ${p.name} 补充声音`} onClick={() => setEnroll({ id: p.id, name: p.name })} /><IconButton icon="trash" label={`删除 ${p.name}`} onClick={() => setWipe(p.id)} />
       </div>)}
-      {!list.length && <p className="empty">还没有保存声纹。可以在这里录一段，也可以在会议里点说话人的名字保存。</p>}
+      {!list.length && <Empty mood="rest">还没有保存声纹。可以在这里录一段，也可以在会议里点说话人的名字保存。</Empty>}
     </section>
     {enroll && <Enroll into={enroll === true ? undefined : enroll} onClose={() => setEnroll(undefined)} />}
     {wipe && <Confirm title={wipe === true ? '清空声纹库？' : `删除「${app.profiles.find(p => p.id === wipe)?.name}」的声纹？`} text="以后的会议不会再自动认出，已经填好的名字不受影响。" action="删除" onClose={() => setWipe(undefined)} onYes={() => void app.dropProfiles(wipe === true ? undefined : [wipe]).catch(app.fail)} />}

@@ -20,6 +20,7 @@ import { notesEmpty } from '../core/models.ts'
 import { labels } from '../core/speakers.ts'
 import { active } from '../core/vocabulary.ts'
 import { Confirm, Icon, Modal, Pop, save, Segmented, SpokenSelect, Toggle } from './bits.tsx'
+import { Cat } from './Cat.tsx'
 import { Dial, Roll, Track as Scrub, Wave } from './motion.tsx'
 import { MicModal } from './MicModal.tsx'
 import { AfterModal, LeftList } from './Left.tsx'
@@ -124,14 +125,15 @@ const loud = (live: Live, t: Track): number => { const l = live.lane(t); return 
 function LiveBar({ live }: { live: Live }) {
   const app = useApp()
   const [, second] = useState(0)
+  const sound = () => Math.max(loud(live, 'remote'), loud(live, 'mic'))
   const blocked = platform() === 'mac' && live.source !== 'tab' && !app.settings.heardOthers
   useEffect(() => { const t = setInterval(() => second(Math.floor(live.time)), 200); return () => clearInterval(t) }, [live])
   return (
     <div className="live-bar">
       <div className={`now ${live.paused ? 'paused' : ''}`}>
-        <img src="./icon-512.png" alt="" width="512" height="512" />
+        <Cat mood={live.stopping ? 'write' : live.paused ? 'rest' : live.stalled || live.lost.size ? 'oops' : 'listen'} level={sound} pace={2} />
         <span className={`state ${live.paused || live.stalled ? '' : 'on'}`}><span className="lab"><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : live.stalled ? '录音停住了' : '正在听'}</span><b><Roll text={clock(live.time)} /></b></span>
-        <Wave read={() => Math.max(loud(live, 'remote'), loud(live, 'mic'))} />
+        <Wave read={sound} />
         <button type="button" className="round" aria-label={live.paused ? '继续' : '暂停'} title={live.paused ? '继续' : '暂停'} onClick={() => live.pause()} disabled={live.stopping}><Icon name={live.paused ? 'play' : 'pause'} size={20} fill={live.paused} /></button>
         <button type="button" className="round end" onClick={() => void live.stop().catch(app.fail)} disabled={live.stopping}><Icon name="stop" size={18} fill />结束</button>
       </div>
@@ -158,7 +160,7 @@ function Interpreting({ live }: { live: Live }) {
   const lag = (way: Way) => (i.lag[way] === undefined ? null : <small>上一句说完 {i.lag[way]!.toFixed(1)} 秒后念出</small>)
   return (
     <section className="card interpreting">
-      <header><h3>中英同声传译</h3><span className="tag">试用</span><span className="grow" />{i.active && <Segmented label="念的声音" value={app.settings.tone} options={[['male', '男声'], ['female', '女声']]} onChange={tone => app.set({ tone })} />}</header>
+      <header>{i.active && <Cat mood="speak" size={40} />}<h3>中英同声传译</h3><span className="tag">试用</span><span className="grow" />{i.active && <Segmented label="念的声音" value={app.settings.tone} options={[['male', '男声'], ['female', '女声']]} onChange={tone => app.set({ tone })} />}</header>
       <div className="line"><span className="grow"><b>我说中文，对方听英文</b>{i.on.out && lag('out')}</span><Toggle label="我说中文，对方听英文" on={i.on.out} onChange={v => live.interpret('out', v)} /></div>
       {i.on.out && (mic === 'using' ? i.lag.out === undefined && <p className="help">会议正在用喵记麦克风，别在会议里静音，否则对方听不到英文</p>
         : mic === 'locked' ? <p className="help">浏览器还没放行声音，请到会议网页的空白处点一下</p>
@@ -276,12 +278,12 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
         <div className="page">
           {!live && s.hasAudio && <PlayBar s={s} />}
           <div className="card sheet"><div className="scroll"><div className="body-pane">
-            {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
+            {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} mood={job.kind === 'voices' || job.kind === 'review' ? 'search' : 'listen'} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {!live && !job && gaps && <div className="alert"><p>有 {gapText(gaps)}没有转成文字。{s.web?.pending?.step === 'text' && app.asrServer ? '录音已保留，稍后会自动补上。' : '录音已保留。'}</p><button type="button" disabled={!!running} onClick={() => void app.catchUpText(s.id)}>{s.web?.pending?.step === 'text' ? '现在补上' : '补上文字'}</button></div>}
             {review && <div className="line" role="status"><span>{review.text}{review.done > 0 && ` ${Math.round(review.done * 100)}%`}</span><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <div className="alert"><p>翻译没有成功：{app.translateProblem}</p><ReportButton what={`翻译没有成功：${app.translateProblem}`} /></div>}
-            {s.web?.untimed && <p className="help">这份文字稿里没有时间，左边的时间是按字数估的。</p>}
+            {s.web?.untimed && <p className="help">文字稿没带时间，左边的时间按字数估算。</p>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
             <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} onCheck={() => setDialog('check')} /></div>
             <div className="notes-inline"><NotesPanel s={s} onJump={go} onOpen={onOpen} onSettings={() => onSettings('ai')} /></div>

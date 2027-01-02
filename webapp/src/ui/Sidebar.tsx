@@ -6,6 +6,7 @@ import { moved } from '../core/series.ts'
 import { isDone, todoKey } from '../core/todos.ts'
 import { shown } from '../core/correction.ts'
 import { Icon, IconButton } from './bits.tsx'
+import { Cat } from './Cat.tsx'
 
 const DAY = 86400000
 function group(s: Session, now: Date): string {
@@ -26,6 +27,7 @@ function when(s: Session): string {
 export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, onAsk, page }: { onAsk: () => void; onTodos: () => void; onSettings: () => void; onImport: () => void; onNew: () => void; onPick: (id: string, q?: string) => void; page: string | null }) {
   const app = useApp()
   const [query, setQuery] = useState('')
+  const [hello, setHello] = useState(false)
   const q = query.trim()
   const found = useMemo(() => {
     if (!q) return undefined
@@ -50,7 +52,7 @@ export function Sidebar({ onSettings, onImport, onNew, onPick, onTodos, onAsk, p
   }
   return (
     <nav className="side" aria-label="会议">
-      <div className="brand"><img src="./icon-192.png" alt="" width="46" height="46" /><b>喵记</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
+      <div className="brand" onPointerEnter={() => setHello(true)} onPointerLeave={() => setHello(false)}><Cat size={54} pace={app.live && !hello ? Infinity : 2} mood={app.live ? (app.live.paused ? 'rest' : 'listen') : hello ? 'wave' : app.jobs.size ? 'write' : 'idle'} /><b>喵记</b><IconButton icon="left" label="隐藏左侧栏" className="hide-side" onClick={() => app.set({ hiddenList: true })} /></div>
       <label className="search"><Icon name="search" /><input type="search" placeholder="搜索会议" value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索会议" /></label>
       <button type="button" className="new" onClick={onNew} disabled={!!app.live}><Icon name="plus" />新建会议</button>
       <button type="button" className="all-todos" aria-current={page === 'todos'} onClick={onTodos}><Icon name="check" />待办{left > 0 && <small>{left}</small>}</button>

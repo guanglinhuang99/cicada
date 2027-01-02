@@ -17,6 +17,7 @@ import { previous, ready, seriesKey, leftOf } from '../core/series.ts'
 import { isRenamed } from '../core/models.ts'
 import { AfterSelect, LeftList } from './Left.tsx'
 import { Hero } from './Hero.tsx'
+import { Cat } from './Cat.tsx'
 
 type Mode = 'online' | 'room'
 const SOURCES: [Source | 'none', string, string, string][] = [
@@ -119,7 +120,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
 
   return (
     <div className="start">
-      <Hero title={['今天开', '什么会？']}>{can.share && <Segmented label="会议方式" value={mode} options={[['online', '线上会议'], ['room', '现场会议']]} onChange={v => app.set({ room: v === 'room' })} />}</Hero>
+      <Hero title={['今天开', '什么会？']} mood={busy ? 'listen' : reading > 0 ? 'search' : app.down.length ? 'oops' : 'idle'}>{can.share && <Segmented label="会议方式" value={mode} options={[['online', '线上会议'], ['room', '现场会议']]} onChange={v => app.set({ room: v === 'room' })} />}</Hero>
       {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}<ReportButton what={`连不上 ${app.down.join('、')}`} /></div>}
       <Stopped />
       {mode === 'online' && <>
@@ -134,6 +135,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         </p>}
       </>}
       {platform() === 'mac' && (remote === 'app' || remote === 'system') && !s.heardOthers && <div className="notice"><p>第一次用这个浏览器录对方的声音，要先在 Mac 的「录屏与系统录音」里允许它，再重启浏览器，否则录不到。列表里没有这个浏览器时，先点一次「开始听」。</p><a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a></div>}
+      <div className="setup">
       <section className="card line">
         <span><b>{mode === 'room' ? '麦克风' : '我的麦克风'}</b>{mode === 'online' && mic && remote !== 'none' && <small className="help">在 Teams 里静音，不会关掉这里的麦克风。</small>}</span>
         <span className="grow" />
@@ -146,11 +148,12 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         <SpokenSelect value={s.spoken} onChange={v => app.set({ spoken: v })} />
       </section>}
       <section className="card line papers">
-        <span role="status"><b>会议邀请和材料</b>{reading > 0 ? <small className="help busy"><i className="spin" />正在找人名和专有词，可以先开始听</small> : <small className="help">{told || '放进来，自动填好会议信息和本场热词'}</small>}</span>
+        <span role="status"><b>会议邀请和材料</b>{reading > 0 ? <small className="help busy"><Cat mood="search" size={30} />正在找人名和专有词，可以先开始听</small> : <small className="help">{told || '放进来，自动填好会议信息和本场热词'}</small>}</span>
         <span className="grow" />
         <button type="button" onClick={() => pick(MATERIALS, take, { multiple: true })}>选择文件</button>
         <button type="button" onClick={() => void paste()}>粘贴文字</button>
       </section>
+      </div>
       {app.list.some(ready) && <section className="card last">
         <div className="line"><b>接着上次的会</b><span className="grow" /><AfterSelect value={last?.id ?? ''} onChange={after} /></div>
         {last && (left.length ? <LeftList key={last.id} items={left} /> : <p className="help">没有留下没做完的事</p>)}

@@ -10,6 +10,7 @@ import { spans, terms } from '../core/search.ts'
 import { Icon, IconButton, Pop } from './bits.tsx'
 import { Suggested } from './Suggested.tsx'
 import { Face } from './Face.tsx'
+import { Empty } from './motion.tsx'
 import { player } from './player.ts'
 import { SpreadList, useSpread } from './Spread.tsx'
 import { hue, VoiceEditor } from './VoiceEditor.tsx'
@@ -157,7 +158,7 @@ export function Transcript({ s, query, hot, jump, onCheck }: { onCheck: () => vo
         return <LineView key={l.id} sid={s.id} line={l} face={whoOf(l, who)} name={who.name(l)} number={who.number(l)} head={head} says={says} show={app.settings.display} find={find} hot={hot} playing={at >= 0 && l === s.lines[at]} editing={editing === l.id} canPlay={s.hasAudio && !live} {...stable.current} />
       })}
       {partials.map(p => <div className="line-view head partial" key={p.t}>{s.web?.tracks?.length === 2 ? <Face id={s.id} who={p.t === 'mic' ? 'me' : 'other'} tone={p.t === 'mic' ? 'me' : ''} /> : <span className="time">{clock(p.start)}</span>}<div className="said">{s.web?.tracks?.length === 2 && <><span className="who none">{p.t === 'mic' ? s.voiceNames?.me || '我' : '对方'}</span><span className="time">{clock(p.start)}</span></>}<div className="text"><p>{p.text}</p></div></div></div>)}
-      {!s.lines.length && !partials.length && <p className="empty">{live ? live.paused ? '已暂停' : live.model === 'loading' ? '正在准备识别，录音已经开始' : live.model === 'failed' ? '' : '正在听…' : app.jobs.has(s.id) ? '' : '没有文字记录'}</p>}
+      {!s.lines.length && !partials.length && (live ? <p className="empty">{live.paused ? '已暂停' : live.model === 'loading' ? '正在准备识别，录音已经开始' : live.model === 'failed' ? '' : '正在听…'}</p> : !app.jobs.has(s.id) && <Empty mood="rest">没有文字记录</Empty>)}
       {live && away && <button type="button" className="latest" onClick={() => { const el = scroller(); if (el) el.scrollTop = el.scrollHeight }}><Icon name="down" size={14} />回到最新</button>}
       {asked && <VoiceEditor s={s} {...asked} onClose={() => setAsked(undefined)} />}
       {fix && <Pop at={fix.at} label="改过的词" onClose={() => setFix(undefined)}><p>原来识别成「{fixLabel(fix.fix)[0]}」</p><button type="button" onClick={() => { app.applyFixes(s.id, app.fixes.revert(app.get(s.id)!, fix.line.id, fix.fix)); setFix(undefined) }}>改回来</button></Pop>}

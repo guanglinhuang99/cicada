@@ -6,6 +6,7 @@ import { clock, type Session } from '../core/models.ts'
 import { labels } from '../core/speakers.ts'
 import type { Words } from '../store/db.ts'
 import { Icon, Modal, Segmented } from './bits.tsx'
+import { Empty } from './motion.tsx'
 import { player } from './player.ts'
 
 type Kind = 'doubt' | 'figure'
@@ -60,7 +61,7 @@ export function Checking({ s, onClose }: { s: Session; onClose: () => void }) {
         </div>
         <div className="choices">{choices.map(([label, to], i) => <button type="button" className="choice" key={label} onClick={() => settle(to)}><b>{label}</b><small>{i ? '改成这个' : '没错'}</small></button>)}</div>
         <form className="line" onSubmit={e => { e.preventDefault(); if (typed) settle(typed === c.now ? undefined : typed) }}><input value={text} aria-label="改成别的" placeholder={c.other.length ? '都不对，改成…' : '不对，改成…'} onChange={e => setText(e.target.value)} /><button disabled={!typed}>改</button></form>
-      </> : <p className="empty">{list.length ? `这一组核对完了${left ? `，还有 ${left} 处${kind === 'doubt' ? '数字和日期' : '可能听错的地方'}可以核对` : ''}` : kind === 'doubt' ? '没有发现听不准的地方' : '没有要核对的数字和日期'}</p>}
+      </> : <Empty mood="done">{list.length ? `这一组核对完了${left ? `，还有 ${left} 处${kind === 'doubt' ? '数字和日期' : '可能听错的地方'}可以核对` : ''}` : kind === 'doubt' ? '没有发现听不准的地方' : '没有要核对的数字和日期'}</Empty>}
       <footer><button type="button" onClick={back} disabled={!steps[kind].length}>上一条</button><span className="grow" />{shut ? <button type="button" className="primary" onClick={close}>完成</button> : <button type="button" onClick={() => step()}>跳过</button>}</footer>
     </div>
   </Modal>

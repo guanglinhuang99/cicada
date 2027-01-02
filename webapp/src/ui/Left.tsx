@@ -4,6 +4,7 @@ import { clock, displayTitle, type Session } from '../core/models.ts'
 import { FOLLOW_TITLE, ready, shownFollow, fate, type Left } from '../core/series.ts'
 import { todoKey } from '../core/todos.ts'
 import { Icon, Modal } from './bits.tsx'
+import { Cat } from './Cat.tsx'
 
 const Tick = ({ text, on, onChange }: { text: string; on: boolean; onChange: (on: boolean) => void }) => <button type="button" role="checkbox" aria-checked={on} aria-label={`做完了：${text}`} className="tick" onClick={() => onChange(!on)}><Icon name="check" size={14} /></button>
 const Who = ({ i }: { i: { owner?: string; due?: string } }) => (i.owner || i.due ? <span className="owner">{[i.owner, i.due].filter(Boolean).join(' · ')}</span> : null)
@@ -25,7 +26,7 @@ export function Followed({ s, onJump, onOpen }: { s: Session; onJump: (t: number
   const from = f && app.get(f.from)
   const d = f && new Date(f.at)
   return <section className="follow"><h4>{FOLLOW_TITLE}{from && d && <button type="button" className="link" title={`打开「${displayTitle(from)}」`} onClick={() => onOpen(from.id)}>{d.getMonth() + 1}月{d.getDate()}日</button>}</h4>
-    {busy && <p className="busy" role="status"><i className="spin" />正在核对进展</p>}
+    {busy && <p className="busy" role="status"><Cat mood="search" size={34} /><span className="shine">正在核对进展</span></p>}
     {f && <ul>{shownFollow(s).map(i => <li key={todoKey(i.sid, i.text)} className={`todo ${i.state === 'done' ? 'done' : ''}`}><Tick text={i.show} on={i.state === 'done'} onChange={on => app.mark(i.sid, i.text, on)} />
       <div><span className="note-text"><span className="what">{i.show}</span><Who i={i} /></span>
         <p className={`fate ${i.state}`}><b>{fate(i)}</b>{i.state !== 'silent' && i.note && (i.t === undefined ? i.note : <button type="button" title={`回到 ${clock(i.t)} 的原话`} onClick={() => onJump(i.t!)}>{i.note}<small>{clock(i.t)}</small></button>)}</p></div></li>)}</ul>}

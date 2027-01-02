@@ -4,6 +4,7 @@ import { displayTitle } from '../core/models.ts'
 import { moved } from '../core/series.ts'
 import { owners, todoKey, todosOf, type Todo } from '../core/todos.ts'
 import { Icon, Segmented } from './bits.tsx'
+import { Empty } from './motion.tsx'
 
 export function Todos({ onOpen }: { onOpen: (id: string, t?: number) => void }) {
   const app = useApp()
@@ -28,6 +29,6 @@ export function Todos({ onOpen }: { onOpen: (id: string, t?: number) => void }) 
         <button type="button" className="note-text" title="看原话" onClick={() => onOpen(s.id, t.t)}><span className="what">{t.text}</span>{(t.owner || t.due) && <span className="owner">{[t.owner, t.due].filter(Boolean).join(' · ')}</span>}</button>
       </li>)}</ul>
     </section> })}
-    {!groups.length && <p className="empty">{!all.length ? '写好纪要后，各场会议的待办会列在这里。' : who ? `${who}没有${show === 'done' ? '已完成' : '未完成'}的待办` : show === 'done' ? '暂时没有已完成的待办' : '都做完了'}</p>}
+    {!groups.length && <Empty mood={all.length && show === 'open' ? 'done' : 'rest'}>{!all.length ? '写好纪要后，各场会议的待办会列在这里。' : who ? `${who}没有${show === 'done' ? '已完成' : '未完成'}的待办` : show === 'done' ? '暂时没有已完成的待办' : '都做完了'}</Empty>}
   </div></div>
 }

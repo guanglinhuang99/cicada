@@ -106,7 +106,7 @@ export function LearnTemplate({ onClose, onUse }: { onClose: () => void; onUse?:
     } catch (e) { if (!c.signal.aborted) { log.bad(e, '归纳模板'); setProblem((e as Error).message) } } finally { if (stop.current === c) setBusy(false) }
   }
   return <Modal title={made ? '确认模板' : '用以前的纪要做模板'} wide={!!made} onClose={onClose}>
-    {made ? <Formed t={made} onClose={onClose} onUse={onUse} onAgain={() => setMade(undefined)} /> : busy ? <div className="busy big" role="status"><Dial />正在归纳栏目、版式和写法<small>一般要一两分钟</small><button type="button" className="link" onClick={() => { stop.current?.abort(); setBusy(false) }}>取消</button></div> : <>
+    {made ? <Formed t={made} onClose={onClose} onUse={onUse} onAgain={() => setMade(undefined)} /> : busy ? <div className="busy big" role="status"><Dial mood="search" /><span className="shine">正在归纳栏目、版式和写法</span><small>一般要一两分钟</small><button type="button" className="link" onClick={() => { stop.current?.abort(); setBusy(false) }}>取消</button></div> : <>
       <button type="button" className="upload" onClick={() => pick(ACCEPT, f => void read(f[0]))} onDragOver={e => { e.preventDefault(); e.stopPropagation() }} onDrop={e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files[0]) void read(e.dataTransfer.files[0]) }}><Icon name="paper" size={30} /><b>选择文件</b><small>Word（.docx）、PDF、TXT 或 Markdown</small></button>
       {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
       <p className="help">文件里的文字会发给你设置的 AI 接口。只保存归纳出的模板，不保存原文件。</p>

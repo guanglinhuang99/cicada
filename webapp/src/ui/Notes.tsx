@@ -11,11 +11,12 @@ import { Confirm, Icon, IconButton } from './bits.tsx'
 import { EditNotes } from './EditNotes.tsx'
 import { Asking } from './Asking.tsx'
 import { Followed } from './Left.tsx'
-import { Dial } from './motion.tsx'
+import { Cat } from './Cat.tsx'
+import { Dial, useCheer } from './motion.tsx'
 import { SpreadModal } from './Spread.tsx'
 import { LearnTemplate } from './Templates.tsx'
 
-const NUMBER = /((?<![A-Za-z])[0-9０-９][0-9０-９,.，]*(?:\s?(?:%|％|亿元|万元|亿|万|元|个百分点|BP|bp|倍|天|个月|年|月|日))*)/g
+const NUMBER = /((?<![A-Za-z]|说话人\s?\d*)[0-9０-９][0-9０-９,.，]*(?:\s?(?:%|％|亿元|万元|亿|万|元|个百分点|BP|bp|倍|天|个月|年|月|日))*)/g
 const Rich = ({ text }: { text: string }) => <>{text.split(NUMBER).map((p, i) => (i % 2 ? <b className="num" key={i}>{p}</b> : p))}</>
 
 const Fish = ({ f, draft, onJump }: { f: Fishbone; draft?: boolean; onJump: (t: number) => void }) => <figure className="fish" aria-label={`鱼骨图：${f.question || '为什么'}`}>
@@ -77,6 +78,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
   const [swaps, setSwaps] = useState<Swap[]>()
   const mark = (i: number, on: boolean) => { const text = s.notes?.todos[i]?.text; if (text !== undefined) app.mark(s.id, text, on) }
   const busy = st?.state === 'updating'
+  const cheer = useCheer(busy) && !!s.notes && !st && !live
   const templates = [...TEMPLATES, ...app.settings.templates]
   const current = templateOf(s.notes?.template ?? app.settings.template, app.settings.templates)
   const write = (id: string) => { app.set({ template: id }); void app.makeNotes(s.id, live ? 'fresh' : 'final', id) }
@@ -86,18 +88,18 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
   return (
     <div className="notes">
       <div className="notes-top">
-        <h3>纪要</h3><span className="grow" />
+        <h3>纪要</h3>{((busy && n) || cheer) && <Cat mood={cheer ? 'done' : 'write'} size={44} />}<span className="grow" />
         {(app.ai || n) && <><select aria-label="纪要模板" value={current.id} disabled={busy} onChange={e => { if (e.target.value === '+') setLearning(true); else if (n) go(e.target.value); else app.set({ template: e.target.value }) }}>{templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}{app.ai && <option value="+">＋ 用以前的纪要新建</option>}</select>
         {n && !live && <IconButton icon="edit" label="改纪要" disabled={busy || app.catching.has(s.id)} onClick={() => setEditing({})} />}
         {n && <IconButton icon="redo" label="重新生成纪要" disabled={busy || !s.lines.length} onClick={() => go(current.id)} />}</>}
       </div>
       {app.ai && (s.lines.length > 0 || live) && <Asking s={s} onJump={(id, t) => (id === s.id ? onJump(t) : onOpen(id, t))} />}
-      {busy && (n ? <p className="busy"><i className="spin" />{draft ? '正在写纪要' : '正在更新纪要'}</p> : <div className="busy big"><Dial />正在写纪要</div>)}
+      {busy && (n ? <p className="busy"><span className="shine">{draft ? '正在写纪要' : '正在更新纪要'}</span></p> : <div className="busy big"><Dial /><span className="shine">正在写纪要</span></div>)}
       {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}<ReportButton what={st.message} /></div>}
       {!n && !busy && !st && <div className="notes-empty">
         {!app.ai ? <><p>填好 AI 接口后，这里会自动写出摘要、议题、结论和待办。不填也可以照常录音和转写。</p><button type="button" onClick={onSettings}>设置 AI 接口</button></>
           : live ? <p>{{ live: '说上几句后，这里会开始写纪要。', after: '会议结束后，这里会自动写出纪要。', off: '会议结束后可以生成纪要。' }[app.settings.notesWhen]}</p>
-            : s.lines.length ? <button type="button" className="primary" onClick={() => go(current.id)}>生成纪要</button> : null}
+            : s.lines.length ? <><Cat size={120} /><button type="button" className="primary" onClick={() => go(current.id)}>生成纪要</button></> : null}
       </div>}
       {n && n.layout && <Paper n={n} onJump={onJump} done={i => !draft && isDone(s, i)} onDone={draft ? undefined : mark} draft={!!draft} onFill={fill} />}
       {n && !n.layout && <>
