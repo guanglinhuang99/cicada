@@ -4,6 +4,7 @@ import { Speakers } from './Speakers.tsx'
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useApp, type App } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
+import { allowAlerts, permission } from '../app/alerts.ts'
 import { gapText } from '../core/gaps.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
 import { docx, html } from '../core/document.ts'
@@ -143,6 +144,7 @@ function LiveBar({ live }: { live: Live }) {
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
       {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button><ReportButton what={`识别没有启动：${live.modelProblem}`} /></div>}
       {live.away && <div className="notice"><p>{live.away}。录音照常，恢复后会补上文字。</p></div>}
+      {app.settings.alerts && !live.stopping && permission() === 'default' && <div className="notice"><p>共享断开、录音停住时，用桌面通知提醒你？不会响。</p><button type="button" onClick={() => void allowAlerts().then(app.changed)}>提醒我</button><button type="button" className="link" onClick={() => app.set({ alerts: false })}>不用</button></div>}
       {live.model === 'ready' && !live.away && live.behind > 8 && <div className="notice"><p>{live.server ? '识别服务' : '电脑'}有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
     </div>
   )

@@ -1,5 +1,6 @@
 import { log } from '../core/log.ts'
 import type { App } from './app.ts'
+import { Alerts, type Trouble } from './alerts.ts'
 import type { AsrClient } from '../asr/client.ts'
 import { Draft } from '../asr/draft.ts'
 import type { AsrEvent, Word } from '../asr/types.ts'
@@ -67,6 +68,7 @@ export class Live {
   private wake?: WakeLockSentinel
   private dirty = false
   private began = Date.now()
+  private alerts = new Alerts()
   private still = 0
   private blockAt = Date.now()
   private renewing = false
@@ -512,6 +514,7 @@ export class Live {
     if (this.stopping) return
     this.still++
     if (this.still >= STILL) this.revive()
+    this.alerts.update(this.troubles, this.app.settings.alerts)
     this.app.changed()
     if (Math.floor(this.time) % 5 === 0) {
       if (this.dirty) this.saveWords()
@@ -542,6 +545,18 @@ export class Live {
         else { stopAll(s); this.ended(t) }
       }
     }).catch(e => log.bad(e, '重新接上声音')).finally(() => { this.renewing = false })
+  }
+
+  get troubles(): Trouble[] {
+    const out: Trouble[] = []
+    if (this.stalled) out.push({ key: 'stalled', text: '录音停住了，正在恢复。' })
+    if (this.unsaved) out.push({ key: 'unsaved', text: this.unsaved })
+    if (this.lost.has('remote')) out.push({ key: 'share', text: '共享已停止，现在听不到对方的声音。' })
+    if (this.lost.has('mic')) out.push({ key: 'mic', text: '麦克风断开了，现在录不到你的声音。' })
+    if (this.silent('remote')) out.push({ key: 'quiet', text: '一直没有听到对方的声音。' })
+    if (this.model === 'failed') out.push({ key: 'failed', text: `识别没有启动：${this.modelProblem}。录音正常，结束后也可以再转写。` })
+    if (this.away) out.push({ key: 'away', text: `${this.away}。录音照常，恢复后会补上文字。` })
+    return out
   }
 
   private saveWords(): void { this.dirty = false; void this.app.db.putWords(this.id, this.words_).then(() => { this.unwritten = undefined }, e => { log.bad(e, '文字没有存下来'); this.unwritten = e; this.dirty = true }) }
@@ -605,6 +620,7 @@ export class Live {
     this.stopping = true
     log.note(`结束会议，${Math.round(this.time)} 秒，${this.session.lines.length} 句`)
     clearInterval(this.ticker)
+    this.alerts.stop()
     this.interpreter.stop()
     removeEventListener('beforeunload', this.warn)
     document.removeEventListener('visibilitychange', this.keepAwake)

@@ -11,6 +11,7 @@ import { chat, endpoint } from '../core/llm.ts'
 import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, chinese, COMPANY, goodEnglish, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
+import { allowAlerts, canAlert, permission } from '../app/alerts.ts'
 import { FolderExport } from '../app/folder.ts'
 import { localTranslation } from '../app/localtranslate.ts'
 import { SITE } from '../app/site.ts'
@@ -30,6 +31,10 @@ function General() {
     <section className="card">
       <Row title="外观"><Segmented label="外观" value={s.theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={v => app.set({ theme: v })} /></Row>
     </section>
+    {canAlert && <><h3>提醒</h3>
+    <section className="card">
+      <Row title="开会时用桌面通知提醒" help={permission() === 'denied' ? '浏览器没有允许通知。请点地址栏左侧的图标，把通知改成「允许」。' : '共享断开、录音停住、转文字中断时提醒，不会响。'}><Toggle label="开会时用桌面通知提醒" on={s.alerts && permission() === 'granted'} disabled={permission() === 'denied'} onChange={v => { app.set({ alerts: v }); if (v) void allowAlerts().then(app.changed) }} /></Row>
+    </section></>}
     <h3>录音</h3>
     <section className="card">
       <Row title="消除回声" help="外放时，减少麦克风里对方的声音。现场会议不使用。"><Toggle label="消除回声" on={s.echo} onChange={v => app.set({ echo: v })} /></Row>
