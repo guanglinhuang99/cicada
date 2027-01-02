@@ -641,6 +641,7 @@ export class App {
   }
 
   private async loadFull(id: string, asr: AsrClient, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) throw new DOMException('已取消', 'AbortError')
     this.job(id, 'model', '准备识别模型')
     if (asr.server) signal.addEventListener('abort', () => asr.stop(), { once: true })
     if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)

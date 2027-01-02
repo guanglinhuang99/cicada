@@ -102,6 +102,14 @@ test('重新转写失败或取消，原来的文字和纪要都不动；成功�
   await again()
   await page.locator('.job').getByRole('button', { name: '取消' }).click()
   await expect(page.locator('.job')).toHaveCount(0)
+  // 识别还没开始就点取消，也马上停
+  await page.evaluate(() => {
+    const a = (globalThis as unknown as { cicada: { list: { id: string }[]; cancel: (id: string) => void; retranscribe: (id: string) => void; tracksOf: (id: string) => Promise<string[]> } }).cicada
+    const real = a.tracksOf.bind(a)
+    a.tracksOf = async id => { a.tracksOf = real; a.cancel(id); return real(id) }
+    a.retranscribe(a.list[0].id)
+  })
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as { cicada: { jobs: Map<string, unknown> } }).cicada.jobs.size)).toBe(0)
   await page.reload()
   await page.locator('.records .record').first().click()
   await expect(page.locator('.line-view')).toHaveCount(said.length)
@@ -142,7 +150,7 @@ test('备份后在全新的浏览器里恢复，会议、录音、词库、模�
   const two = await browser()
   await open(two.page)
   await settings(two.page, '模型和数据')
-  const [c] = await Promise.all([two.page.waitForEvent('filechooser'), two.page.getByRole('button', { name: '选择备份文件' }).click()])
+  const [c] = await Promise.all([two.page.waitForEvent('filechooser'), two.page.getByRole('button', { name: '选择备份文件', exact: true }).click()])
   await c.setFiles(file)
   await expect(two.page.locator('.toast')).toContainText('恢复了 2 场会议')
   await two.page.reload()
