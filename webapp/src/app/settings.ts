@@ -79,7 +79,7 @@ export function asrConfig(s: Settings): AsrConfig | undefined {
   return { baseUrl, model, key: key.trim() || (same ? s.ai.key : '') }
 }
 
-export function restore(saved?: Saved, site: Omit<typeof SITE, 'tts' | 'mic'> = SITE): Settings {
+export function restore(saved?: Saved, site: Omit<typeof SITE, 'tts' | 'mic' | 'report'> = SITE): Settings {
   const { autoNotes, score, voices, asr, ...rest } = saved ?? {}
   return { ...DEFAULTS, ...(autoNotes === false ? { notesWhen: 'off' } : {}), ...(voices === false ? { speakers: 'off' } : {}), ...(score && BOOST[score] ? { boost: BOOST[score] } : {}), engine: asr === 'server' || site.asr.baseUrl ? 'server' : 'local', ...rest, asrApi: follow(rest.asrApi, site.asr, rest.preset?.asr), ai: follow(rest.ai, site.ai, rest.preset?.ai), preset: { asr: { baseUrl: site.asr.baseUrl, model: site.asr.model }, ai: { baseUrl: site.ai.baseUrl, model: site.ai.model } } }
 }

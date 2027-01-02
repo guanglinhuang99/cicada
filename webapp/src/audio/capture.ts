@@ -1,3 +1,4 @@
+import { log } from '../core/log.ts'
 import workletUrl from './capture.worklet.ts?worker&url'
 
 export type Source = 'app' | 'system' | 'tab'
@@ -63,6 +64,7 @@ export async function share(source: Source): Promise<MediaStream> {
   let s: MediaStream
   try { s = await navigator.mediaDevices.getDisplayMedia(shareOptions(source)) } catch (e) {
     const name = (e as Error).name
+    log.bad(e, '共享没有打开')
     if (name === 'NotAllowedError') throw new CaptureError('cancelled', '没有选择要采集的声音。' + (platform() === 'mac' ? '如果系统提示没有权限，请在「系统设置 › 隐私与安全性 › 录屏与系统录音」里允许浏览器。' : ''))
     if (name === 'NotReadableError') throw new CaptureError('other', '系统没有让浏览器取得声音。请重启浏览器后再试；公司电脑可能有管理策略限制。')
     throw new CaptureError('other', `浏览器没有开始共享，请再试一次。（${(e as Error).message}）`)
@@ -88,6 +90,7 @@ export async function openMic(o: MicOptions): Promise<MediaStream> {
   try { return await get(o.deviceId) } catch (e) {
     const name = (e as Error).name
     if (o.deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) return openMic({ ...o, deviceId: undefined })
+    log.bad(e, '麦克风没有打开')
     if (name === 'NotAllowedError') throw new CaptureError('denied', '浏览器没有麦克风权限。请点地址栏左侧的图标，把麦克风改成「允许」，再试一次。')
     if (name === 'NotFoundError') throw new CaptureError('missing', '没有找到麦克风。请接上麦克风后再试。')
     if (name === 'NotReadableError') throw new CaptureError('other', '麦克风被其他程序占用，或系统不允许浏览器使用。')

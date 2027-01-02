@@ -1,3 +1,4 @@
+import { log } from '../core/log.ts'
 import type { App } from './app.ts'
 import type { AsrClient } from '../asr/client.ts'
 import { Draft } from '../asr/draft.ts'
@@ -80,7 +81,7 @@ export class Live {
     this.dropDrafts()
     this.asr = this.app.asrClient()
     this.asr.onEvents = (name, events) => this.events(name as Track, events)
-    this.asr.onError = m => { this.model = 'failed'; this.modelProblem = m; this.app.changed() }
+    this.asr.onError = m => { log.bad(m, '识别'); this.model = 'failed'; this.modelProblem = m; this.app.changed() }
   }
 
   private dropDrafts(): void {
@@ -98,7 +99,7 @@ export class Live {
       await this.app.ensure([LIVE])
       await d.ready
       await d.load('live')
-    } catch { d.stop(); return }
+    } catch (e) { log.bad(e, '临时文字'); d.stop(); return }
     if (this.asr !== asr || this.stopping || this.model !== 'ready' || this.session.web?.language) { d.stop(); return }
     d.onEvents = (name, events) => { const l = this.lanes[name as Track]; l.draft.add(events); asr.guess(name, wordsText(l.draft.words)); this.show(l); this.app.changed() }
     d.onError = () => { if (this.drafter === d) this.dropDrafts() }
@@ -169,6 +170,7 @@ export class Live {
     live.ticker = setInterval(() => live.tick(), 1000)
     void live.keepAwake()
     document.addEventListener('visibilitychange', live.keepAwake)
+    log.note(`开始${o.room ? '现场' : '线上'}会议，麦克风${o.mic ? '开' : '关'}，对方的声音 ${o.remote}，${live.server ? '识别服务' : '本机识别'}`)
     void live.prepare()
     addEventListener('beforeunload', live.warn)
     app.changed()
@@ -193,6 +195,7 @@ export class Live {
       await this.asr.ready
       await this.asr.load('live')
     } catch (e) {
+      log.bad(e, '识别没有启动')
       this.model = 'failed'
       this.modelProblem = (e as Error).message
       this.app.changed()
@@ -472,6 +475,7 @@ export class Live {
   flush(): void { for (const t of TRACKS) this.lanes[t].recorder.save(); this.saveWords(); void this.app.saveNow(this.id) }
 
   private ended(t: Track): void {
+    log.bad(t === 'remote' ? '共享停止了' : '麦克风断开了', '会议中')
     this.lost.add(t)
     this.lanes[t].level = 0
     this.notice = t === 'remote' ? { kind: 'share', text: '共享已停止，现在听不到对方的声音。' } : { kind: 'mic', text: '麦克风断开了，现在录不到你的声音。' }
@@ -527,6 +531,7 @@ export class Live {
   async stop(): Promise<void> {
     if (this.stopping) return
     this.stopping = true
+    log.note(`结束会议，${Math.round(this.time)} 秒，${this.session.lines.length} 句`)
     clearInterval(this.ticker)
     this.interpreter.stop()
     this.app.changed()

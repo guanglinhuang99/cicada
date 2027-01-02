@@ -73,9 +73,10 @@ VITE_TTS_URL=/mini2/v1
 VITE_TTS_MODEL=qwen3-tts-0.6b
 VITE_TTS_VOICES={"male":{"en":"Ryan","zh":"Uncle_Fu"},"female":{"en":"Vivian","zh":"Vivian"}}
 VITE_MIC_SITE=https://喵记的域名/*
+VITE_REPORT_URL=/mini2/v1/reports
 ```
 
-`VITE_TTS_` 开头的三行是同声传译用的朗读服务，不写就不显示同声传译。最后一行是喵记自己的网址（不带端口，结尾是 `/*`），写了才会打包喵记麦克风插件。见“中英同声传译”。
+`VITE_TTS_` 开头的三行是同声传译用的朗读服务，不写就不显示同声传译。`VITE_MIC_SITE` 是喵记自己的网址（不带端口，结尾是 `/*`），写了才会打包喵记麦克风插件。见“中英同声传译”。最后一行是接收问题报告的地址，见“运行记录和问题报告”。
 
 本机识别模型也可以换成自己微调的版本（接口和原版一致的 `.bin` 包）：把分片放进 `webapp/public/models/`，在同一个文件里写 `VITE_LIVE_MODEL`、`VITE_FULL_MODEL`，值是 `{"file":"文件名","bytes":解包大小,"download":下载大小,"sha256":"校验值"}`。换了文件名，下载过旧模型的浏览器会在打开网页时换成新的；删掉这两行就换回公开模型。用自己录音训练的模型和这两行都不要提交。
 
@@ -131,6 +132,14 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 - 没有上架应用商店，要打开“开发者模式”自己加载；公司统一管理的浏览器可能不让装。更新插件要重新下载，再在扩展程序页点“重新加载”。
 
 朗读服务是 OpenAI 兼容的 `/v1/audio/speech`，返回 WAV，能边合成边返回。这里用的是 [mlx-audio](https://github.com/Blaizzy/mlx-audio) 加 Qwen3-TTS 0.6B：`python -m mlx_audio.server --host 127.0.0.1 --port 8082`，占内存约 2 GB。这个模型约 3% 的句子会多念出怪声、编出没有的话，甚至停不下来（234 句里 7 句，2027-01-01），调取样设置治不好，调低 `temperature` 更容易停不下来。多念的都明显偏长，所以 `relay.mjs` 等一句念完、看过长度才交给网页，太长就重念。
+
+## 运行记录和问题报告
+
+喵记在浏览器里留最近 200 条运行记录：什么时候开会、转写、写纪要，出了什么错，以及内存占用。记录只存在本机，“设置 › 报告问题”里能看、能清空。
+
+出错的提示旁边有“报告问题”，点一下就把报告发给开发者，并给出编号；也可以在设置里写几句说明再发。不点不会发。报告里有浏览器和电脑信息、内存占用（网页、识别、声纹各占多少，以及打开以来的最高值）、设置、当前会议的时长和句数，以及运行记录；不含录音、会议文字和 API Key，会议标题、文件名、人名，以及报错里引号和括号中的内容，都在发出前遮掉。发送前可以点“看看报告内容”。
+
+接收报告用的也是 `scripts/relay.mjs`：启动时加 `REPORTS=存报告的文件夹`，构建时在 `.env.production.local` 里写 `VITE_REPORT_URL=/mini2/v1/reports`，再让网页服务器把这个路径转过去。每份报告存成一个文本文件，文件名是时间加编号，只有运行它的账号能读。没写 `VITE_REPORT_URL` 时没有发送按钮，只能复制报告。
 
 ## 行业热词和公司热词
 
@@ -258,7 +267,7 @@ UPSTREAM=http://127.0.0.1:3425 CHAT_MODEL=local-mlx/qwen3.8-27b-abliterated ASR_
 | 不同窗口大小 | 通过。1720、1280、900、390 四种宽度，浅色和深色；2026-12-30 换新界面后重跑过 |
 | AI 接口 | 用真实接口跑通边开会边写纪要和翻译、会后五种模板和自定义模板、点纪要回到原文；Key 错误、跨域、服务器出错、断网都有说明，不影响录音和文字。测试接口不允许跨域，经本机转发 |
 
-识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts interpret.spec.ts`。插件那项要写了 `VITE_MIC_SITE` 再构建，用 `npx playwright install chromium` 装测试浏览器，运行 `PW_CHANNEL=chromium npx playwright test mic.spec.ts`。虚拟声卡那项在 Linux 上跑 `cable.spec.ts`，要有 PulseAudio 和录音 `cable-zh.wav`（内容写在测试文件开头）。
+识别服务那几项：按上面的方法构建，再把 `SITE_SERVER` 设成不用 Key 的服务地址（不带 `/v1`），运行 `npx playwright test server.spec.ts review.spec.ts languages.spec.ts interpret.spec.ts`。插件那项要写了 `VITE_MIC_SITE` 再构建，用 `npx playwright install chromium` 装测试浏览器，运行 `PW_CHANNEL=chromium npx playwright test mic.spec.ts`。虚拟声卡那项在 Linux 上跑 `cable.spec.ts`，要有 PulseAudio 和录音 `cable-zh.wav`（内容写在测试文件开头）。问题报告那项要写了 `VITE_REPORT_URL` 再构建，运行 `REPORTING=1 npx playwright test report.spec.ts`。
 
 重跑浏览器测试：先 `npm run models`、`npm run build`，把录音放进 `TEST_AUDIO` 指定的目录，再 `npm run test:e2e`。缺录音的用例会自动跳过。自带翻译的用例要设 `REAL=1`，把下载过翻译组件的浏览器资料夹填进 `TRANSLATOR_PROFILE` 就不用每次重新下载。录音来自 [sherpa-onnx 的说话人区分样例](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models)、[sr-data](https://github.com/csukuangfj/sr-data)、[LibriSpeech dev-clean](https://www.openslr.org/12)，其余为 macOS 系统朗读。在有桌面的 Windows 11 或 Mac 上加 `REAL=1`，会用真实窗口测窗口和系统声音，也会测 Chrome 自带的翻译。
 

@@ -1,5 +1,7 @@
 import type { AsrConfig } from './remote.ts'
 import type { AsrEvent, Word } from './types.ts'
+import { engines } from '../core/engines.ts'
+import { log } from '../core/log.ts'
 import type { Kind, Reply, Request } from './asr.worker.ts'
 
 type Distribute<T> = T extends unknown ? Omit<T, 'id'> : never
@@ -25,10 +27,10 @@ export class AsrClient {
     let down: (e: Error) => void = () => {}
     this.ready = new Promise((ok, no) => { up = ok; down = no })
     this.ready.catch(() => {})
-    this.w.onerror = e => { e.preventDefault(); this.fail(new Error('识别程序意外停止了，请重试')); down(new Error('识别程序启动失败')) }
+    this.w.onerror = e => { e.preventDefault(); log.bad(e.message || '没有说明', '识别程序停止'); this.fail(new Error('识别程序意外停止了，请重试')); down(new Error('识别程序启动失败')) }
     this.w.onmessage = (ev: MessageEvent<Reply>) => {
       const m = ev.data
-      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'away') { if (m.away) this.lost.add(m.name); else this.lost.delete(m.name) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
+      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'away') { if (m.away) this.lost.add(m.name); else this.lost.delete(m.name) } else if (m.type === 'memory') { if (!this.dead) engines.used(this, 'asr', m.bytes) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
         if (m.id !== undefined && this.wait.has(m.id)) { this.wait.get(m.id)!.no(new Error(m.message)); this.wait.delete(m.id) } else { down(new Error(m.message)); this.onError?.(m.message) }
       }
     }
@@ -64,5 +66,5 @@ export class AsrClient {
   fileOpen(phrases: string[], score: number, o: { hold?: boolean; once?: boolean; spoken?: string } = {}): Promise<void> { return this.ask({ type: 'file-open', phrases, score, ...o }) }
   filePush(pcm: Float32Array<ArrayBuffer>): Promise<Word[]> { return this.ask({ type: 'file-push', pcm }, [pcm.buffer]) }
   fileFinish(): Promise<Word[]> { return this.ask({ type: 'file-finish' }) }
-  stop(): void { this.dead = true; this.w.terminate(); for (const x of this.wait.values()) x.no(new Error('已取消')); this.wait.clear() }
+  stop(): void { this.dead = true; this.w.terminate(); engines.gone(this); for (const x of this.wait.values()) x.no(new Error('已取消')); this.wait.clear() }
 }

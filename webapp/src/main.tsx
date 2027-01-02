@@ -3,7 +3,12 @@ import { app } from './app/app.ts'
 import { App, Guard } from './ui/App.tsx'
 import { VoicePage } from './ui/VoicePage.tsx'
 import { VOICE_PAGE } from './app/voicepage.ts'
+import { watchMemory } from './app/memory.ts'
+import { log } from './core/log.ts'
 import './ui/style.css'
+
+addEventListener('error', e => { if (e.error || e.message) log.bad(e.error ?? e.message, '页面出错') })
+addEventListener('unhandledrejection', e => log.bad(e.reason, '页面出错'))
 
 const offline = import.meta.env.PROD && 'serviceWorker' in navigator
 
@@ -42,6 +47,7 @@ createRoot(document.getElementById('root')!).render(<Guard>{voice ? <VoicePage /
 if (!voice) void (async () => {
   if (offline && await updated().catch(() => false)) return
   await app.start()
+  watchMemory(() => !!app.live || app.jobs.size > 0)
   if (offline) void install().catch(() => {})
 })()
 if (navigator.webdriver) (globalThis as Record<string, unknown>).cicada = app

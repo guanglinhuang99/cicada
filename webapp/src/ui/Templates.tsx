@@ -1,3 +1,5 @@
+import { log } from '../core/log.ts'
+import { ReportButton } from './Report.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { ACCEPT, readSample } from '../app/sample.ts'
@@ -101,12 +103,12 @@ export function LearnTemplate({ onClose, onUse }: { onClose: () => void; onUse?:
     try {
       const t = await learn((system, user, o) => chat(app.settings.ai, system, user, { ...o, model: app.settings.ai.notesModel }), await readSample(f), c.signal)
       if (!c.signal.aborted) setMade(t)
-    } catch (e) { if (!c.signal.aborted) setProblem((e as Error).message) } finally { if (stop.current === c) setBusy(false) }
+    } catch (e) { if (!c.signal.aborted) { log.bad(e, '归纳模板'); setProblem((e as Error).message) } } finally { if (stop.current === c) setBusy(false) }
   }
   return <Modal title={made ? '确认模板' : '用以前的纪要做模板'} wide={!!made} onClose={onClose}>
     {made ? <Formed t={made} onClose={onClose} onUse={onUse} onAgain={() => setMade(undefined)} /> : busy ? <div className="busy big" role="status"><Dial />正在归纳栏目、版式和写法<small>一般要一两分钟</small><button type="button" className="link" onClick={() => { stop.current?.abort(); setBusy(false) }}>取消</button></div> : <>
       <button type="button" className="upload" onClick={() => pick(ACCEPT, f => void read(f[0]))} onDragOver={e => { e.preventDefault(); e.stopPropagation() }} onDrop={e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files[0]) void read(e.dataTransfer.files[0]) }}><Icon name="paper" size={30} /><b>选择文件</b><small>Word（.docx）、PDF、TXT 或 Markdown</small></button>
-      {problem && <p className="alert" role="alert">{problem}</p>}
+      {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
       <p className="help">文件里的文字会发给你设置的 AI 接口。只保存归纳出的模板，不保存原文件。</p>
     </>}
   </Modal>

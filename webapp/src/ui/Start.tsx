@@ -1,3 +1,5 @@
+import { log } from '../core/log.ts'
+import { ReportButton } from './Report.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { Live } from '../app/live.ts'
@@ -92,7 +94,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
       setOpen(true)
       setRead(got.words.length ? `已填好会议信息，找到 ${got.words.length} 个本场热词` : got.maybe.length ? '找到一些可能的热词，请在下面挑选' : '没有找到人名和专有词')
       void app.checkWords(got.words).catch(() => {})
-    } catch (e) { setProblem((e as Error).message) } finally { pending.current = pending.current.filter(x => x !== job); setReading(n => n - 1) }
+    } catch (e) { log.bad(e, '读材料'); setProblem((e as Error).message) } finally { pending.current = pending.current.filter(x => x !== job); setReading(n => n - 1) }
   }
   const take = (files: File[]) => void prepare(Promise.all(files.map(readMaterial)).then(x => x.flat()))
   const paste = async () => {
@@ -110,7 +112,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
     try {
       const enrich = later()
       enrich((await Live.start(app, { title, mic, remote, room: mode === 'room', context: context() })).id)
-    } catch (e) { if (e instanceof CaptureError || e instanceof Error) setProblem(e.message) } finally { setBusy(false) }
+    } catch (e) { log.bad(e, '开始开会'); if (e instanceof CaptureError || e instanceof Error) setProblem(e.message) } finally { setBusy(false) }
   }
 
   return (
@@ -162,8 +164,8 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         </div>
         {found.length > 0 && <div className="field"><span>从上面找到的词</span><div className="chips">{found.map(w => <span className="chip add" key={w}><button type="button" onClick={() => add([w])}>＋ {w}</button><button type="button" aria-label={`不要 ${w}`} onClick={() => setSkipped([...skipped, w])}><Icon name="close" size={11} /></button></span>)}<button type="button" className="link" onClick={() => add(found)}>全部加入</button></div></div>}
       </section>}
-      {problem && <p className="alert" role="alert">{problem}</p>}
-      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}</div>}
+      {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
+      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}<ReportButton what={`连不上 ${app.down.join('、')}`} /></div>}
       <div className="go">
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>

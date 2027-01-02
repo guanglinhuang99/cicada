@@ -1,7 +1,20 @@
+import { randomInt } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer, request } from 'node:http'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const LIMIT = 64 << 20
+const REPORT_LIMIT = 256 << 10
+const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+
+async function keep(dir, body) {
+  const id = Array.from({ length: 5 }, () => LETTERS[randomInt(LETTERS.length)]).join('')
+  const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '')
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await writeFile(join(dir, `${d}-${id}.txt`), body, { mode: 0o600, flag: 'wx' })
+  return id
+}
 
 // 朗读服务还能按路径读本机文件当参考声音，所以只转这几项
 const SAY = ['model', 'input', 'voice', 'lang_code', 'response_format', 'stream', 'streaming_interval']
@@ -50,18 +63,28 @@ export async function modelOf(path, type, body) {
   return names.length === 1 ? names[0] : undefined
 }
 
-export function relay({ upstream, chat, asr, speech, tts }) {
+export function relay({ upstream, chat, asr, speech, tts, reports }) {
   const allowed = { '/v1/chat/completions': chat, '/v1/audio/transcriptions': asr, ...(speech ? { '/v1/audio/speech': tts } : {}) }
   return createServer(async (req, res) => {
     const stop = (status, message) => { res.writeHead(status, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify({ error: { message } })) }
     const path = req.url
     const site = req.headers['sec-fetch-site']
-    if (req.method !== 'POST' || !Object.hasOwn(allowed, path)) return stop(404, '没有这个接口')
+    if (req.method !== 'POST' || !(Object.hasOwn(allowed, path) || (reports && path === '/v1/reports'))) return stop(404, '没有这个接口')
     if (site && site !== 'same-origin') return stop(403, '只能从本网站使用')
+    const limit = path === '/v1/reports' ? REPORT_LIMIT : LIMIT
     const parts = []
     let size = 0
-    try { for await (const c of req) { size += c.length; if (size > LIMIT) return stop(413, '内容太大'); parts.push(c) } } catch { return }
+    try { for await (const c of req) { size += c.length; if (size > limit) return stop(413, '内容太大'); parts.push(c) } } catch { return }
     let body = Buffer.concat(parts)
+    if (path === '/v1/reports') {
+      if (!body.length) return stop(400, '报告是空的')
+      try {
+        const id = await keep(reports, body)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ id }))
+      } catch (e) { console.error(e); stop(500, '报告没有存下来') }
+      return
+    }
     const type = req.headers['content-type'] ?? ''
     const model = await modelOf(path, type, body).catch(() => undefined)
     if (model !== allowed[path]) return stop(404, `这里只能用 ${allowed[path]}`)
@@ -91,8 +114,8 @@ export function relay({ upstream, chat, asr, speech, tts }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { UPSTREAM: upstream, CHAT_MODEL: chat, ASR_MODEL: asr, TTS_UPSTREAM: speech, TTS_MODEL: tts, PORT } = process.env
+  const { UPSTREAM: upstream, CHAT_MODEL: chat, ASR_MODEL: asr, TTS_UPSTREAM: speech, TTS_MODEL: tts, REPORTS: reports, PORT } = process.env
   if (!upstream || !chat || !asr || !PORT) throw new Error('需要设置 UPSTREAM、CHAT_MODEL、ASR_MODEL、PORT')
   if (speech && !tts) throw new Error('设了 TTS_UPSTREAM，还需要设置 TTS_MODEL')
-  relay({ upstream, chat, asr, speech, tts }).listen(Number(PORT), '127.0.0.1')
+  relay({ upstream, chat, asr, speech, tts, reports }).listen(Number(PORT), '127.0.0.1')
 }

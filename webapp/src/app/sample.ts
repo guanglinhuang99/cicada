@@ -1,3 +1,4 @@
+import { log } from '../core/log.ts'
 import { readDocx, type Sample } from '../core/docx.ts'
 import { readIcs, readMail, readPptx, readText, type Material } from '../core/materials.ts'
 
@@ -38,7 +39,7 @@ export const isMaterial = (f: { name: string }): boolean => new RegExp(`(?:${[..
 const kindOf = (f: File): string => f.name.toLowerCase().split('.').at(-1)!
 const small = (f: File): void => { if (f.size > MAX) throw new Error('文件太大了，请换一份 30 MB 以内的。') }
 const broken = (e: unknown): Error => {
-  console.warn(e)
+  log.bad(e, '文件没有打开')
   return new Error((e as Error).name === 'PasswordException' ? '这份 PDF 有密码，请先去掉密码。' : '这个文件打不开，可能已损坏或有密码。')
 }
 

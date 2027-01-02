@@ -17,6 +17,7 @@ import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslat
 import { englishName, foreign, languageOf } from '../core/languages.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
+import { log } from '../core/log.ts'
 import { isEcho } from '../core/echo.ts'
 import { confirmed, type Check } from '../core/checks.ts'
 import { spotsOf } from '../core/spread.ts'
@@ -114,16 +115,18 @@ export class App {
       this.folder = await FolderExport.open(this)
       await this.recover()
       this.ready = true
+      log.note('打开喵记')
       this.suggest()
       this.warmOnClick()
       void this.resume().catch(this.fail)
       void models.renew(() => this.ensure([LIVE])).catch(() => {})
       void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
+      log.bad(e, '打不开本地数据')
       this.problem = `打不开本地数据：${e instanceof Error ? e.message : e}。无痕窗口或禁止网站存数据时会这样。`
     }
     this.channel.onmessage = ev => void this.reload(ev.data as string)
-    addEventListener('pagehide', () => { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) })
+    addEventListener('pagehide', () => { log.note('离开页面'); this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) })
     addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else void this.folder?.flush() })
     this.changed()
   }
@@ -261,7 +264,9 @@ export class App {
   async checkServices(): Promise<void> {
     const list: ['asr' | 'ai', string][] = [...(this.asrServer ? [['asr', this.asrServer.baseUrl] as ['asr', string]] : []), ...(this.ai ? [['ai', this.settings.ai.baseUrl] as ['ai', string]] : [])]
     const found = await Promise.all(list.filter(([, url]) => new URL(url, location.href).origin === location.origin).map(async ([k, url]) => (await serving(url) ? [] : [k])))
-    this.down = found.flat()
+    const down = found.flat()
+    if (down.length && down.join() !== this.down.join()) log.bad(`${down.join('、')} 连不上`, '服务')
+    this.down = down
     this.changed()
   }
 
@@ -280,12 +285,20 @@ export class App {
 
   say(text: string, o: { undo?: () => void; bad?: boolean } = {}): void {
     if (!text) return
+    if (o.bad) log.bad(text)
+    this.tell(text, o)
+  }
+  private tell(text: string, o: { undo?: () => void; bad?: boolean }): void {
     const t = { text, ...o, at: Date.now() }
     this.toast = t
     this.changed()
     setTimeout(() => { if (this.toast === t) { this.toast = undefined; this.changed() } }, o.bad ? 12000 : 7000)
   }
-  fail = (e: unknown): void => { if (!(e instanceof DOMException && e.name === 'AbortError')) this.say(e instanceof Error ? e.message : String(e), { bad: true }) }
+  fail = (e: unknown): void => {
+    if (e instanceof DOMException && e.name === 'AbortError') return
+    log.bad(e)
+    this.tell(e instanceof Error ? e.message : String(e), { bad: true })
+  }
 
   private keeping = false
   private swapping?: ReturnType<typeof setTimeout>
@@ -408,7 +421,7 @@ export class App {
     }
   }
 
-  private job(id: string, kind: JobKind, text: string, done = 0): void { this.jobs.set(id, { kind, text, done }); this.changed() }
+  private job(id: string, kind: JobKind, text: string, done = 0): void { if (text !== '排队中' && this.jobs.get(id)?.text !== text) log.note(text); this.jobs.set(id, { kind, text, done }); this.changed() }
   cancel(id: string): void { this.aborts.get(id)?.abort() }
 
   private run(id: string, f: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -416,10 +429,11 @@ export class App {
     const abort = new AbortController()
     this.aborts.set(id, abort)
     this.job(id, 'transcribe', '排队中')
+    const from = Date.now()
     const p = this.work.then(async () => {
       if (abort.signal.aborted) return
       await navigator.locks.request(`cicada-${id}`, () => f(abort.signal))
-    }).catch(e => { if (!abort.signal.aborted) this.fail(e) }).finally(() => { this.jobs.delete(id); this.aborts.delete(id); this.changed() })
+    }).catch(e => { if (!abort.signal.aborted) this.fail(e) }).finally(() => { log.note(`${abort.signal.aborted ? '取消了' : '处理结束'}，用了 ${Math.round((Date.now() - from) / 1000)} 秒`); this.jobs.delete(id); this.aborts.delete(id); this.changed() })
     this.work = p
     return p
   }
@@ -763,6 +777,7 @@ export class App {
         this.retries = 0
         if (mode === 'final') { this.changed(); await this.catchUp(id) }
       } catch (e) {
+        log.bad(e, '写纪要')
         this.failures++
         const wait = mode === 'final' && away(e)
         this.notesState.set(id, { state: 'failed', message: (e as Error).message.replace(/([^。])$/, wait ? '$1。' : '$1') + (wait ? '恢复后会自动接着写。' : ''), kind: e instanceof AiError ? e.kind : undefined })
@@ -806,7 +821,7 @@ export class App {
       for (const i of follow.items) if (i.state === 'done') this.mark(i.sid, i.text, true)
       this.plan(id, rest)
     } catch (e) {
-      if (away(e)) this.later()
+      if (away(e)) { log.bad(e, '核对上次的事'); this.later() }
       else { this.plan(id, rest); this.say(`没能核对「${displayTitle(from)}」留下的事：${(e as Error).message}`, { bad: true }) }
     } finally { this.catching.delete(id); await this.saveNow(id); this.changed() }
   }
@@ -830,7 +845,7 @@ export class App {
       put({ ...r, state: 'done' })
     } catch (e) {
       if (stop.signal.aborted) this.dropQuestion(scope, mine.id)
-      else put({ state: 'failed', message: (e as Error).message })
+      else { log.bad(e, '提问'); put({ state: 'failed', message: (e as Error).message }) }
     } finally { this.answers.delete(mine.id) }
   }
 
@@ -857,7 +872,7 @@ export class App {
     try {
       const guesses = readNaming(await chat(this.settings.ai, content, NAMING, { json: true, maxTokens: 1500, timeout: 90 }), s)
       if (Object.keys(guesses).length) this.mutate(id, x => ({ ...x, voiceGuesses: { ...x.voiceGuesses, ...guesses } }))
-    } catch { return }
+    } catch (e) { log.bad(e, '猜说话人名字') }
   }
 
   async settle(id: string): Promise<void> {
@@ -894,7 +909,7 @@ export class App {
         await this.withAsr(main => this.listenAgain(id, main, ear, signal))
       } catch (e) {
         if (signal.aborted) this.plan(id)
-        else this.later()
+        else { log.bad(e, '复查'); this.later() }
       } finally { stop(); signal.removeEventListener('abort', stop); await this.saveNow(id) }
     })
   }
@@ -1067,6 +1082,7 @@ export class App {
     } catch (e) {
       if (this.ai) { this.waiting.push({ ...job, ai: true }); return }
       this.waiting = []
+      log.bad(e, '翻译')
       this.translateProblem = (e as Error).message
     }
   }
@@ -1094,6 +1110,7 @@ export class App {
       })
     } catch (e) {
       const kind = e instanceof AiError ? e.kind : 'reply'
+      log.bad(e, '翻译')
       this.translateProblem = (e as Error).message
       if (kind === 'key' || kind === 'config' || kind === 'cors' || kind === 'model') { this.waiting = []; return }
       if (job.tries < (kind === 'unreachable' ? 60 : 2)) { this.waiting.unshift({ ...job, tries: job.tries + 1 }); this.paused = Date.now() + 5000 }

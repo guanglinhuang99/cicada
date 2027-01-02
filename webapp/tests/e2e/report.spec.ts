@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test'
+import { audio, browser, importAudio, needs, open, shot } from './kit.ts'
+
+test.skip(!process.env.REPORTING, '构建时要写 VITE_REPORT_URL')
+
+test('出错时一键报告，带内存，不带会议标题和人名', async () => {
+  const { context, page } = await browser()
+  const got: string[] = []
+  let down = false
+  await context.route('**/v1/reports', r => { if (down) return r.abort(); got.push(r.request().postData() ?? ''); return r.fulfill({ json: { id: '7KQ4M' } }) })
+  await open(page)
+  await page.evaluate(async () => {
+    const { cicada: app } = globalThis as unknown as { cicada: { importSessions(f: File[]): Promise<number>; fail(e: unknown): void } }
+    await app.importSessions([new File([JSON.stringify({ id: 'x1', title: '蓝鲸试飞筹备会', startedAt: '2026-12-01T02:00:00Z', lines: [{ id: 'a', t: 1, speaker: 'them', src: '绝密的原话', srcLang: 'zh-CN', voice: 0 }], voiceNames: { 0: '李小满' } })], 'session.json')])
+    app.fail(new Error('没有保存成功：蓝鲸试飞筹备会 李小满 坏了'))
+  })
+  await expect(page.locator('.toast .report')).toBeVisible()
+  await page.waitForTimeout(700)
+  await shot(page, 'report-toast')
+  down = true
+  await page.locator('.toast').getByRole('button', { name: '报告问题' }).click()
+  await expect(page.locator('.toast')).toContainText('报告没有发出去')
+  down = false
+  await page.locator('.toast').getByRole('button', { name: '报告问题' }).click()
+  await expect(page.locator('.toast')).toContainText('已发给开发者，编号 7KQ4M')
+  expect(got).toHaveLength(1)
+  for (const secret of ['蓝鲸', '李小满', '绝密']) expect(got[0]).not.toContain(secret)
+  expect(got[0]).toMatch(/内存：现在 \d+ MB：网页 \d+，识别 \d+，声纹 \d+；打开以来最高 \d+ MB/)
+  expect(got[0]).toContain('没有保存成功：')
+  await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
+  await page.locator('.settings nav').getByRole('button', { name: '报告问题' }).click()
+  await page.getByLabel('发生了什么').fill('点了结束没有纪要')
+  await page.getByRole('button', { name: '看看报告内容' }).click()
+  await expect(page.locator('.report-text')).toContainText('说明：点了结束没有纪要')
+  await expect(page.locator('.log .bad').first()).toBeVisible()
+  await shot(page, 'report-page')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(500)
+  await shot(page, 'report-phone')
+  await page.getByRole('button', { name: '发送给开发者' }).click()
+  await expect(page.locator('.tag.good')).toContainText('编号 7KQ4M')
+  expect(got[1]).toContain('说明：点了结束没有纪要')
+  await page.evaluate(() => (globalThis as unknown as { cicada: { fail(e: unknown): void } }).cicada.fail(new Error('浏览器存储空间不够，录音没有存下来。请尽快结束会议并清理空间。')))
+  await expect(page.locator('.toast .report')).toBeVisible()
+  await page.waitForTimeout(700)
+  await shot(page, 'report-toast-phone')
+  await expect(page.locator('.report-text')).not.toContainText('点了结束没有纪要')
+  await page.getByRole('button', { name: '清空记录' }).click()
+  await expect(page.getByText('还没有记录')).toBeVisible()
+  await context.close()
+})
+
+test('导入录音时记下识别占的内存和每一步', async () => {
+  needs('0-four-speakers-zh.wav')
+  const { context, page } = await browser()
+  await open(page)
+  await importAudio(page, audio('0-four-speakers-zh.wav'))
+  const log = await page.evaluate(() => (JSON.parse(localStorage.getItem('miuji-log')!) as { text: string; bad?: boolean }[]))
+  console.log(log.map(e => e.text).join('\n'))
+  for (const step of ['读取录音', '正在转写', '分辨是谁在说', '处理结束']) expect(log.some(e => e.text.includes(step)), step).toBe(true)
+  expect(log.some(e => /识别 [1-9]\d\d/.test(e.text)), '识别占的内存').toBe(true)
+  expect(log.at(-1)!.text, '用完就放掉').toMatch(/识别 0，声纹 0|处理结束/)
+  const heap = () => page.evaluate(() => (performance as unknown as { memory: { usedJSHeapSize: number } }).memory.usedJSHeapSize)
+  const before = await heap()
+  await page.evaluate(() => { (globalThis as unknown as { held: Uint8Array }).held = new Uint8Array(900e6).fill(1) })
+  await expect.poll(heap, { message: '录音这类数据也算在网页里' }).toBeGreaterThan(before + 300e6)
+  expect(log.filter(e => e.bad)).toEqual([])
+  await context.close()
+})

@@ -1,4 +1,6 @@
 import type { Ask } from './voice.worker.ts'
+import { engines } from '../core/engines.ts'
+import { log } from '../core/log.ts'
 import type { Win } from './cluster.ts'
 
 const REST = 20000
@@ -15,20 +17,21 @@ export class VoiceClient {
 
   private start(): Worker {
     const w = new Worker(new URL('./voice.worker.ts', import.meta.url), { type: 'module' })
-    w.onmessage = (ev: MessageEvent<{ id: number; value?: unknown; error?: string }>) => {
+    w.onmessage = (ev: MessageEvent<{ id: number; value?: unknown; error?: string; memory?: number }>) => {
+      if (ev.data.memory !== undefined) { if (this.w === w) engines.used(this, 'voice', ev.data.memory); return }
       const p = this.wait.get(ev.data.id)
       this.wait.delete(ev.data.id)
       if (!this.wait.size) this.rest = setTimeout(() => this.stop(), REST)
       if (ev.data.error !== undefined) p?.no(new Error(ev.data.error))
       else p?.ok(ev.data.value)
     }
-    w.onerror = e => { e.preventDefault(); this.stop(); for (const p of this.wait.values()) p.no(new Error('声纹程序意外停止了')); this.wait.clear() }
+    w.onerror = e => { e.preventDefault(); log.bad(e.message || '没有说明', '声纹程序停止'); this.stop(); for (const p of this.wait.values()) p.no(new Error('声纹程序意外停止了')); this.wait.clear() }
     this.w = w
     this.ask({ base: this.base, threads: this.threads }).catch(() => {})
     return w
   }
 
-  private stop(): void { clearTimeout(this.rest); this.w?.terminate(); this.w = undefined }
+  private stop(): void { clearTimeout(this.rest); this.w?.terminate(); this.w = undefined; engines.gone(this) }
 
   quit(): void { if (!this.wait.size) this.stop() }
 

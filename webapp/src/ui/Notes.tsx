@@ -1,3 +1,4 @@
+import { ReportButton } from './Report.tsx'
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../app/app.ts'
 import { clock, type Fishbone, type Notes, type NoteItem, type NoteTopic, type Session } from '../core/models.ts'
@@ -92,7 +93,7 @@ export function NotesPanel({ s, onJump, onOpen, onSettings }: { s: Session; onJu
       </div>
       {app.ai && (s.lines.length > 0 || live) && <Asking s={s} onJump={(id, t) => (id === s.id ? onJump(t) : onOpen(id, t))} />}
       {busy && (n ? <p className="busy"><i className="spin" />{draft ? '正在写纪要' : '正在更新纪要'}</p> : <div className="busy big"><Dial />正在写纪要</div>)}
-      {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}</div>}
+      {st?.state === 'failed' && <div className="alert"><p>{st.message}</p>{st.kind === 'config' || st.kind === 'key' || st.kind === 'model' || st.kind === 'cors' ? <button type="button" onClick={onSettings}>去设置</button> : <button type="button" onClick={() => go(current.id)}>重试</button>}<ReportButton what={st.message} /></div>}
       {!n && !busy && !st && <div className="notes-empty">
         {!app.ai ? <><p>填好 AI 接口后，这里会自动写出摘要、议题、结论和待办。不填也可以照常录音和转写。</p><button type="button" onClick={onSettings}>设置 AI 接口</button></>
           : live ? <p>{{ live: '说上几句后，这里会开始写纪要。', after: '会议结束后，这里会自动写出纪要。', off: '会议结束后可以生成纪要。' }[app.settings.notesWhen]}</p>

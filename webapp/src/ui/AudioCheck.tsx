@@ -1,3 +1,5 @@
+import { log } from '../core/log.ts'
+import { ReportButton } from './Report.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/app.ts'
 import { ASR_THREADS } from '../app/app.ts'
@@ -80,7 +82,7 @@ export function AudioCheck() {
       peak.current[w] = 0
       cap.current.attach(w, s)
       setOn(o => ({ ...o, [w]: true }))
-    } catch (e) { stopAll(s); setProblem((e as Error).message) }
+    } catch (e) { log.bad(e, '检查声音'); stopAll(s); setProblem((e as Error).message) }
   }
   const stop = (w: Which) => { cap.current?.detach(w); setOn(o => ({ ...o, [w]: false })) }
 
@@ -107,7 +109,7 @@ export function AudioCheck() {
         </section>
       ) })}
       {platform() === 'mac' && source !== 'tab' && !app.settings.heardOthers && <div className="notice"><p>听不到对方的声音时，请在 Mac 的「录屏与系统录音」里允许这个浏览器，再重启浏览器。</p><a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a></div>}
-      {problem && <p className="alert" role="alert">{problem}</p>}
+      {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
       <div className="buttons"><button type="button" className="primary" disabled={(!on.mic && !on.remote) || left > 0} onClick={() => { setLeft(10); taking.current = { mic: [], remote: [], n: 0 } }}>{left > 0 ? `正在录，还剩 ${left} 秒` : '录 10 秒试听'}</button><button type="button" onClick={() => void navigator.clipboard.writeText(report()).then(() => app.say('已复制检查结果')).catch(() => app.say('复制不了，请手动选中'))}>复制检查结果</button></div>
     </div>
   )

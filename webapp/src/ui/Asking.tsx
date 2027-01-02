@@ -1,3 +1,4 @@
+import { ReportButton } from './Report.tsx'
 import { useState } from 'react'
 import { useApp, type Question } from '../app/app.ts'
 import { cited, hiding, isNone, read, type Ref } from '../core/ask.ts'
@@ -25,7 +26,7 @@ function Answer({ x, scope, onJump }: { x: Question; scope: string; onJump: Jump
     {x.state === 'asking' && !blocks.length && <p className="busy" role="status"><i className="spin" />正在找</p>}
     {x.state === 'done' && none && <p>{x.all ? '开过的会里没有找到。' : '这场会里没有找到。'}{!x.all && app.list.some(s => s.id !== scope && s.lines.length) && <button type="button" className="link" onClick={() => { app.dropQuestion(scope, x.id); void app.question(scope, x.q, true) }}>在所有会议里找</button>}</p>}
     {x.state === 'done' && !none && !cited(blocks) && <p className="help">没有找到对应的原话，请自己核对。</p>}
-    {x.state === 'failed' && <div className="alert"><p>{x.message}</p><button type="button" onClick={() => { app.dropQuestion(scope, x.id); void app.question(scope, x.q, x.all) }}>重试</button></div>}
+    {x.state === 'failed' && <div className="alert"><p>{x.message}</p><button type="button" onClick={() => { app.dropQuestion(scope, x.id); void app.question(scope, x.q, x.all) }}>重试</button><ReportButton what={x.message ?? ''} /></div>}
   </article>
 }
 

@@ -1,5 +1,6 @@
 import * as ort from 'onnxruntime-web/wasm'
 import { openModel, release } from '../asr/outside.ts'
+import { watchEngine } from '../core/engines.ts'
 import { even } from '../audio/level.ts'
 import { BINS, fbank } from './fbank.ts'
 import { SPAN, decode } from './turns.ts'
@@ -47,6 +48,8 @@ async function answer(m: Ask): Promise<unknown> {
   await models
   return true
 }
+
+watchEngine(memory => self.postMessage({ memory }))
 
 let queue = Promise.resolve()
 self.onmessage = (ev: MessageEvent<{ id: number; ask: Ask }>) => {

@@ -1,3 +1,4 @@
+import { ReportButton } from './Report.tsx'
 import { Checking } from './Checking.tsx'
 import { Speakers } from './Speakers.tsx'
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -137,7 +138,7 @@ function LiveBar({ live }: { live: Live }) {
       {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。{live.source === 'app' ? `有些会议软件（如腾讯会议）选窗口录不到声音，请改录整个系统的声音：选中整个屏幕，并${soundSwitch('system')}。` : '请确认会议里有人说话，并且分享时打开了音频开关。'}{blocked && '还是没有的话，多半是 Mac 没有允许这个浏览器录音：请先结束会议，在「录屏与系统录音」里允许它，再重启浏览器。'}</p>{live.source === 'app' && <button type="button" className="primary" onClick={() => again(app, live, 'system')}>改录整个系统的声音</button>}<button type="button" onClick={() => again(app, live)}>重新选择</button>{blocked && <a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a>}</div>}
       {live.silent('mic') && <div className="notice"><p>麦克风一直没有声音，请检查是不是选错了设备或被系统静音。</p></div>}
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
-      {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button></div>}
+      {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button><ReportButton what={`识别没有启动：${live.modelProblem}`} /></div>}
       {live.model === 'ready' && live.away && <div className="notice"><p>识别服务连不上，录音照常，连上后会补上文字。</p></div>}
       {live.model === 'ready' && !live.away && live.behind > 8 && <div className="notice"><p>{live.server ? '识别服务' : '电脑'}有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
     </div>
@@ -166,7 +167,7 @@ function Interpreting({ live }: { live: Live }) {
       {i.on.in && i.on.out && i.route === 'page' && <p className="help">共享电脑声音时，对方也会听到中文</p>}
       {i.aloud && i.lag.out === undefined && i.lag.in === undefined && <p className="help"><b>请戴耳机</b>，不然念出来的声音会混进麦克风</p>}
       {i.on.out && !i.cable && mic === 'none' && <button type="button" className="link" onClick={() => setInstall(true)}>不想共享声音？让对方从麦克风听英文</button>}
-      {i.problem && <p className="help bad" role="status">{i.problem}</p>}
+      {i.problem && <div className="line help bad" role="status"><span className="grow">{i.problem}</span><ReportButton what={i.problem} /></div>}
       {install && <MicModal plugin={mic !== 'none'} cable={i.cable?.mic} onClose={() => setInstall(false)} />}
     </section>
   )
@@ -272,7 +273,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
             {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {review && <div className="line" role="status"><span>{review.text}{review.done > 0 && ` ${Math.round(review.done * 100)}%`}</span><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
-            {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <p className="alert">翻译没有成功：{app.translateProblem}</p>}
+            {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <div className="alert"><p>翻译没有成功：{app.translateProblem}</p><ReportButton what={`翻译没有成功：${app.translateProblem}`} /></div>}
             {asking && <Speakers key={s.lines.length} s={s} onClose={() => { setAsk(false); if (s.web?.confirmed === false) app.mutate(s.id, x => ({ ...x, web: { ...x.web, confirmed: true } })) }} />}
             <div className="text-pane"><Transcript key={s.id} s={s} query={query} hot={hot} jump={jump} onCheck={() => setDialog('check')} /></div>
             <div className="notes-inline"><NotesPanel s={s} onJump={go} onOpen={onOpen} onSettings={() => onSettings('ai')} /></div>

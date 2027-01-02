@@ -1,5 +1,8 @@
 import { createServer, request, type Server } from 'node:http'
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 // @ts-expect-error 没有类型声明的脚本
 import { relay, seconds } from '../../scripts/relay.mjs'
@@ -8,8 +11,9 @@ const seen: { path?: string; auth?: string; body: string }[] = []
 const up = createServer(async (q, r) => { let body = ''; for await (const c of q) body += c; seen.push({ path: q.url, auth: q.headers.authorization, body }); r.setHeader('content-type', 'application/json'); r.end('{"ok":true}') })
 let gate: Server
 let base = ''
+const reports = join(mkdtempSync(join(tmpdir(), 'reports-')), 'in')
 const listen = (s: Server) => new Promise<string>(ok => s.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)))
-beforeAll(async () => { const upstream = await listen(up); gate = relay({ upstream, chat: 'chat-1', asr: 'asr-1', speech: upstream, tts: 'tts-1' }) as Server; base = await listen(gate) })
+beforeAll(async () => { const upstream = await listen(up); gate = relay({ upstream, chat: 'chat-1', asr: 'asr-1', speech: upstream, tts: 'tts-1', reports }) as Server; base = await listen(gate) })
 afterAll(() => { gate.close(); up.close() })
 
 const chat = (body: string, headers: Record<string, string> = {}) => fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
@@ -27,6 +31,23 @@ test('只放行指定的两个模型，不把网页带来的 Key 传下去', asy
 test('同一个字段写两遍，传下去的就是检查过的那个', async () => {
   await chat(String.raw`{"model":"paid","\u006dodel":"chat-1"}`)
   expect(seen.at(-1)?.body).toBe('{"model":"chat-1"}')
+})
+
+test('问题报告存成文件，只有自己能读；空的、太大的、别的网站发的不收', async () => {
+  const put = (body: string, headers: Record<string, string> = {}) => fetch(`${base}/v1/reports`, { method: 'POST', body, headers })
+  const r = await put('喵记问题报告\n说明：没有出纪要')
+  const { id } = await r.json() as { id: string }
+  const files = readdirSync(reports)
+  expect(files).toHaveLength(1)
+  expect(files[0]).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\d-\\d{6}-${id}\\.txt$`))
+  expect(readFileSync(join(reports, files[0]), 'utf8')).toBe('喵记问题报告\n说明：没有出纪要')
+  expect(statSync(join(reports, files[0])).mode & 0o777).toBe(0o600)
+  expect((await put('')).status).toBe(400)
+  expect((await put('x'.repeat(300 << 10))).status).toBe(413)
+  expect((await fetch(`${base}/v1/reports`)).status).toBe(404)
+  const cross = await new Promise(ok => request(`${base}/v1/reports`, { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } }, r => { r.resume(); ok(r.statusCode) }).end('x'))
+  expect(cross).toBe(403)
+  expect(readdirSync(reports)).toHaveLength(1)
 })
 
 test('别的网站不能借用', async () => {

@@ -33,7 +33,7 @@ test('各种窗口大小、深浅色都不溢出', async () => {
   await page.waitForTimeout(300)
   await shot(page, 'ui-phone-side')
   await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
-  for (const p of ['通用', '词库', '声纹', 'AI 服务', '检查声音', '模型和数据', '关于']) {
+  for (const p of ['通用', '词库', '声纹', 'AI 服务', '检查声音', '模型和数据', '报告问题', '关于']) {
     await page.locator('.settings nav').getByRole('button', { name: p }).click()
     await page.waitForTimeout(300)
     for (const [name, width, height] of [SIZES[3], SIZES[1]]) { await page.setViewportSize({ width, height }); await page.waitForTimeout(700); await fits(`${p} ${name}`); expect(await page.locator('.settings nav [aria-current=true]').evaluate(b => { const r = b.getBoundingClientRect(); const n = b.parentElement!.getBoundingClientRect(); return r.left >= n.left && r.right <= n.right }), `${p} ${name}`).toBe(true); await shot(page, `set-${p}-${name}`) }

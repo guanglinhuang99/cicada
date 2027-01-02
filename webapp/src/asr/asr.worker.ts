@@ -6,6 +6,7 @@ import { read } from './modelstore.ts'
 import { openInPieces, openModel, release } from './outside.ts'
 import { FileSession, LiveSession } from './session.ts'
 import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
+import { watchEngine } from '../core/engines.ts'
 import type { AsrEvent, Word } from './types.ts'
 import { PASSAGE, SENTENCE, Vad } from './vad.ts'
 import type { FileParts, Parts } from './xasr.ts'
@@ -31,8 +32,10 @@ export type Reply =
   | { type: 'error'; id?: number; message: string }
   | { type: 'events'; name: string; events: AsrEvent[]; heard: number }
   | { type: 'away'; name: string; away: boolean }
+  | { type: 'memory'; bytes: number }
 
 const post = (m: Reply) => self.postMessage(m)
+watchEngine(bytes => post({ type: 'memory', bytes }))
 const loaded: { live?: Parts; full?: FileParts } = {}
 const live = new Map<string, { s: LiveSession; heard: number }>()
 const far = new Map<string, RemoteLive>()

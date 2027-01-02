@@ -6,6 +6,7 @@ import { server } from '../asr/remote.ts'
 import { Capture, openMic } from '../audio/capture.ts'
 import { displayTitle, type Session } from '../core/models.ts'
 import { chineseName, SPOKEN } from '../core/languages.ts'
+import { log } from '../core/log.ts'
 import { chat, endpoint } from '../core/llm.ts'
 import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, chinese, COMPANY, goodEnglish, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
@@ -15,11 +16,12 @@ import { localTranslation } from '../app/localtranslate.ts'
 import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
 import { Confirm, Icon, IconButton, megabytes, Modal, pick, Row, save, Segmented, Toggle } from './bits.tsx'
+import { ReportPage } from './Report.tsx'
 import { Suggested } from './Suggested.tsx'
 import { Roll, Thumb } from './motion.tsx'
 import { EditTemplate, LearnTemplate } from './Templates.tsx'
 
-export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['about', '关于']]
+export const PAGES: [string, string][] = [['general', '通用'], ['words', '词库'], ['voices', '声纹'], ['ai', 'AI 服务'], ['audio', '检查声音'], ['data', '模型和数据'], ['report', '报告问题'], ['about', '关于']]
 
 function General() {
   const app = useApp()
@@ -198,7 +200,7 @@ function Asr() {
   const go = async () => {
     setTest({ text: '正在连接…' })
     const t = performance.now()
-    try { await server(app.asrServer!).check(); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message }) }
+    try { await server(app.asrServer!).check(); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { log.bad(e, '测试识别'); setTest({ ok: false, text: (e as Error).message }) }
   }
   return <>
     <h3>语音转文字</h3>
@@ -226,7 +228,7 @@ function Ai() {
   const go = async () => {
     setTest({ text: '正在连接…' })
     const t = performance.now()
-    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 60 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { setTest({ ok: false, text: (e as Error).message + (SITE.ai.baseUrl && s.ai.baseUrl !== SITE.ai.baseUrl ? '也可以点「恢复预设」，换回网站自带的接口。' : '') }) }
+    try { await chat(s.ai, 'Reply with only this JSON object: {"ok": true}', 'Reply now.', { json: true, maxTokens: 200, timeout: 60 }); setTest({ ok: true, text: `连接成功，用时 ${((performance.now() - t) / 1000).toFixed(1)} 秒` }) } catch (e) { log.bad(e, '测试 AI 接口'); setTest({ ok: false, text: (e as Error).message + (SITE.ai.baseUrl && s.ai.baseUrl !== SITE.ai.baseUrl ? '也可以点「恢复预设」，换回网站自带的接口。' : '') }) }
   }
   return <>
     <Asr />
@@ -331,14 +333,14 @@ function Data() {
 
 const About = () => { const app = useApp(); return <section className="card about">
   <p><b>喵记（Miuji）</b> {__VERSION__}</p>
-  <p>改自开源的知了（Cicada），感谢原作者。{app.asrServer ? `录音和声纹存在这个浏览器里，转成文字由你设置的识别服务完成` : '录音、转写和声纹都在这个浏览器里完成'}，没有统计和跟踪。</p>
+  <p>改自开源的知了（Cicada），感谢原作者。{app.asrServer ? `录音和声纹存在这个浏览器里，转成文字由你设置的识别服务完成` : '录音、转写和声纹都在这个浏览器里完成'}，没有统计和跟踪。{SITE.report && '出错时，只有你点「报告问题」才会发出报告。'}</p>
   <p>用到的开源组件：</p>
   <ul><li>Cicada：Apache-2.0，© 2026 wquguru</li><li>X-ASR 识别模型：Apache-2.0</li><li>WeSpeaker ResNet34-LM 声纹模型：CC BY 4.0</li><li>pyannote segmentation-3.0、Silero VAD、ONNX Runtime、React：MIT</li><li>Mediabunny：MPL-2.0</li></ul>
   <p><a href="./licenses.txt" target="_blank" rel="noreferrer">许可证全文和源码说明</a></p>
 </section> }
 
 export function Settings({ page, onPage }: { page: string; onPage: (p: string) => void }) {
-  const View = { general: General, words: Words, voices: Voices, ai: Ai, audio: AudioCheck, data: Data, about: About }[page] ?? General
+  const View = { general: General, words: Words, voices: Voices, ai: Ai, audio: AudioCheck, data: Data, report: ReportPage, about: About }[page] ?? General
   const nav = useRef<HTMLElement>(null)
   useEffect(() => { const n = nav.current!; const show = () => { const b = n.querySelector<HTMLElement>('[aria-current=true]'); if (b) n.scrollTo({ left: b.offsetLeft - (n.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }) }; const o = new ResizeObserver(show); o.observe(n); return () => o.disconnect() }, [page])
   return <div className="settings"><nav aria-label="设置" ref={nav}><Thumb />{PAGES.map(([k, n]) => <button type="button" key={k} aria-current={page === k} onClick={() => onPage(k)}>{n}</button>)}</nav><div className="scroll"><div className={`settings-body ${page}`} key={page}><View /></div></div></div>

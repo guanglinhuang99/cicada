@@ -1,3 +1,4 @@
+import { log } from '../core/log.ts'
 import type { App } from './app.ts'
 import { Mouth, type Order } from '../audio/speech.ts'
 import { Spoken, wayOf, type Way, type Ways } from '../core/interpret.ts'
@@ -121,7 +122,7 @@ export class Interpreter {
     try {
       const text = await this.app.interpret(this.id, batch.map(b => b.id), way)
       if (text && this.say(way, id, text, end)) return
-    } catch (e) { this.problem = (e as Error).message }
+    } catch (e) { log.bad(e, '同声传译'); this.problem = (e as Error).message }
     this.next(id)
     this.app.changed()
   }
@@ -134,7 +135,7 @@ export class Interpreter {
   private say(way: Way, id: string, text: string, end: number): boolean {
     if (this.ended || !this.on[way] || (way === 'out' && (!this.route || (this.route === 'page' && this.page !== 'open')))) return false
     const late = this.now() - end
-    if (late > LATE) { this.problem = '翻译太慢，有一句没有念。'; return false }
+    if (late > LATE) { this.problem = '翻译太慢，有一句没有念。'; log.bad(this.problem, '同声传译'); return false }
     const order: Order = { text, lang: way === 'out' ? 'en' : 'zh', tone: this.app.settings.tone, speed: speedFor(late) }
     this.saying.set(id, { way, end, text })
     if (way === 'out' && this.route === 'page') this.post({ type: 'say', id, config: SITE.tts, order })
@@ -155,7 +156,7 @@ export class Interpreter {
     this.saying.delete(id)
     this.spoken.ended(id, this.now())
     this.next(id)
-    if (problem && !this.ended) this.problem = problem
+    if (problem && !this.ended) { log.bad(problem, '朗读'); this.problem = problem }
     this.app.changed()
   }
 
