@@ -248,23 +248,37 @@ export class App {
     this.vocabulary.pack(name, words, t => !own(t) && this.packs.includes(t.category ?? ''))
   }
 
+  // 刷新后，旧页面要过一会儿才放手；等一下，还占着的才是别的标签页正在用
+  private async held(list: Session[]): Promise<Set<string | undefined>> {
+    for (let left = 20; ; left--) {
+      const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
+      if (!left || !list.some(s => held.has(`cicada-${s.id}`) || held.has(`cicada-notes-${s.id}`))) return held
+      await new Promise(ok => setTimeout(ok, 100))
+    }
+  }
+
   private async recover(): Promise<void> {
     const open = [...this.sessions.values()].filter(s => !s.endedAt || s.importing)
     if (!open.length) return
-    const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
-    for (const s of open) {
-      if (held.has(`cicada-${s.id}`)) continue
+    const held = await this.held(open)
+    for (const { id } of open) {
+      if (held.has(`cicada-${id}`)) continue
+      // 等的时候旧页面可能又存了几句，要用最新的
+      const s = await this.db.session(id)
+      if (!s) continue
+      this.sessions.set(id, s)
+      if (s.endedAt && !s.importing) continue
+      if (s.endedAt) { const next: Session = { ...s, importing: undefined }; this.sessions.set(s.id, next); await this.db.putSession(next); continue }
       const chunks = Math.max(await this.db.chunks(s.id, 'mic'), await this.db.chunks(s.id, 'remote'))
       const seconds = Math.max(chunks * 5, (s.lines.at(-1)?.t ?? 0) + 1)
       if (!chunks && !s.lines.length) { await this.db.remove(s.id); this.sessions.delete(s.id); continue }
-      const cut = !!s.importing && !s.endedAt
-      const gaps = s.importing || !s.lines.length ? s.importing && s.lines.length ? s.web?.gaps : undefined : await this.tail(s)
+      const gaps = s.importing || !s.lines.length ? undefined : await this.tail(s)
       const pending: Pending = s.importing || !s.lines.length || gaps?.length ? { step: 'text' } : { step: 'voices' }
-      const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, gaps, heard: undefined, seconds, pending } }
+      const next: Session = { ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, gaps, heard: undefined, seconds, pending } }
       this.sessions.set(s.id, next)
       await this.db.putSession(next)
       this.selected = s.id
-      this.say(cut ? `上次录音没有导完，只留下前 ${Math.max(1, Math.round(seconds / 60))} 分钟。需要完整内容，请重新导入` : s.importing ? '上次导入没有完成，正在接着转写' : '上次会议意外中断，已恢复保存下来的录音和文字', { bad: cut })
+      this.say(s.importing ? `上次录音没有导完，只留下前 ${Math.max(1, Math.round(seconds / 60))} 分钟。需要完整内容，请重新导入` : '上次会议意外中断，已恢复保存下来的录音和文字', { bad: !!s.importing })
     }
   }
 
@@ -281,8 +295,9 @@ export class App {
   }
 
   private async resume(quiet = false): Promise<void> {
-    const held = new Set((await navigator.locks.query()).held?.map(l => l.name))
-    const left = this.list.filter(s => s.web?.pending && (s.hasAudio || s.web.pending.step !== 'text') && !held.has(`cicada-${s.id}`) && !held.has(`cicada-notes-${s.id}`))
+    const waiting = this.list.filter(s => s.web?.pending && (s.hasAudio || s.web.pending.step !== 'text'))
+    const held = await this.held(waiting)
+    const left = waiting.filter(s => !held.has(`cicada-${s.id}`) && !held.has(`cicada-notes-${s.id}`))
     if (left.some(s => s.web?.pending?.step !== 'review') && !quiet && !this.toast) this.say(`正在接着整理上次没整理完的会议记录：${displayTitle(left[0])}${left.length > 1 ? `等 ${left.length} 场` : ''}`)
     for (const s of left) await this.finish(s.id)
   }
@@ -530,10 +545,10 @@ export class App {
         this.fail(e)
       }
       const seconds = samples / 16000
-      this.mutate(id, x => ({ ...x, hasAudio: true, endedAt: iso(new Date(at.getTime() + seconds * 1000)), web: { ...x.web, seconds, pending: { step: 'text' } } }))
+      this.mutate(id, x => ({ ...x, importing: undefined, hasAudio: true, endedAt: iso(new Date(at.getTime() + seconds * 1000)), web: { ...x.web, seconds, pending: { step: 'text' } } }))
       await this.saveNow(id)
       await this.passes(id, signal)
-    }).then(() => { this.mutate(id, x => ({ ...x, importing: undefined })); return this.settle(id) })
+    }).then(() => this.settle(id))
     return id
   }
 

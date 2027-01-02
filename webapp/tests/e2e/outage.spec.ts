@@ -170,6 +170,44 @@ test('导入到一半断线，恢复后接着转，已转的不重来', async ()
   await context.close()
 })
 
+test('会议和导入中途刷新，旧页面还没放手也能接上，不留下没处理完的标记', async () => {
+  needs('meeting-full.wav')
+  const { context, page } = await browser({ mic: 'meeting-full.wav' })
+  const m = await services(context)
+  await open(page)
+  await use(page, m.url)
+  // 另开一页替旧页面占着，打开后过半秒才放手
+  const other = await context.newPage()
+  await other.goto('/licenses.txt')
+  const marks = () => page.evaluate(() => [...(globalThis as unknown as { cicada: { sessions: Map<string, { endedAt?: string; importing?: boolean }> } }).cicada.sessions.values()].map(s => [!!s.endedAt, !!s.importing]))
+  const reload = async () => {
+    const id = await page.evaluate(() => { const a = (globalThis as unknown as { cicada: { live?: { session: { id: string } }; list: { id: string }[] } }).cicada; return a.live?.session.id ?? a.list[0].id })
+    await other.evaluate(id => { void navigator.locks.request(`cicada-${id}`, () => new Promise<void>(ok => { (globalThis as unknown as { free: () => void }).free = ok })) }, id)
+    page.on('dialog', d => void d.accept())
+    const ready = page.waitForEvent('domcontentloaded')
+    await page.reload({ waitUntil: 'commit' })
+    await ready
+    await page.waitForTimeout(500)
+    await other.evaluate(() => (globalThis as unknown as { free: () => void }).free())
+    await expect(page.locator('.shell')).toBeVisible()
+  }
+  await page.getByText('现场会议').click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  await lines(page, 1)
+  await reload()
+  await expect.poll(async () => (await state(page)).notes, { timeout: 60000 }).toBeTruthy()
+  expect(await marks()).toEqual([[true, false]])
+  const [c] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.side-end').getByRole('button', { name: '导入' }).click()])
+  m.cutAt = m.n + 6
+  await c.setFiles(audio('meeting-full.wav'))
+  await expect.poll(() => m.down, { timeout: 60000 }).toBe(true)
+  await reload()
+  m.down = false
+  await expect.poll(() => page.evaluate(() => [...(globalThis as unknown as { cicada: Cicada }).cicada.sessions.values()].filter(s => s.notes).length), { timeout: 120000 }).toBe(2)
+  expect(await marks()).toEqual([[true, false], [true, false]])
+  await context.close()
+})
+
 test('自动备份：会后自动存文字和录音，改了会更新，换浏览器能从文件夹恢复', async () => {
   needs('a1.wav')
   const { context, page } = await browser()
