@@ -34,14 +34,14 @@ import { followed, leftOf, marked, prior, tickable, type Left } from '../core/se
 import { active, COMPANY, key as termKey, mergedTerms, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
-import { readBackup, writeBackup } from '../store/backup.ts'
+import { inOrder, readBackup, writeBackup, type About } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { interpretPrompt, numbered, spokenLines, type Way } from '../core/interpret.ts'
 import { level, platform } from '../audio/capture.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, abroad, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
-import { FolderExport } from './folder.ts'
+import { AutoBackup, FolderExport } from './folder.ts'
 import type { Live } from './live.ts'
 
 export const BASE = new URL(import.meta.env.BASE_URL, location.href).href
@@ -78,6 +78,7 @@ export class App {
   vocabulary = new Vocabulary([])
   fixes = new Fixes(this.vocabulary, () => this.live?.session.web?.context?.words ?? [])
   folder!: FolderExport
+  backup!: AutoBackup
   questions = new Map<string, Question[]>()
   downloads = new Map<string, number>()
   toast?: Toast
@@ -118,12 +119,14 @@ export class App {
       this.profiles = await this.db.profiles()
       for (const s of await this.db.sessions()) this.sessions.set(s.id, s)
       this.folder = await FolderExport.open(this)
+      this.backup = await AutoBackup.open(this)
       await this.recover()
       this.ready = true
       log.note('打开喵记')
       this.suggest()
       this.warmOnClick()
       void this.resume().catch(this.fail)
+      setTimeout(() => this.backup.all(), 8000)
       void models.renew(() => this.ensure([LIVE])).catch(() => {})
       void this.loadPacks(!terms).catch(() => {})
     } catch (e) {
@@ -132,7 +135,7 @@ export class App {
     }
     this.channel.onmessage = ev => void this.reload(ev.data as string)
     addEventListener('pagehide', () => { log.note('离开页面'); this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) })
-    addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else void this.folder?.flush() })
+    addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else { void this.folder?.flush(); void this.backup?.flush() } })
     this.changed()
   }
 
@@ -148,9 +151,10 @@ export class App {
         if (this.vocabulary.terms === now) this.adopt(merged)
         else this.storedTerms = now
       }
-      this.channel.postMessage('*')
+      this.share()
     } catch (e) { this.fail(e) } finally { this.keepingWords = false }
   }
+  private share(): void { this.channel.postMessage('*'); this.backup?.note() }
   private adopt(terms: Term[]): void { this.terms = this.storedTerms = this.vocabulary.terms = terms }
 
   private wordsChanged(): void {
@@ -365,6 +369,7 @@ export class App {
         this.saving = {}
       }
       this.channel.postMessage(SETTINGS)
+      this.backup?.note()
     } catch (e) { this.unsaved = { ...this.saving, ...this.unsaved }; this.fail(e) } finally { this.saving = {}; this.keeping = false }
   }
 
@@ -398,8 +403,10 @@ export class App {
     if (!s) return
     this.suggest()
     try { await this.db.putSession(s); this.channel.postMessage(id) } catch (e) { this.say(`没有保存成功：${(e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够了，请在设置里清理' : (e as Error).message}`, { bad: true }) }
-    if (id !== this.live?.id && !this.jobs.has(id)) this.folder.note(id)
+    if (id !== this.live?.id && !this.jobs.has(id)) this.keepFiles(id)
   }
+
+  private keepFiles(id: string): void { this.folder.note(id); this.backup.note(id) }
 
   setLines(id: string, lines: Line[]): void { this.mutate(id, s => ({ ...s, lines })) }
   updateLine(id: string, lineId: string, f: (l: Line) => Line): void {
@@ -899,7 +906,7 @@ export class App {
     const p = old ? { ...blend(old, v), lastSeenAt: iso(new Date()) } : create(name, v)
     await this.db.putProfile(p)
     this.profiles = [...this.profiles.filter(x => x.id !== p.id), p]
-    this.channel.postMessage('*')
+    this.share()
     this.say(old ? `已给「${p.name}」补充一段声音` : `已记住「${p.name}」的声音，只存在这个浏览器里`)
   }
   async editProfile(id: string, change: Partial<Profile>): Promise<void> {
@@ -908,6 +915,7 @@ export class App {
     const next = { ...p, ...change, updatedAt: iso(new Date()) }
     await this.db.putProfile(next)
     this.profiles = this.profiles.map(x => (x.id === id ? next : x))
+    this.share()
     this.changed()
   }
   async dropProfiles(ids?: string[]): Promise<void> {
@@ -916,7 +924,7 @@ export class App {
     this.profiles = this.profiles.filter(p => !gone.has(p.id))
     const clean = <T extends { id: string }>(m?: Record<string, T>) => { if (!m) return m; const o = Object.fromEntries(Object.entries(m).filter(([, r]) => !gone.has(r.id))); return Object.keys(o).length ? o : undefined }
     for (const s of this.sessions.values()) if (Object.values({ ...s.voiceProfiles, ...s.web?.suggested }).some(r => gone.has(r.id))) this.mutate(s.id, x => ({ ...x, voiceProfiles: clean(x.voiceProfiles), web: { ...x.web, suggested: clean(x.web?.suggested) } }))
-    this.channel.postMessage('*')
+    this.share()
     this.changed()
   }
 
@@ -1074,7 +1082,7 @@ export class App {
     } else this.plan(id)
     if (!this.step(id) && this.asrServer && s.hasAudio && s.lines.length) this.plan(id, { step: 'review' })
     await this.saveNow(id)
-    this.folder.note(id)
+    this.keepFiles(id)
     if (this.step(id) === 'review') await this.review(id)
   }
 
@@ -1407,18 +1415,30 @@ export class App {
     return n
   }
 
-  async backUp(write: (parts: BlobPart[]) => Promise<void> | void, audio: boolean, onDone: (done: number) => void): Promise<number> {
+  about(): About {
     const { ai, asrApi, preset: _, ...rest } = this.settings
-    const settings = { ...rest, micId: '', ai: { ...ai, key: '' }, asrApi: { ...asrApi, key: '' } }
-    for (const id of [...this.saves.keys()]) await this.saveNow(id)
-    return writeBackup(this.db, { settings, vocabulary: this.vocabulary.terms, profiles: this.profiles }, this.list.filter(s => s.endedAt && s.id !== this.live?.id), write, audio, onDone)
+    return { settings: { ...rest, micId: '', ai: { ...ai, key: '' }, asrApi: { ...asrApi, key: '' } }, vocabulary: this.vocabulary.terms, profiles: this.profiles }
   }
 
-  async restoreBackup(file: File, onDone: (done: number) => void = () => {}): Promise<string> {
-    let added = 0
+  async backUp(write: (parts: BlobPart[]) => Promise<void> | void, audio: boolean, onDone: (done: number) => void): Promise<number> {
+    for (const id of [...this.saves.keys()]) await this.saveNow(id)
+    return writeBackup(this.db, this.about(), this.list.filter(s => s.endedAt && s.id !== this.live?.id), write, audio, onDone)
+  }
+
+  async restoreBackup(files: File[], onDone: (done: number) => void = () => {}): Promise<string> {
+    const added = new Set<string>()
+    const list = await inOrder(files.filter(f => /\.miuji$/i.test(f.name)))
+    if (!list.length) throw new Error('这里没有喵记的备份文件。')
+    for (const [i, file] of list.entries()) try { await this.restoreOne(file, added, done => onDone((i + done) / list.length)) } catch (e) { throw list.length > 1 ? new Error(`「${file.name}」没有恢复成功：${(e as Error).message}`) : e }
+    this.suggest()
+    this.changed()
+    return added.size ? `恢复了 ${added.size} 场会议，词库、模板和声纹也已补上` : '备份里的会议这里都有了，词库、模板和声纹已补上'
+  }
+
+  private async restoreOne(file: File, added: Set<string>, onDone: (done: number) => void): Promise<void> {
     await readBackup(this.db, file, {
       session: id => this.get(id),
-      add: s => { added++; this.sessions.set(s.id, s); this.changed() },
+      add: s => { added.add(s.id); this.sessions.set(s.id, s); this.changed() },
       about: async a => {
         const saved = a.settings as Partial<Settings>
         const now = this.settings
@@ -1428,12 +1448,9 @@ export class App {
         this.vocabulary.merge(readTerms(a.vocabulary))
         for (const p of readProfiles(a.profiles)) if (!this.profiles.some(x => x.id === p.id)) await this.db.putProfile(p)
         this.profiles = await this.db.profiles()
-        this.channel.postMessage('*')
+        this.share()
       },
     }, onDone)
-    this.suggest()
-    this.changed()
-    return added ? `恢复了 ${added} 场会议，词库、模板和声纹也已补上` : '备份里的会议这里都有了，词库、模板和声纹已补上'
   }
 
   async importWords(file: File): Promise<void> {

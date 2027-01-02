@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { expect, test } from 'vitest'
 import type { Session } from '../../src/core/models.ts'
-import { readBackup, writeBackup, type About } from '../../src/store/backup.ts'
+import { inOrder, readBackup, writeAbout, writeBackup, writeSound, writeText, type About } from '../../src/store/backup.ts'
 import { Db } from '../../src/store/db.ts'
 
 const session = (id: string, src = '敞口'): Session => ({ id, title: `会议${id}`, renamed: true, startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:10:00Z', hasAudio: true, lines: [{ id: 'a', t: 1, src, speaker: 'them', srcLang: 'zh-CN', dstLang: 'en' }] })
@@ -69,4 +69,24 @@ test('文件残缺时报错，不留下半场会议', async () => {
   expect([...to.have.keys()]).toEqual(['1'])
   expect(await to.db.chunks('2', 'mic')).toBe(0)
   await expect(to.take(new Blob(['随便什么']))).rejects.toThrow('不是喵记的备份')
+})
+
+test('自动备份的文字和录音分开存，打乱顺序也能一起恢复', async () => {
+  await made('b10')
+  const db = await Db.open('b10')
+  const file = async (f: (w: (p: BlobPart[]) => void) => Promise<void>) => { const parts: BlobPart[] = []; await f(p => { parts.push(...p) }); return new Blob(parts) }
+  const [about_, text, sound] = [await file(w => writeAbout(about, w)), await file(w => writeText(db, session('1'), w)), await file(w => writeSound(db, '1', w))]
+  const order = await inOrder([sound, about_, text])
+  expect(order).toEqual([about_, text, sound])
+  const to = await into('b11')
+  for (const f of order) await to.take(f)
+  expect(to.seen).toEqual([about])
+  expect(to.have.get('1')!.hasAudio).toBe(true)
+  expect([...(await to.db.audio('1', 'mic', 0))!]).toEqual([1, 2, 3])
+  for (const f of order) await to.take(f)
+  expect(to.have.size).toBe(1)
+  await to.take(sound)
+  const lone = await into('b12')
+  await lone.take(sound)
+  expect(lone.have.size).toBe(0)
 })

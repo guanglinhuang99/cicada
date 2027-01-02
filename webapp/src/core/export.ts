@@ -43,9 +43,9 @@ export function stem(s: Session, tz?: string): string {
   return `${l.y}-${pad(l.mo)}-${pad(l.d)} ${pad(l.h)}${pad(l.mi)}${safe ? ' ' + safe : ''}`
 }
 
-export function fileName(name: string, taken: (n: string) => boolean): string {
+export function fileName(name: string, taken: (n: string) => boolean, ext = '.md'): string {
   for (let n = 1; ; n++) {
-    const c = n === 1 ? `${name}.md` : `${name} ${n}.md`
+    const c = n === 1 ? `${name}${ext}` : `${name} ${n}${ext}`
     if (!taken(c)) return c
   }
 }

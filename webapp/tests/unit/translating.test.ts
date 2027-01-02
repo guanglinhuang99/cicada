@@ -16,6 +16,7 @@ const start = async (o: { ai?: boolean; live?: boolean; lines?: object[] } = {})
   const { DEFAULTS } = await import('../../src/app/settings.ts')
   const app = new App()
   app.folder = { note: () => {} } as never
+  app.backup = { note: () => {} } as never
   app.db = { set: async () => {}, putSession: async () => {} } as never
   app.settings = { ...DEFAULTS, ai: { ...DEFAULTS.ai, baseUrl: o.ai === false ? '' : 'http://ai.test/v1', key: 'x', model: o.ai === false ? '' : 'm' } }
   const line = (id: string, src: string, more = {}) => ({ id, t: Number(id), speaker: 'them', src, srcLang: 'zh-CN', dstLang: 'en', ...more })

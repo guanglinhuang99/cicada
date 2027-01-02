@@ -12,7 +12,8 @@ import { TEMPLATES, type Template } from '../core/notes.ts'
 import { active, chinese, COMPANY, goodEnglish, own, parseText, writeCsv, writeTerms, writeTxt, type Term } from '../core/vocabulary.ts'
 import { normalized, sum } from '../voice/cluster.ts'
 import { allowAlerts, canAlert, permission } from '../app/alerts.ts'
-import { FolderExport } from '../app/folder.ts'
+import { AutoBackup, FolderExport } from '../app/folder.ts'
+import { stopped } from './Stopped.tsx'
 import { localTranslation } from '../app/localtranslate.ts'
 import { SITE } from '../app/site.ts'
 import { AudioCheck } from './AudioCheck.tsx'
@@ -45,7 +46,7 @@ function General() {
     </section>
     <h3>存到文件夹</h3>
     <section className="card">
-      {FolderExport.supported ? <Row title={app.folder.dir ? app.folder.dir.name : '会议结束后自动存一份 Markdown'} help={app.folder.state === 'ask' ? '浏览器重新打开后，需要再允许一次。' : app.folder.state === 'missing' ? '找不到这个文件夹了，请重新选择。' : app.folder.dir ? '会议有改动时会自动更新文件。' : '也可以选笔记软件（如 Obsidian）的文件夹。'}>
+      {FolderExport.supported ? <Row title={app.folder.dir ? app.folder.dir.name : '会议结束后自动存一份 Markdown'} help={app.folder.dir && app.folder.state !== 'ok' ? stopped(app.folder) : app.folder.dir ? '会议有改动时会自动更新文件。' : '也可以选笔记软件（如 Obsidian）的文件夹。'}>
         {app.folder.state === 'ask' && <button type="button" className="primary" onClick={() => void app.folder.allow().catch(app.fail)}>允许</button>}
         {app.folder.state === 'ok' && <button type="button" onClick={() => app.folder.all()}>以前的会议也存</button>}
         <button type="button" onClick={() => void app.folder.choose().catch(app.fail)}>{app.folder.dir ? '更换' : '选择文件夹'}</button>
@@ -288,9 +289,16 @@ function Backup({ audio }: { audio: number }) {
       return `已备份 ${n} 场会议`
     } catch (e) { await out?.abort().catch(() => {}); throw e }
   })
+  const auto = app.backup
   return <section className="card">
-    <Row title="备份" help="会议、纪要、词库、模板、声纹和设置存成一个文件。不含 API Key。"><Segmented label="备份内容" value={full ? 'full' : 'text'} options={[['full', audio ? `含录音（${megabytes(audio)}）` : '含录音'], ['text', '不含录音']]} onChange={v => setFull(v === 'full')} /><button type="button" className="primary" disabled={!!busy || !!app.live} onClick={() => void make()}>备份</button></Row>
-    <Row title="恢复" help="现有的会议、词库、模板和声纹都会保留，设置会换成备份里的。"><button type="button" disabled={!!busy || !!app.live} onClick={() => pick('.miuji', f => void during('正在恢复', on => app.restoreBackup(f[0], on)))}>选择备份文件</button></Row>
+    {AutoBackup.supported && <Row title="自动备份" help={auto.state === 'off' ? '选一个文件夹，会议整理完就自动存一份，含录音。' : auto.state === 'ok' ? `存到「${auto.dir?.name}」，会议有改动时会自动更新。在喵记里删掉的会议，备份还在。` : stopped(auto)}>
+      {auto.state === 'ask' && <button type="button" className="primary" onClick={() => void auto.allow().catch(app.fail)}>允许</button>}
+      {auto.state === 'failed' && <button type="button" onClick={() => auto.all()}>重试</button>}
+      <button type="button" onClick={() => void auto.choose().catch(app.fail)}>{auto.dir ? '更换文件夹' : '选择文件夹'}</button>
+      {auto.dir && <button type="button" onClick={() => void auto.off()}>关闭</button>}
+    </Row>}
+    <Row title="手动备份" help="会议、纪要、词库、模板、声纹和设置存成一个文件。不含 API Key。"><Segmented label="备份内容" value={full ? 'full' : 'text'} options={[['full', audio ? `含录音（${megabytes(audio)}）` : '含录音'], ['text', '不含录音']]} onChange={v => setFull(v === 'full')} /><button type="button" className="primary" disabled={!!busy || !!app.live} onClick={() => void make()}>备份</button></Row>
+    <Row title="恢复" help="现有的会议、词库、模板和声纹都会保留，设置会换成备份里的。"><button type="button" disabled={!!busy || !!app.live} onClick={() => pick('.miuji', f => void during('正在恢复', on => app.restoreBackup(f, on)), { multiple: true })}>选择备份文件</button><button type="button" disabled={!!busy || !!app.live} onClick={() => pick('', f => void during('正在恢复', on => app.restoreBackup(f, on)), { folder: true })}>选择备份文件夹</button></Row>
     {busy && <div className="line" role="status"><span>{busy.text}</span><progress value={busy.done} max={1} aria-label={busy.text} /></div>}
   </section>
 }

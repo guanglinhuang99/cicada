@@ -48,7 +48,7 @@ export function App() {
     const json = files.filter(f => /\.json$/i.test(f.name))
     if (json.length) { const n = await app.importSessions(json); app.say(n ? `导入了 ${n} 场会议` : '没有新的会议可以导入') }
     const backups = files.filter(f => /\.miuji$/i.test(f.name))
-    for (const f of backups) app.say(await app.restoreBackup(f))
+    if (backups.length) app.say(await app.restoreBackup(backups))
     for (const f of files) if (!json.includes(f) && !backups.includes(f)) { const id = await app.importAudio(f, files.length > 1 ? { context: o.context } : o); then?.(id) }
     setPage(null)
     setSide(false)

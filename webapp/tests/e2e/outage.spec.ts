@@ -1,16 +1,31 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { browser, needs, open, shot } from './kit.ts'
+import { audio, browser, needs, open, shot } from './kit.ts'
 
-// 识别和纪要服务用假的，断线、恢复都由测试控制，不依赖构建时填的地址
-function services(context: BrowserContext) {
-  const m = { down: false, n: 0 }
-  void context.route('**/mock/v1/audio/transcriptions', r => (m.down ? r.abort() : r.fulfill({ json: { text: `这是第${++m.n}段识别出来的文字。`, language: 'zh' } })))
-  void context.route('**/mock/v1/chat/completions', r => r.fulfill({ json: { choices: [{ message: { content: JSON.stringify({ title: '测试会', summary: '会上讨论了几件事情，大家达成一致。', topics: [{ start: 0, title: '讨论事项', summary: '讨论了几件事情', points: [{ text: '第一件事', evidence: ['L1'] }], evidence: ['L1'], fishbone: null }], conclusions: [{ text: '同意方案', evidence: ['L1'] }], todos: [], terms: [] }) } }] } }))
+// 识别和纪要服务是本机起的假服务，断线、恢复都由测试控制。不用 context.route：后台脚本休眠后刚醒时，有的请求会绕过它
+const NOTES = { title: '测试会', summary: '会上讨论了几件事情，大家达成一致。', topics: [{ start: 0, title: '讨论事项', summary: '讨论了几件事情', points: [{ text: '第一件事', evidence: ['L1'] }], evidence: ['L1'], fishbone: null }], conclusions: [{ text: '同意方案', evidence: ['L1'] }], todos: [], terms: [] }
+async function services(context: BrowserContext) {
+  const m = { down: false, n: 0, cutAt: 0, url: '' }
+  const server = createServer((q, r) => {
+    r.setHeader('access-control-allow-origin', '*')
+    r.setHeader('access-control-allow-headers', '*')
+    if (q.method === 'OPTIONS') { r.end(); return }
+    q.resume().on('end', () => {
+      r.setHeader('content-type', 'application/json')
+      if (q.url!.endsWith('/chat/completions')) r.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(NOTES) } }] }))
+      else if (m.down) q.socket.destroy()
+      else { if (++m.n === m.cutAt) m.down = true; r.end(JSON.stringify({ text: `这是第${m.n}段识别出来的文字。`, language: 'zh' })) }
+    })
+  })
+  await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
+  m.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  context.on('close', () => { server.closeAllConnections(); server.close() })
   return m
 }
 interface Cicada { live?: { session: S; time: number; away?: string; model: string; stalled: boolean; capture: { ctx: AudioContext } }; sessions: Map<string, S>; jobs: Map<string, unknown>; settings: Record<string, unknown>; set: (x: object) => void; vocabulary: { add: (x: object[]) => void; find: (w: string) => unknown } }
 interface S { lines: { t: number }[]; web?: { gaps?: unknown[]; pending?: { step: string } }; notes?: { summary: string } }
-const use = (page: Page) => page.evaluate(() => { const at = { baseUrl: `${location.origin}/mock/v1`, key: 'k', model: 'm' }; (globalThis as unknown as { cicada: Cicada }).cicada.set({ engine: 'server', asrApi: at, ai: at }) })
+const use = (page: Page, url: string) => page.evaluate(baseUrl => { const at = { baseUrl, key: 'k', model: 'm' }; (globalThis as unknown as { cicada: Cicada }).cicada.set({ engine: 'server', asrApi: at, ai: at }) }, url)
 const state = (page: Page) => page.evaluate(() => {
   const a = (globalThis as unknown as { cicada: Cicada }).cicada
   const s = a.live?.session ?? [...a.sessions.values()][0]
@@ -19,9 +34,9 @@ const state = (page: Page) => page.evaluate(() => {
 async function meeting(down = false) {
   needs('meeting-full.wav')
   const { context, page } = await browser({ mic: 'meeting-full.wav' })
-  const m = services(context)
+  const m = await services(context)
   await open(page)
-  await use(page)
+  await use(page, m.url)
   m.down = down
   await page.getByText('现场会议').click()
   await page.getByRole('button', { name: '开始听' }).click()
@@ -127,6 +142,90 @@ test('“开始听”打开就看得见', async () => {
   for (const [width, height] of [[1366, 650], [1440, 780], [1920, 950], [390, 750]]) {
     await page.setViewportSize({ width, height })
     await expect(page.getByRole('button', { name: '开始听' })).toBeInViewport({ ratio: 1 })
+  }
+  await context.close()
+})
+
+test('导入到一半断线，恢复后接着转，已转的不重来', async () => {
+  needs('meeting-full.wav')
+  const { context, page } = await browser()
+  const m = await services(context)
+  await open(page)
+  await use(page, m.url)
+  m.cutAt = 6
+  const [c] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.side-end').getByRole('button', { name: '导入' }).click()])
+  await c.setFiles(audio('meeting-full.wav'))
+  await expect.poll(async () => (await state(page)).at.length, { timeout: 60000 }).toBeGreaterThan(0)
+  await expect.poll(() => m.down, { timeout: 60000 }).toBe(true)
+  const had = (await state(page)).at
+  await page.reload()
+  await expect(page.locator('.shell')).toBeVisible()
+  expect((await state(page)).at).toEqual(had)
+  m.down = false
+  await expect.poll(async () => (await state(page)).notes, { timeout: 120000 }).toBeTruthy()
+  const now = await state(page)
+  expect(now.gaps).toBe(0)
+  expect(now.at.slice(0, had.length)).toEqual(had)
+  expect(now.at.length).toBeGreaterThan(had.length + 2)
+  await context.close()
+})
+
+test('自动备份：会后自动存文字和录音，改了会更新，换浏览器能从文件夹恢复', async () => {
+  needs('a1.wav')
+  const { context, page } = await browser()
+  const m = await services(context)
+  await page.addInitScript(() => { (globalThis as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('备份', { create: true }) })
+  await open(page)
+  await use(page, m.url)
+  await page.locator('.side-end').getByRole('button', { name: '设置' }).click()
+  await page.locator('.settings nav').getByRole('button', { name: '模型和数据' }).click()
+  await page.locator('.settings').getByRole('button', { name: '选择文件夹', exact: true }).click()
+  await expect(page.getByText('存到「备份」')).toBeVisible()
+  await shot(page, 'auto-backup')
+  const files = () => page.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('备份'); const out: [string, number, number][] = []; for await (const [n, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) { const f = await h.getFile().catch(() => undefined); if (f) out.push([n, f.size, f.lastModified]) } return out.sort() })
+  const [c] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.side-end').getByRole('button', { name: '导入' }).click()])
+  await c.setFiles(audio('a1.wav'))
+  await expect.poll(async () => (await files()).length, { timeout: 90000 }).toBe(3)
+  const sound = (await files()).find(f => f[0].startsWith('录音'))!
+  expect(sound[1]).toBeGreaterThan(50000)
+  await page.locator('h1 button').click()
+  await page.getByLabel('会议标题').fill('改过的名字')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await files()).map(f => f[0]).join(), { timeout: 40000 }).toMatch(/改过的名字\.miuji/)
+  const after = await files()
+  expect(after.length).toBe(3)
+  expect(after.find(f => f[0].startsWith('录音'))).toEqual(sound)
+  const said = await page.evaluate(async () => {
+    const a = (globalThis as unknown as { cicada: Cicada & { list: { id: string }[]; remove: (id: string) => Promise<void>; restoreBackup: (f: File[]) => Promise<string>; db: { chunks: (id: string, t: string) => Promise<number> } } }).cicada
+    const { id } = a.list[0]
+    await a.remove(id)
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('备份')
+    const all: File[] = []
+    for await (const h of (d as unknown as { values(): AsyncIterable<FileSystemFileHandle> }).values()) all.push(await h.getFile())
+    return [await a.restoreBackup(all), a.list.length, await a.db.chunks(id, 'remote') > 0]
+  })
+  expect(said).toEqual([expect.stringContaining('恢复了 1 场会议'), 1, true])
+  await context.close()
+})
+
+test('自动备份停了、服务连不上、开始失败，打开喵记就看得见，不会被“开始听”挡住', async () => {
+  const { context, page } = await browser()
+  await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('', 'NotAllowedError')) })
+  await open(page)
+  await page.getByText('现场会议').click()
+  await page.getByRole('button', { name: '开始听' }).click()
+  await expect(page.locator('.alert')).toBeVisible()
+  await page.evaluate(() => { const a = (globalThis as unknown as { cicada: { backup: { state: string }; down: string[]; changed: () => void } }).cicada; a.backup.state = 'ask'; a.down = ['notes']; a.changed() })
+  await expect(page.getByRole('button', { name: '允许', exact: true })).toBeVisible()
+  for (const [width, height] of [[1366, 650], [1440, 780], [390, 750]]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => { for (const e of document.querySelectorAll('*')) e.scrollTop = 0 })
+    await page.waitForTimeout(800)
+    for (const t of [page.getByText('自动备份停了'), page.getByText('现在连不上'), page.locator('.alert p')]) {
+      await expect(t).toBeInViewport({ ratio: 1 })
+      expect(await t.evaluate(e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })).toBe(true)
+    }
+    await shot(page, `notices-${width}`)
   }
   await context.close()
 })

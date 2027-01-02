@@ -80,7 +80,7 @@ test('全屏字幕、字幕小窗、自动存到文件夹', async () => {
   await expect(page.getByText('会议有改动时会自动更新文件')).toBeVisible()
   await page.getByRole('button', { name: '新建会议' }).click()
   await importAudio(page, audio('a1.wav'))
-  const files = () => page.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('会议'); const out: Record<string, string> = {}; for await (const [n, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) out[n] = await (await h.getFile()).text(); return out })
+  const files = () => page.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('会议'); const out: Record<string, string> = {}; for await (const [n, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) { const s = await h.getFile().then(f => f.text()).catch(() => undefined); if (s !== undefined) out[n] = s } return out })
   await expect.poll(async () => Object.keys(await files()).length, { timeout: 15000 }).toBe(1)
   const [[name, body]] = Object.entries(await files())
   expect(name).toMatch(/^\d{4}-\d{2}-\d{2}.*\.md$/)
