@@ -118,6 +118,7 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
   return (
     <div className="start">
       <Hero title={['今天开', '什么会？']}>{can.share && <Segmented label="会议方式" value={mode} options={[['online', '线上会议'], ['room', '现场会议']]} onChange={v => app.set({ room: v === 'room' })} />}</Hero>
+      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}<ReportButton what={`连不上 ${app.down.join('、')}`} /></div>}
       {mode === 'online' && <>
         <div className="tiles sources" role="radiogroup" aria-label="对方的声音">{SOURCES.map(([v, icon, name, help]) => (
           <button type="button" role="radio" aria-checked={remote === v} className="tile" key={v} onClick={() => app.set({ remote: v })}><span className="badge"><Icon name={icon} size={19} /></span><b>{name}</b><small>{help}</small></button>
@@ -164,15 +165,14 @@ export function Start({ onAudioCheck, onImport, papers, onPapers }: Props) {
         </div>
         {found.length > 0 && <div className="field"><span>从上面找到的词</span><div className="chips">{found.map(w => <span className="chip add" key={w}><button type="button" onClick={() => add([w])}>＋ {w}</button><button type="button" aria-label={`不要 ${w}`} onClick={() => setSkipped([...skipped, w])}><Icon name="close" size={11} /></button></span>)}<button type="button" className="link" onClick={() => add(found)}>全部加入</button></div></div>}
       </section>}
-      {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
-      {app.down.length > 0 && <div className="notice down" role="status"><p>{app.down.length > 1 ? '识别和写纪要的服务' : app.down[0] === 'asr' ? '识别服务' : '写纪要的服务'}现在连不上。{app.down.includes('asr') ? '可以照常录音，恢复后会补上文字。' + (s.spoken ? '' : '也可以改用本机识别。') : '可以照常开会，恢复后会自动写纪要。'}</p>{app.down.includes('asr') && !s.spoken && <button type="button" onClick={() => app.set({ engine: 'local' })}>改用本机识别</button>}<ReportButton what={`连不上 ${app.down.join('、')}`} /></div>}
       <div className="go">
+        {problem && <div className="alert" role="alert"><p>{problem}</p><ReportButton what={problem} /></div>}
+        {!can.mic && <p className="alert">{can.secure ? '这个浏览器不能录音，请用新版 Chrome 或 Edge。' : '当前网址不能录音，请换用 https:// 开头的网址打开。'}</p>}
         <button type="button" className="listen" onClick={() => void begin()} disabled={busy || !can.mic}><Icon name="mic" size={20} />{busy ? '正在打开…' : '开始听'}</button>
         <button type="button" className="link" onClick={onAudioCheck}>检查声音</button>
         <button type="button" className="link" onClick={() => onImport({ context: context(), title }, later())}>导入录音</button>
         {!app.sessions.size && <button type="button" className="link" onClick={() => void fetch('./sample.m4a').then(r => r.blob()).then(b => app.importAudio(new File([b], '示例会议.m4a', { type: 'audio/mp4', lastModified: Date.now() }), {})).catch(app.fail)}>听一段英文示例</button>}
       </div>
-      {!can.mic && <p className="alert">{can.secure ? '这个浏览器不能录音，请用新版 Chrome 或 Edge。' : '当前网址不能录音，请换用 https:// 开头的网址打开。'}</p>}
       {toLoad > 0 && !app.asrServer && <p className="hint">第一次使用需要下载识别模型（约 {megabytes(toLoad)}），之后不用联网。下载时也可以先开始，录音不会漏。</p>}
       <p className="hint">{app.asrServer ? `录音会传给你设置的识别服务转成文字。${app.ai ? '文字会发给你设置的 AI 接口。' : ''}` : app.ai ? '录音和声纹只存在这个浏览器里，文字会发给你设置的 AI 接口。' : '录音、文字和声纹只存在这个浏览器里。'}录音前请告诉参会的人。</p>
     </div>
