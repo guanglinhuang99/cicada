@@ -28,7 +28,7 @@ export function Speakers({ s, onClose }: { s: Session; onClose: () => void }) {
   const hear = (q: Quote) => { if (player.playing && playing === q.id) { player.toggle(s.id); return } setPlaying(q.id); const w = words[q.id]; const end = s.lines.find(l => l.t > q.t)?.t ?? q.t + 8; void player.play(s.id, w?.[0]?.start ?? q.t, w?.at(-1)?.end ?? end) }
   const save = async () => { setBusy(true); try { await app.confirmVoices(s.id, people.map(p => ({ voice: p.voice, name: name(p), keep: !!keep[p.voice] }))); onClose() } catch (e) { app.fail(e) } finally { setBusy(false) } }
   return <form className="speakers" aria-label="确认说话人" onSubmit={e => { e.preventDefault(); void save() }}>
-    <h3>{s.lines.some(l => l.speaker === 'me') ? '除你以外，有' : '一共'} {people.length} 个人说话，请确认是谁</h3>
+    <h3>{s.lines.some(l => l.speaker === 'me') ? '除你以外，识别到' : '识别到'} {people.length} 个人说话，请确认是谁</h3>
     {people.map(p => {
       const on = player.playing && player.id === s.id && playing === p.voice
       const from = p.from && name(p) === p.name ? FROM[p.from] : ''

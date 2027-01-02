@@ -574,7 +574,7 @@ export class App {
     this.selected = id
     await this.db.putSession(s)
     this.changed()
-    this.say(`从文字稿导入了 ${lines.length} 句话`)
+    this.say(`已导入文字稿，共 ${lines.length} 句话`)
     if (s.web!.pending) void this.settle(id).catch(this.fail)
     return id
   }
@@ -1460,9 +1460,9 @@ export class App {
     for (const f of files) {
       const dir = (f.webkitRelativePath || f.name).split('/').slice(0, -1).join('/')
       const g = groups.get(dir) ?? {}
-      if (/\.json$/i.test(f.name) && (!g.json || f.name === 'session.json')) {
-        if (g.json && f.name !== 'session.json') groups.set(dir + '/' + f.name, { json: f })
-        else g.json = f
+      if (/\.json$/i.test(f.name)) {
+        if (!g.json) g.json = f
+        else if (f.name === 'session.json') { groups.set(`${dir}/${g.json.name}`, { json: g.json }); g.json = f } else groups.set(`${dir}/${f.name}`, { json: f })
       } else if (/^(system|audio|recording)\.(m4a|wav|ogg|mp3|webm)$/i.test(f.name)) g.audio = f
       groups.set(dir, g)
     }
