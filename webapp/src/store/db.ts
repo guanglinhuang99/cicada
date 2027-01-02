@@ -60,6 +60,16 @@ export class Db {
   get<T>(key: string): Promise<T | undefined> { return wrap(this.store('kv').get(key)) }
   set(key: string, value: unknown): Promise<void> { return this.put('kv', value, key) }
 
+  // 读和写在同一次操作里，几个标签页同时改也不会互相冲掉
+  async change<T>(key: string, f: (old?: T) => T): Promise<T> {
+    const s = this.store('kv', 'readwrite')
+    let next!: T
+    const r = s.get(key)
+    r.onsuccess = () => { next = f(r.result as T | undefined); s.put(next, key) }
+    await over(s.transaction)
+    return next
+  }
+
   profiles(): Promise<Profile[]> { return wrap(this.store('profiles').getAll()) }
   putProfile(p: Profile): Promise<void> { return this.put('profiles', p) }
   async dropProfiles(ids?: string[]): Promise<void> {

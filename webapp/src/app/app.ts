@@ -30,7 +30,7 @@ import { keysOf, lost, suggest, type Suggestion } from '../core/suggest.ts'
 import { carry } from '../core/todos.ts'
 import { answer, type Past, type Ref } from '../core/ask.ts'
 import { followed, leftOf, marked, prior, tickable, type Left } from '../core/series.ts'
-import { active, COMPANY, key as termKey, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
+import { active, COMPANY, key as termKey, mergedTerms, oldSample, own, parseFile, parseText, readTerms, Vocabulary, type Term } from '../core/vocabulary.ts'
 import { blend, create, match, readProfiles, type Profile } from '../core/profiles.ts'
 import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
@@ -50,6 +50,7 @@ export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
 
 const EDGE = 0.3
+const SETTINGS = 'settings'
 const LAST = /上次|上期|上一次|前次|前期会议|督办/
 
 const rank = (t: Term): number => (own(t) ? 0 : t.category === COMPANY ? 1 : 2)
@@ -108,8 +109,8 @@ export class App {
       this.db = await Db.open()
       this.settings = restore(await this.db.get<Partial<Settings>>('settings'))
       const terms = await this.db.get<Term[]>('vocabulary')
-      this.terms = this.vocabulary.terms = terms ?? []
-      this.vocabulary.onChange = () => { this.wordsChanged(); void this.db.set('vocabulary', this.vocabulary.terms); this.live?.words(); this.changed() }
+      this.terms = this.storedTerms = this.vocabulary.terms = terms ?? []
+      this.vocabulary.onChange = () => { this.wordsChanged(); void this.keepWords(); this.live?.words(); this.changed() }
       this.profiles = await this.db.profiles()
       for (const s of await this.db.sessions()) this.sessions.set(s.id, s)
       this.folder = await FolderExport.open(this)
@@ -130,6 +131,23 @@ export class App {
     addEventListener('visibilitychange', () => { if (document.hidden) { this.live?.flush(); for (const id of [...this.saves.keys()]) void this.saveNow(id) } else void this.folder?.flush() })
     this.changed()
   }
+
+  private storedTerms: Term[] = []
+  private keepingWords = false
+  private async keepWords(): Promise<void> {
+    if (this.keepingWords) return
+    this.keepingWords = true
+    try {
+      while (this.vocabulary.terms !== this.storedTerms) {
+        const now = this.vocabulary.terms
+        const merged = await this.db.change<Term[]>('vocabulary', saved => mergedTerms(saved ?? this.storedTerms, this.storedTerms, now))
+        if (this.vocabulary.terms === now) this.adopt(merged)
+        else this.storedTerms = now
+      }
+      this.channel.postMessage('*')
+    } catch (e) { this.fail(e) } finally { this.keepingWords = false }
+  }
+  private adopt(terms: Term[]): void { this.terms = this.storedTerms = this.vocabulary.terms = terms }
 
   private wordsChanged(): void {
     const { terms } = this.vocabulary
@@ -275,7 +293,22 @@ export class App {
 
   private async reload(id: string): Promise<void> {
     if (this.live?.id === id || this.saves.has(id)) return
-    if (id === '*') { this.profiles = await this.db.profiles(); this.terms = this.vocabulary.terms = await this.db.get<Term[]>('vocabulary') ?? this.vocabulary.terms; this.suggest(); this.changed(); return }
+    if (id === SETTINGS) {
+      const saved = restore(await this.db.get<Partial<Settings>>('settings'))
+      this.settings = { ...saved, ...this.saving, ...this.unsaved }
+      this.live?.words()
+      void this.live?.swap()
+      this.show()
+      return
+    }
+    if (id === '*') {
+      this.profiles = await this.db.profiles()
+      const terms = await this.db.get<Term[]>('vocabulary')
+      if (terms && !this.keepingWords && this.vocabulary.terms === this.storedTerms) { this.adopt(terms); this.live?.words() }
+      this.suggest()
+      this.changed()
+      return
+    }
     const s = await this.db.session(id)
     if (s) this.sessions.set(id, s)
     else this.sessions.delete(id)
@@ -301,15 +334,26 @@ export class App {
   }
 
   private keeping = false
+  private saving: Partial<Settings> = {}
+  private unsaved: Partial<Settings> = {}
   private swapping?: ReturnType<typeof setTimeout>
   private async keep(): Promise<void> {
     if (this.keeping) return
     this.keeping = true
-    try { for (let last; last !== this.settings;) { last = this.settings; await this.db.set('settings', last) } } catch (e) { this.fail(e) } finally { this.keeping = false }
+    try {
+      while (Object.keys(this.unsaved).length) {
+        this.saving = this.unsaved
+        this.unsaved = {}
+        await this.db.change<Partial<Settings>>('settings', old => ({ ...(old ? restore(old) : this.settings), ...this.saving }))
+        this.saving = {}
+      }
+      this.channel.postMessage(SETTINGS)
+    } catch (e) { this.unsaved = { ...this.saving, ...this.unsaved }; this.fail(e) } finally { this.saving = {}; this.keeping = false }
   }
 
   set(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change }
+    this.unsaved = { ...this.unsaved, ...change }
     void this.keep()
     if ('bias' in change || 'boost' in change) this.live?.words()
     if ('engine' in change) void this.live?.swap()

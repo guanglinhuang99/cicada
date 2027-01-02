@@ -20,6 +20,19 @@ export function learnable(heard: string, word: string): [string, string] | undef
   return [h, w]
 }
 
+// 另一个标签页也改过词库时，只把这边加的、改的、删的合进去
+export function mergedTerms(saved: Term[], before: Term[], now: Term[]): Term[] {
+  if (JSON.stringify(saved) === JSON.stringify(before)) return now
+  const was = new Map(before.map(t => [key(t.word), t]))
+  const is = new Map(now.map(t => [key(t.word), t]))
+  const changed = (k: string) => is.has(k) && JSON.stringify(is.get(k)) !== JSON.stringify(was.get(k))
+  const there = new Set(saved.map(t => key(t.word)))
+  return [
+    ...saved.filter(t => { const k = key(t.word); return is.has(k) || !was.has(k) }).map(t => { const k = key(t.word); return changed(k) ? is.get(k)! : t }),
+    ...now.filter(t => { const k = key(t.word); return !there.has(k) && changed(k) }),
+  ]
+}
+
 export const readTerms = (v: unknown): Term[] => objs(v).flatMap(o => {
   const word = str(o.word)?.trim()
   return word ? [{ word, english: o.english === '' || (typeof o.english === 'string' && goodEnglish(o.english)) ? o.english : undefined, heard: strs(o.heard), source: str(o.source) ?? 'user', fixes: num(o.fixes) ?? 0, used: str(o.used), category: str(o.category), enabled: bool(o.enabled) }] : []
