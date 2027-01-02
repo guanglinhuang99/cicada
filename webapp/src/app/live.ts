@@ -9,6 +9,7 @@ import { aside, ownLevel, said, type Said } from '../audio/level.ts'
 import { Recorder } from '../audio/record.ts'
 import { Interpreter } from './interpreter.ts'
 import { AUTO, chineseName, foreign } from '../core/languages.ts'
+import { addGap } from '../core/gaps.ts'
 import { isEcho, type Heard } from '../core/echo.ts'
 import type { Way } from '../core/interpret.ts'
 import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
@@ -28,15 +29,17 @@ const HISTORY = 90
 const EARLY = 7500
 const REPLAY = 30
 const TRACKS: Track[] = ['mic', 'remote']
+const STILL = 3
+const STUCK = 6
+const full = (e: unknown): boolean => (e as Error).name === 'QuotaExceededError'
 
-interface Lane { builder: LineBuilder; partial: string; tail: Word[]; draft: Draft; at: number; open: boolean; batch: Float32Array[]; level: number; peak: number; heardAt: number; muted: boolean; recorder: Recorder }
+interface Lane { builder: LineBuilder; partial: string; tail: Word[]; draft: Draft; at: number; open: boolean; batch: Float32Array[]; level: number; peak: number; heardAt: number; settled: number; muted: boolean; recorder: Recorder }
 
 export class Live {
   id: string
   samples = 0
   paused = false
   stopping = false
-  notice?: { text: string; kind: 'share' | 'mic' | 'info' }
   model: 'loading' | 'ready' | 'failed' = 'loading'
   modelProblem?: string
   lost = new Set<Track>()
@@ -64,6 +67,10 @@ export class Live {
   private wake?: WakeLockSentinel
   private dirty = false
   private began = Date.now()
+  private still = 0
+  private blockAt = Date.now()
+  private renewing = false
+  private unwritten?: unknown
 
   private constructor(app: App, capture: Capture, s: Session, o: StartOptions) {
     this.app = app
@@ -72,7 +79,7 @@ export class Live {
     this.source = o.remote
     this.interpreter = new Interpreter(app, s.id, () => this.time, () => this.retune(), () => this.capture.stream('mic'))
     this.echo = app.settings.echo && !s.room
-    const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
+    const lane = (t: Track): Lane => ({ builder: new LineBuilder(), partial: '', tail: [], draft: new Draft(0), at: 0, open: false, batch: [], level: 0, peak: 0, heardAt: -1, settled: 0, muted: false, recorder: new Recorder(app.db, s.id, t, this.storageFailed) })
     this.lanes = { mic: lane('mic'), remote: lane('remote') }
     this.connect()
   }
@@ -131,7 +138,12 @@ export class Live {
 
   private mine(t: Track): boolean { return t === 'mic' && this.app.onlyMe(this.session) }
 
-  private storageFailed = (e: unknown): void => { this.app.say((e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够，录音没有存下来。请尽快结束会议并清理空间。' : `录音没有存下来：${(e as Error).message}`, { bad: true }) }
+  private storageFailed = (e: unknown): void => { log.bad(e, '录音没有存下来'); this.app.changed() }
+  get unsaved(): string | undefined {
+    const e = TRACKS.map(t => this.lanes[t].recorder.broken).find(x => x) ?? this.unwritten
+    if (!e) return undefined
+    return full(e) ? '浏览器存储空间不够，现在的录音和文字存不下来。请尽快结束会议并清理空间。' : `录音和文字没有存下来：${(e as Error).message}`
+  }
 
   static async start(app: App, o: StartOptions): Promise<Live> {
     if (app.live) throw new Error('已经有一场会议在进行')
@@ -164,9 +176,11 @@ export class Live {
     live.micLabel = describe(mic)?.label ?? ''
     if (app.canInterpret && !o.room) void live.interpreter.look().catch(() => {})
     live.remoteLabel = describe(remote)?.label ?? ''
-    capture.onBlock = b => live.block(b.mic, b.remote)
-    capture.onEnded = t => live.ended(t)
-    await app.db.putSession(s)
+    live.wire()
+    try { await app.db.putSession(s) } catch (e) {
+      await live.abandon()
+      throw full(e) ? new Error('浏览器存储空间不够，会议没有开始。请先到「设置」里清理空间。') : e
+    }
     live.ticker = setInterval(() => live.tick(), 1000)
     void live.keepAwake()
     document.addEventListener('visibilitychange', live.keepAwake)
@@ -177,10 +191,29 @@ export class Live {
     return live
   }
 
+  private wire(): void {
+    this.capture.onBlock = b => this.block(b.mic, b.remote)
+    this.capture.onEnded = t => this.ended(t)
+  }
+
+  private async abandon(): Promise<void> {
+    this.stopping = true
+    await this.capture.stop()
+    this.interpreter.stop()
+    this.asr.stop()
+    this.release?.()
+    this.app.live = undefined
+    this.app.sessions.delete(this.id)
+    this.app.selected = null
+    await this.app.db.remove(this.id).catch(() => {})
+    this.app.changed()
+  }
+
   get session(): Session { return this.app.get(this.id)! }
   get time(): number { return this.samples / RATE }
   get behind(): number { return this.model === 'ready' ? this.asr.behind() : this.early.length * 0.04 }
-  get away(): boolean { return this.asr.away }
+  get away(): string | undefined { return this.model === 'ready' ? this.asr.away : undefined }
+  get stalled(): boolean { return !this.paused && !this.stopping && this.still >= STILL }
   get server(): boolean { return !!this.asr.server }
   lane(t: Track): Lane { return this.lanes[t] }
   has(t: Track): boolean { return !!this.capture.stream(t) }
@@ -238,15 +271,14 @@ export class Live {
     while (!this.stopping && !this.paused && this.time - from < 10 && this.time - Math.max(...TRACKS.map(t => this.lanes[t].heardAt)) < 0.4) await new Promise(ok => setTimeout(ok, 100))
   }
 
-  private async drain(): Promise<boolean> {
-    let whole = true
+  private async drain(): Promise<void> {
     for (const t of TRACKS) if (this.lanes[t].open) {
       this.send(t)
-      await this.asr.close(t).catch(() => { whole = false })
+      const until = this.time
+      await this.asr.close(t).then(() => { this.lanes[t].settled = until }, () => {})
       this.pieces(t, this.lanes[t].builder.flush())
       this.lanes[t].partial = ''
     }
-    return whole
   }
 
   retryModel(): void {
@@ -265,6 +297,9 @@ export class Live {
   }
   private open(t: Track, offset: number): void {
     const l = this.lanes[t]
+    this.pieces(t, l.builder.flush())
+    this.gap(t, l.settled, offset)
+    l.settled = offset
     l.open = true
     l.batch = []
     l.builder = new LineBuilder()
@@ -273,6 +308,11 @@ export class Live {
     this.asr.open(t, this.phrases(), this.app.settings.boost, offset, this.mine(t), this.session.web?.language)
     this.brisk()
     this.openDraft(t, offset)
+  }
+
+  private gap(track: Track, from: number, to: number): void {
+    const gaps = addGap(this.session.web?.gaps, { track, from, to })
+    if (gaps !== this.session.web?.gaps && gaps.length) this.app.mutate(this.id, s => ({ ...s, web: { ...s.web, gaps } }))
   }
 
   private brisk(): void { this.asr.speak(this.session.web?.language ?? '', this.interpreter.active) }
@@ -289,6 +329,10 @@ export class Live {
 
   private block(mic: Float32Array, remote: Float32Array): void {
     const now = this.time
+    const away = (Date.now() - this.blockAt) / 1000
+    this.still = 0
+    this.blockAt = Date.now()
+    if (away > 10 && !this.paused && !this.stopping) this.app.say(`录音停了 ${away < 90 ? `${Math.round(away)} 秒` : `${Math.round(away / 60)} 分钟`}，已经接着录。停住的那段没有录到，多半是电脑睡眠了。`, { bad: true })
     for (const [t, pcm] of [['mic', mic], ['remote', remote]] as const) {
       const l = this.lanes[t]
       const v = level(pcm)
@@ -302,7 +346,7 @@ export class Live {
     this.history.push({ t: now, mic, remote })
     if (this.history.length > HISTORY * 25) this.history.shift()
     if (this.model === 'ready') this.feed(mic, remote)
-    else { this.early.push({ t: now, mic, remote }); if (this.model === 'failed' && this.early.length > EARLY) this.early.shift() }
+    else { this.early.push({ t: now, mic, remote }); if (this.early.length > EARLY) this.early.shift() }
   }
 
   private feed(mic: Float32Array, remote: Float32Array): void {
@@ -329,10 +373,11 @@ export class Live {
     const l = this.lanes[t]
     let touched = false
     for (const e of events) {
+      if (e.type === 'missed') { l.tail = []; l.draft.settle(e.to); this.gap(t, Math.max(0, e.from), e.to); l.settled = Math.max(l.settled, e.to); touched = true; continue }
       // 会议一开始就说的第一个字可能算到开始之前，那样量不出音量，旁边人的话就去不掉
       if (e.type !== 'eou') e.words = e.words.map(w => ({ ...w, start: Math.max(0, w.start), end: Math.max(0, w.end) }))
       if (e.type !== 'eou' && e.words.length) l.heardAt = Math.max(l.heardAt, e.words.at(-1)!.end)
-      if (e.type === 'commit') { l.tail = []; l.draft.settle(e.until ?? 0); this.pieces(t, l.builder.push(e.words)) }
+      if (e.type === 'commit') { l.tail = []; l.draft.settle(e.until ?? 0); l.settled = Math.max(l.settled, e.until ?? e.words.at(-1)?.end ?? 0); this.pieces(t, l.builder.push(e.words)) }
       else if (e.type === 'partial') l.tail = e.words
       else if (e.type === 'eou') this.pieces(t, l.builder.flush())
       touched = true
@@ -465,20 +510,47 @@ export class Live {
 
   private tick(): void {
     if (this.stopping) return
+    this.still++
+    if (this.still >= STILL) this.revive()
     this.app.changed()
-    if (this.dirty && Math.floor(this.time) % 5 === 0) this.saveWords()
+    if (Math.floor(this.time) % 5 === 0) {
+      if (this.dirty) this.saveWords()
+      // 网页意外关闭后，只补这之后的
+      const heard = { mic: this.lanes.mic.settled, remote: this.lanes.remote.settled }
+      const was = this.session.web?.heard
+      if (heard.mic !== (was?.mic ?? 0) || heard.remote !== (was?.remote ?? 0)) this.app.mutate(this.id, s => ({ ...s, web: { ...s.web, heard } }))
+    }
     this.app.tickNotes(this.id)
     if (this.app.settings.speakers === 'live') void this.listen()
   }
 
-  private saveWords(): void { this.dirty = false; void this.app.db.putWords(this.id, this.words_) }
+  // 电脑睡眠醒来后，浏览器有时不再送声音；先叫醒，叫不醒就换一套采集，麦克风和共享接着用
+  private revive(): void {
+    void this.capture.resume().catch(() => {})
+    if (this.still % STUCK || this.renewing) return
+    this.renewing = true
+    log.bad(`${this.still} 秒没有收到声音，重新接上`, '会议中')
+    void Capture.create().then(next => {
+      if (this.stopping || this.still < STILL) return next.stop()
+      const old = this.capture.leave()
+      this.capture = next
+      this.wire()
+      for (const t of TRACKS) {
+        const s = old[t]
+        if (!s) continue
+        if (s.getAudioTracks().some(a => a.readyState === 'live')) next.attach(t, s)
+        else { stopAll(s); this.ended(t) }
+      }
+    }).catch(e => log.bad(e, '重新接上声音')).finally(() => { this.renewing = false })
+  }
+
+  private saveWords(): void { this.dirty = false; void this.app.db.putWords(this.id, this.words_).then(() => { this.unwritten = undefined }, e => { log.bad(e, '文字没有存下来'); this.unwritten = e; this.dirty = true }) }
   flush(): void { for (const t of TRACKS) this.lanes[t].recorder.save(); this.saveWords(); void this.app.saveNow(this.id) }
 
   private ended(t: Track): void {
     log.bad(t === 'remote' ? '共享停止了' : '麦克风断开了', '会议中')
     this.lost.add(t)
     this.lanes[t].level = 0
-    this.notice = t === 'remote' ? { kind: 'share', text: '共享已停止，现在听不到对方的声音。' } : { kind: 'mic', text: '麦克风断开了，现在录不到你的声音。' }
     this.app.changed()
   }
 
@@ -486,6 +558,7 @@ export class Live {
     if (this.session.web?.tracks?.includes(t)) return
     const from = Math.round(this.samples)
     this.lanes[t].recorder = new Recorder(this.app.db, this.id, t, this.storageFailed, from)
+    this.lanes[t].settled = this.time
     this.app.mutate(this.id, s => ({ ...s, web: { ...s.web, tracks: [...(s.web?.tracks ?? []), t] } }))
     if (this.model === 'ready') this.open(t, this.time)
   }
@@ -518,7 +591,6 @@ export class Live {
     this.lanes[t].heardAt = -1
     this.lanes[t].peak = 0
     this.attached[t] = this.time
-    if (this.notice?.kind === (t === 'remote' ? 'share' : 'mic')) this.notice = undefined
     this.app.changed()
   }
   private attached: Record<Track, number> = { mic: 0, remote: 0 }
@@ -534,25 +606,29 @@ export class Live {
     log.note(`结束会议，${Math.round(this.time)} 秒，${this.session.lines.length} 句`)
     clearInterval(this.ticker)
     this.interpreter.stop()
-    this.app.changed()
-    await this.capture.stop()
     removeEventListener('beforeunload', this.warn)
     document.removeEventListener('visibilitychange', this.keepAwake)
     void this.wake?.release()
-    for (const t of TRACKS) await this.lanes[t].recorder.finish()
-    const missed = this.model !== 'ready'
-    const cut = !missed && !await this.drain()
-    this.dropDrafts()
-    this.asr.stop()
-    const wall = (Date.now() - this.began) / 1000
-    await this.app.db.putWords(this.id, this.words_)
-    this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, seconds: this.time, pending: { step: missed ? 'text' : 'voices' } } }))
-    await this.app.saveNow(this.id)
-    this.release?.()
-    this.app.live = undefined
     this.app.changed()
+    try {
+      await this.capture.stop()
+      for (const t of TRACKS) await this.lanes[t].recorder.finish()
+      if (this.model === 'ready') await this.drain()
+      for (const t of this.session.web?.tracks ?? []) { this.pieces(t, this.lanes[t].builder.flush()); this.gap(t, this.lanes[t].settled, this.time) }
+      const wall = (Date.now() - this.began) / 1000
+      this.app.mutate(this.id, s => ({ ...s, endedAt: iso(new Date(Date.parse(s.startedAt) + wall * 1000)), hasAudio: this.samples > RATE, web: { ...s.web, heard: undefined, seconds: this.time, pending: { step: s.web?.gaps?.length ? 'text' : 'voices' } } }))
+      await this.app.db.putWords(this.id, this.words_)
+      this.unwritten = undefined
+    } catch (e) { log.bad(e, '收尾'); this.unwritten = e } finally {
+      this.dropDrafts()
+      this.asr.stop()
+      await this.app.saveNow(this.id)
+      this.release?.()
+      this.app.live = undefined
+      this.app.changed()
+    }
     if (this.samples < RATE && !this.session.lines.length) { await this.app.remove(this.id); return }
-    if (cut) this.app.say('最后一段话没有转成文字。录音已保留，可以稍后点「重新转写」。', { bad: true })
+    if (this.unwritten) this.app.say(full(this.unwritten) ? '浏览器存储空间不够，这场会议没有完整保存。请先导出文字，再到「设置」里清理空间。' : `这场会议没有完整保存，请先导出文字。${(this.unwritten as Error).message}`, { bad: true })
     void this.app.finish(this.id)
   }
 }

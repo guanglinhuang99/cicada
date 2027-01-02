@@ -13,6 +13,7 @@ export class Recorder {
   private track: Track
   private onError: (e: unknown) => void
   private writes: Promise<void> = Promise.resolve()
+  broken?: unknown
 
   constructor(db: Db, sid: string, track: Track, onError: (e: unknown) => void, from = 0) { this.db = db; this.sid = sid; this.track = track; this.onError = onError; this.i = Math.floor(from / CHUNK); this.n = from % CHUNK }
 
@@ -31,15 +32,17 @@ export class Recorder {
     this.i++
     this.n = 0
     this.loud = false
-    if (loud) this.writes = this.writes.then(() => this.db.putAudio(this.sid, this.track, i, part)).catch(this.onError)
+    if (loud) this.store(i, part)
   }
 
   save(): void {
     if (!this.n || !this.loud) return
     const { i } = this
     const part = this.buf.slice(0, this.n)
-    this.writes = this.writes.then(() => this.db.putAudio(this.sid, this.track, i, part)).catch(this.onError)
+    this.store(i, part)
   }
+
+  private store(i: number, part: Int16Array): void { this.writes = this.writes.then(() => this.db.putAudio(this.sid, this.track, i, part)).then(() => { this.broken = undefined }, e => { this.broken = e; this.onError(e) }) }
 
   async finish(): Promise<void> { this.save(); await this.writes }
   settled(): Promise<void> { return this.writes }

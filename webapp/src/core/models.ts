@@ -28,7 +28,8 @@ export interface MeetingContext { attendees: string; agenda: string; background:
 export interface Followed { sid: string; text: string; show: string; owner?: string; due?: string; question?: boolean; state: 'done' | 'open' | 'silent'; note?: string; t?: number; same?: string }
 export interface Follow { from: string; at: string; title: string; items: Followed[] }
 export interface Pending { step: 'text' | 'voices' | 'notes' | 'follow' | 'review'; template?: string; after?: number }
-export interface WebExtra { context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean; follow?: Follow }
+export interface Gap { track: Track; from: number; to: number }
+export interface WebExtra { gaps?: Gap[]; heard?: Partial<Record<Track, number>>; context?: MeetingContext; locks?: Record<string, number>; merged?: number[]; refined?: boolean; confirmed?: boolean; tracks?: Track[]; language?: string; suggested?: Record<string, VoiceProfileRef>; refused?: string[]; seconds?: number; done?: string[]; pending?: Pending; checked?: boolean; follow?: Follow }
 export type Track = 'mic' | 'remote'
 export interface Session {
   id: string; title: string; startedAt: string; endedAt?: string; lines: Line[]; hasAudio: boolean; notes?: Notes

@@ -32,7 +32,7 @@ describe('在服务器上识别', () => {
     let n = 0
     const hear: Hear = async () => { if (fails-- > 0) throw new ServerError('x'); return { text: `第${'甲乙丙'[n++]}句。` } }
     const got: AsrEvent[] = []
-    const away: boolean[] = []
+    const away: (string | undefined)[] = []
     const s = new RemoteLive(hear, vad([[speech(0)], [speech(2)]], [speech(4)]), none, [], 10, e => got.push(...e), a => away.push(a), 1)
     await s.push(new Float32Array(32000))
     expect(s.heard).toBe(11)
@@ -41,13 +41,56 @@ describe('在服务器上识别', () => {
     expect(s.heard).toBe(14)
     await s.finish()
     expect(texts(got)).toEqual(['第甲句。', '第乙句。', '第丙句。'])
-    expect(away).toEqual([true, false])
+    expect(away).toEqual(['x', undefined])
     expect(got.flatMap(e => (e.type === 'commit' ? [Math.round(e.words[0].start)] : []))).toEqual([10, 12, 14])
   })
-  it('结束时一直连不上就报出来，不会一直等', async () => {
+  const gaps = (es: AsrEvent[]) => es.flatMap(e => (e.type === 'missed' ? [[e.from, e.to]] : []))
+  it('结束时连不上，说清哪几段没有文字，不会一直等', async () => {
     const down: Hear = async () => { throw new ServerError('连不上') }
-    await expect(new RemoteLive(down, vad([], [speech(0)]), none, [], 0, () => {}, () => {}, 1).finish()).rejects.toThrow('连不上')
-    await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], false, 1).push(new Float32Array(1))).rejects.toThrow('连不上')
+    const got: AsrEvent[] = []
+    await new RemoteLive(down, vad([], [speech(0), speech(3, 2)]), none, [], 10, e => got.push(...e), () => {}, 1).finish()
+    expect(gaps(got)).toEqual([[10, 11], [13, 15]])
+  })
+  it('断线时结束，不等还没返回的请求，之后才返回的也不再写进来', async () => {
+    let n = 0
+    let reply = (_: { text: string }) => {}
+    const hear: Hear = () => (++n === 1 ? Promise.reject(new ServerError('连不上')) : new Promise(ok => { reply = ok }))
+    const got: AsrEvent[] = []
+    const s = new RemoteLive(hear, vad([[speech(0)]], [speech(2)]), none, [], 0, e => got.push(...e), () => {}, 1)
+    await s.push(new Float32Array(16000))
+    await vi.waitFor(() => expect(n).toBe(2))
+    await s.finish()
+    expect(gaps(got)).toEqual([[0, 1], [2, 3]])
+    reply({ text: '晚到的。' })
+    await new Promise(ok => setTimeout(ok, 5))
+    expect(texts(got)).toEqual([])
+  })
+  it('有一段总是识别失败，记下来接着转后面的', async () => {
+    let n = 0
+    const hear: Hear = async pcm => { if (pcm.length === 32000) throw new ServerError('识别服务出错了（500）', true); return { text: `第${'甲乙丙'[n++]}句。` } }
+    const got: AsrEvent[] = []
+    await new RemoteLive(hear, vad([], [speech(0), speech(2, 2), speech(5)]), none, [], 0, e => got.push(...e), () => {}, 1).finish()
+    expect(texts(got)).toEqual(['第甲句。', '第乙句。'])
+    expect(gaps(got)).toEqual([[2, 4]])
+    n = 0
+    const skipped: number[][] = []
+    const ws = await new RemoteFile(hear, vad([[speech(0), speech(2, 2), speech(5)]]), none, [], false, (...g) => skipped.push(g), 1).push(new Float32Array(1))
+    expect(wordsText(ws)).toBe('第甲句。第乙句。')
+    expect(skipped).toEqual([[2, 4]])
+  })
+  it('断线很久时只攒最近 10 分钟，更早的留到会后补', async () => {
+    const got: AsrEvent[] = []
+    const s = new RemoteLive(async () => { throw new ServerError('连不上') }, vad(Array.from({ length: 80 }, (_, i) => [speech(i * 10)])), none, [], 0, e => got.push(...e), () => {}, 50)
+    for (let i = 0; i < 80; i++) await s.push(new Float32Array(1))
+    expect(gaps(got)[0]).toEqual([10, 11])
+    expect(gaps(got).length).toBeGreaterThan(15)
+    expect(gaps(got).length).toBeLessThan(25)
+    await s.finish()
+    expect(gaps(got).length).toBe(80)
+  })
+  it('导入时一直连不上就报出来', async () => {
+    const down: Hear = async () => { throw new ServerError('连不上') }
+    await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], false, undefined, 1).push(new Float32Array(1))).rejects.toThrow('连不上')
   })
 })
 
@@ -64,7 +107,7 @@ describe('只发读音相近的热词', () => {
   })
   it('导入时有词听着像却没写对，才带着它重听一遍；会后复查只听一遍', async () => {
     const sent: string[][] = []
-    const file = (first: string, single = false) => new RemoteFile(async (_, words) => { sent.push(words); return { text: words.length === 1 ? '去大横琴。' : first } }, once(), none, list, single, 1).push(new Float32Array(1))
+    const file = (first: string, single = false) => new RemoteFile(async (_, words) => { sent.push(words); return { text: words.length === 1 ? '去大横琴。' : first } }, once(), none, list, single, undefined, 1).push(new Float32Array(1))
     expect(wordsText(await file('去大很勤。'))).toBe('去大横琴。')
     expect(sent).toEqual([list, ['大横琴']])
     sent.length = 0

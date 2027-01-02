@@ -3,3 +3,4 @@ export type AsrEvent =
   | { type: 'commit'; words: Word[]; until?: number }
   | { type: 'partial'; words: Word[] }
   | { type: 'eou' }
+  | { type: 'missed'; from: number; to: number }

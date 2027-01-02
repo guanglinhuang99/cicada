@@ -5,7 +5,7 @@ import { Hotwords, plain, readTokens } from './hotwords.ts'
 import { read } from './modelstore.ts'
 import { openInPieces, openModel, release } from './outside.ts'
 import { FileSession, LiveSession } from './session.ts'
-import { RemoteFile, RemoteLive, server, type AsrConfig } from './remote.ts'
+import { RemoteFile, RemoteLive, server, ServerError, type AsrConfig } from './remote.ts'
 import { watchEngine } from '../core/engines.ts'
 import type { AsrEvent, Word } from './types.ts'
 import { PASSAGE, SENTENCE, Vad } from './vad.ts'
@@ -31,7 +31,7 @@ export type Reply =
   | { type: 'done'; id: number; value?: unknown }
   | { type: 'error'; id?: number; message: string }
   | { type: 'events'; name: string; events: AsrEvent[]; heard: number }
-  | { type: 'away'; name: string; away: boolean }
+  | { type: 'away'; name: string; problem?: string }
   | { type: 'memory'; bytes: number }
 
 const post = (m: Reply) => self.postMessage(m)
@@ -46,6 +46,7 @@ let remote: ReturnType<typeof server> | undefined
 let peek = true
 let base = ''
 let ears: ort.InferenceSession | undefined
+let down: string | undefined
 
 const from = async <T>(part: Blob | undefined, make: (b: Uint8Array) => Promise<T>): Promise<T> => { const b = new Uint8Array(await part!.arrayBuffer()); try { return await make(b) } finally { release(b) } }
 const open = (part?: Blob) => from(part, b => openModel(ort, b))
@@ -75,14 +76,20 @@ async function listen(): Promise<Vad> {
 
 async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Promise<unknown> {
   switch (m.type) {
-    case 'load': await listen(); return check()
+    case 'load': {
+      await listen()
+      // 开会时服务连不上也先开始，声音攒着，连上后补字；转写录音要等得到结果，直接报错
+      try { await check(); down = undefined } catch (e) { if (m.kind !== 'live' || !(e instanceof ServerError)) throw e; down = e.message }
+      return
+    }
     case 'check': return m.phrases.map(() => true)
     case 'open': {
       const { name } = m
-      const s: RemoteLive = new RemoteLive(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.offset, events => post({ type: 'events', name, events, heard: s.heard }), away => post({ type: 'away', name, away }))
+      const s: RemoteLive = new RemoteLive(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.offset, events => post({ type: 'events', name, events, heard: s.heard }), problem => { down = problem; post({ type: 'away', name, problem }) })
       s.peek = peek
       s.speak(m.spoken ?? '')
       far.set(name, s)
+      if (down) s.down(down)
       return
     }
     case 'phrases': { const hot = new Hotwords(m.phrases, 0, []); for (const s of far.values()) s.setWords(hot, m.phrases); return }
@@ -91,7 +98,7 @@ async function ask(m: Request, { hear, check }: ReturnType<typeof server>): Prom
     case 'guess': { const s = far.get(m.name); if (s) s.guess = m.text; return }
     case 'push': { const s = far.get(m.name); if (!s) return; await s.push(m.pcm); return post({ type: 'events', name: m.name, events: [], heard: s.heard }) }
     case 'close': { const s = far.get(m.name); far.delete(m.name); return s?.finish() }
-    case 'file-open': file = new RemoteFile(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.once); file.speak(m.spoken ?? '')
+    case 'file-open': file = new RemoteFile(hear, await listen(), new Hotwords(m.phrases, 0, []), m.phrases, m.once, (from, to) => post({ type: 'events', name: FILE, events: [{ type: 'missed', from, to }], heard: 0 })); file.speak(m.spoken ?? '')
   }
 }
 

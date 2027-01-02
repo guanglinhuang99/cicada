@@ -10,6 +10,9 @@ const RATE = 16000
 const FRAME = 320
 const FRESH = 1.5
 const TRIES = 3
+const CLOSING = 15000
+const PROBE = 10000
+const KEEP = 600
 const MOST = 200
 const ALIKE = 0.75
 const UNITS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu
@@ -20,7 +23,12 @@ const end = (s: Speech): number => s.at + s.pcm.length / RATE
 export interface AsrConfig { baseUrl: string; key: string; model: string }
 export type Hear = (pcm: Float32Array, words: string[], force?: string) => Promise<{ text: string; lang?: string }>
 
-export class ServerError extends Error {}
+// refused：服务有回应，只是这一段声音它处理不了；其余的都是服务本身连不上或没设置好
+export class ServerError extends Error {
+  refused: boolean
+  constructor(message: string, refused = false) { super(message); this.refused = refused }
+}
+const WAITING = [408, 429, 502, 503, 504]
 
 function loudness(pcm: Float32Array): number[] {
   const loud: number[] = []
@@ -95,7 +103,7 @@ export function server({ baseUrl, key, model }: AsrConfig): { hear: Hear; check:
     if (r.status === 401 || r.status === 403) throw new ServerError('识别服务的 API Key 没有填或不对')
     if (r.status === 404) throw new ServerError('识别服务里没有这个模型，请检查地址和模型名')
     const out = r.ok ? await r.json().catch(() => undefined) as { text?: unknown; language?: unknown } | undefined : undefined
-    if (typeof out?.text !== 'string') throw new ServerError(`识别服务出错了（${r.status}）`)
+    if (typeof out?.text !== 'string') throw new ServerError(`识别服务出错了（${r.status}）`, !WAITING.includes(r.status))
     const lang = Array.isArray(out.language) ? out.language[0] : out.language
     return { text: out.text, lang: typeof lang === 'string' ? lang : undefined }
   }
@@ -147,8 +155,10 @@ export class RemoteLive {
   private todo: Speech[] = []
   private n = 0
   private asked = 0
-  private away = false
-  private closing = false
+  private away?: 'gone' | 'refused'
+  private closing = 0
+  private over = false
+  private tried = 0
   peek = true
   private spoken = ''
   guess = ''
@@ -159,10 +169,10 @@ export class RemoteLive {
   private list: string[]
   private offset: number
   private out: (events: AsrEvent[]) => void
-  private trouble: (away: boolean) => void
+  private trouble: (problem?: string) => void
   private wait: number
 
-  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], offset: number, out: (events: AsrEvent[]) => void, trouble: (away: boolean) => void, wait = 2000) {
+  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], offset: number, out: (events: AsrEvent[]) => void, trouble: (problem?: string) => void, wait = 2000) {
     this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.offset = offset; this.out = out; this.trouble = trouble; this.wait = wait
   }
 
@@ -173,8 +183,15 @@ export class RemoteLive {
   async push(pcm: Float32Array): Promise<void> {
     this.todo.push(...await this.vad.push(pcm))
     this.n += pcm.length
+    // 断线太久时只攒最近的，更早的留到会后补，免得占满内存；第一段可能正在识别，不能动
+    while (this.todo.length > 2 && end(this.todo.at(-1)!) - this.todo[1].at > KEEP) this.miss(this.todo.splice(1, 1)[0])
     this.kick()
   }
+
+  down(problem: string, why: 'gone' | 'refused' = 'gone'): void { this.away = why; this.trouble(problem) }
+  private back(): void { if (this.away) { this.away = undefined; this.trouble() } }
+  private miss(s: Speech): void { this.out([{ type: 'missed', from: s.at + this.offset, to: end(s) + this.offset }]) }
+  private giveUp(): void { this.over = true; for (const s of this.todo.splice(0)) this.miss(s) }
 
   private kick(): Promise<void> { return (this.running ??= this.run().finally(() => { this.running = undefined })) }
 
@@ -182,10 +199,14 @@ export class RemoteLive {
     for (let failed = 0; ;) {
       const s = this.todo[0]
       const open = s ? undefined : this.vad.current
-      if (!s && (!open || !this.peek || this.closing || end(open) - this.asked < FRESH)) return
+      const idle = !s && (!open || !this.peek || !!this.closing || end(open) - this.asked < FRESH)
+      if (this.over || (idle && (!this.away || this.closing || Date.now() - this.tried < PROBE))) return
+      this.tried = Date.now()
       try {
-        if (s) {
+        if (idle) await this.hear(new Float32Array(RATE), [])
+        else if (s) {
           const ws = await words(this.hear, s, this.hot, likely(this.guess, this.list, this.spoken), this.offset, this.spoken)
+          if (this.over) return
           if (this.peek) this.guess = ''
           this.todo.shift()
           this.asked = end(s)
@@ -193,23 +214,32 @@ export class RemoteLive {
         } else {
           this.asked = end(open!)
           const ws = await words(this.hear, open!, this.hot, whole(this.list, this.spoken), this.offset, this.spoken, false)
+          if (this.over) return
           this.guess = textOf(ws)
           if (!this.todo.length && this.peek) this.out([{ type: 'partial', words: ws }])
         }
         failed = 0
-        if (this.away) this.trouble(this.away = false)
+        this.back()
       } catch (e) {
         if (!(e instanceof ServerError)) throw e
-        if (!this.away) this.trouble(this.away = true)
-        if (this.closing && ++failed >= TRIES) throw e
+        if (this.over) return
+        if (e.refused && idle) { this.back(); return }
+        if (e.refused && !s) { this.asked = end(open!); continue }
+        failed++
+        if (e.refused && s && failed >= TRIES) { this.todo.shift(); this.asked = end(s); this.miss(s); this.down(e.message, 'refused'); failed = 0; continue }
+        if (!e.refused) {
+          if (this.away !== 'gone') this.down(e.message)
+          if (this.closing && (failed >= TRIES || Date.now() - this.closing > CLOSING)) { this.giveUp(); return }
+        }
         await sleep(this.wait)
       }
     }
   }
 
   async finish(): Promise<void> {
-    this.closing = true
+    this.closing = Date.now()
     this.todo.push(...this.vad.finish())
+    if (this.away === 'gone') { this.giveUp(); return }
     await this.running
     await this.kick()
   }
@@ -222,9 +252,10 @@ export class RemoteFile {
   private vad: Vad
   private hot: Hotwords
   private list: string[]
+  private missed: (from: number, to: number) => void
   private wait: number
 
-  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], once = false, wait = 2000) { this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.once = once; this.wait = wait }
+  constructor(hear: Hear, vad: Vad, hot: Hotwords, list: string[], once = false, missed: (from: number, to: number) => void = () => {}, wait = 2000) { this.hear = hear; this.vad = vad; this.hot = hot; this.list = list; this.once = once; this.missed = missed; this.wait = wait }
 
   speak(spoken: string, brisk = false): void { this.spoken = spoken; this.vad.cut = spoken ? TURNS : brisk ? BRISK : SENTENCE }
   async push(pcm: Float32Array): Promise<Word[]> { return this.read(await this.vad.push(pcm)) }
@@ -240,7 +271,10 @@ export class RemoteFile {
   private async read(found: Speech[]): Promise<Word[]> {
     const out: Word[] = []
     for (const s of found) for (let tried = 1; ; tried++) {
-      try { out.push(...await this.twice(s)); break } catch (e) { if (!(e instanceof ServerError) || tried >= TRIES) throw e }
+      try { out.push(...await this.twice(s)); break } catch (e) {
+        if (!(e instanceof ServerError) || (tried >= TRIES && !e.refused)) throw e
+        if (tried >= TRIES) { this.missed(s.at, end(s)); break }
+      }
       await sleep(this.wait)
     }
     return out

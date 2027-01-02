@@ -55,11 +55,11 @@ test('开会时在服务器上识别和翻译，断线后补上', async () => {
   await expect.poll(async () => (await lines(page)).length, { timeout: 60000 }).toBeGreaterThan(1)
   const before = (await lines(page)).length
   await context.setOffline(true)
-  await expect(page.getByText(/识别服务连不上/)).toBeVisible({ timeout: 40000 })
+  await expect(page.getByText(/连不上识别服务/)).toBeVisible({ timeout: 40000 })
   await shot(page, 'server-away')
   await page.waitForTimeout(5000)
   await context.setOffline(false)
-  await expect(page.getByText(/识别服务连不上/)).toHaveCount(0, { timeout: 30000 })
+  await expect(page.getByText(/连不上识别服务/)).toHaveCount(0, { timeout: 30000 })
   await expect.poll(async () => (await lines(page)).length, { timeout: 30000 }).toBeGreaterThan(before)
   await page.waitForTimeout(8000)
   await page.getByRole('button', { name: '结束' }).click()

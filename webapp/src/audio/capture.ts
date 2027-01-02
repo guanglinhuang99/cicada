@@ -147,6 +147,18 @@ export class Capture {
 
   mute(which: 'mic' | 'remote', on: boolean): void { this.stream(which)?.getAudioTracks().forEach(t => { t.enabled = !on }) }
 
+  async resume(): Promise<void> { if (this.ctx.state !== 'closed') await this.ctx.resume() }
+
+  // 换一套采集时，把还开着的麦克风和共享交出去，不用再请人授权一次
+  leave(): { mic?: MediaStream; remote?: MediaStream } {
+    const [mic, remote] = this.inputs.map(i => i.stream)
+    for (const i of this.inputs) i.node?.disconnect()
+    this.inputs = [{}, {}]
+    this.onBlock = undefined
+    void this.ctx.close().catch(() => {})
+    return { mic, remote }
+  }
+
   async stop(): Promise<void> {
     this.detach('mic')
     this.detach('remote')

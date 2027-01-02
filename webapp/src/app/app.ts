@@ -7,17 +7,18 @@ import { VoiceClient } from '../voice/client.ts'
 import { assign, clean, normalized, windows, type Win } from '../voice/cluster.ts'
 import { SPAN, STEP, Turns } from '../voice/turns.ts'
 import { applyVoices, newId, speech } from '../voice/refine.ts'
-import { aside, ownLevel, said } from '../audio/level.ts'
+import { aside, ownLevel, said, type Said } from '../audio/level.ts'
 import { AudioReader, Recorder, wav, type Span } from '../audio/record.ts'
 import { decode } from '../audio/decode.ts'
-import { LineBuilder, wordsText, type Piece } from '../core/lines.ts'
+import { LineBuilder, wordsText, type Piece, type TimedWord } from '../core/lines.ts'
 import { away, chat, configured, serving, AiError } from '../core/llm.ts'
 import { INTERVAL, templateOf, writeNotes, type Ask, type Mode } from '../core/notes.ts'
 import { FIXING_INSTRUCTION, fixingPrompt, keepingWords, keptWords, readTranslation, sameLanguage, type Pair } from '../core/translate.ts'
 import { englishName, foreign, languageOf } from '../core/languages.ts'
-import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
+import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Gap, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { log } from '../core/log.ts'
+import { addGap, gapText, sameGap } from '../core/gaps.ts'
 import { isEcho } from '../core/echo.ts'
 import { confirmed, type Check } from '../core/checks.ts'
 import { spotsOf } from '../core/spread.ts'
@@ -36,7 +37,7 @@ import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { interpretPrompt, numbered, spokenLines, type Way } from '../core/interpret.ts'
-import { platform } from '../audio/capture.ts'
+import { AUDIBLE, level, platform } from '../audio/capture.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, abroad, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
@@ -250,13 +251,26 @@ export class App {
       const seconds = Math.max(chunks * 5, (s.lines.at(-1)?.t ?? 0) + 1)
       if (!chunks && !s.lines.length) { await this.db.remove(s.id); this.sessions.delete(s.id); continue }
       const cut = !!s.importing && !s.endedAt
-      const pending: Pending = s.importing || !s.lines.length ? { step: 'text' } : { step: 'voices' }
-      const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, seconds, pending } }
+      const gaps = s.importing || !s.lines.length ? undefined : await this.tail(s)
+      const pending: Pending = s.importing || !s.lines.length || gaps?.length ? { step: 'text' } : { step: 'voices' }
+      const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, gaps, heard: undefined, seconds, pending } }
       this.sessions.set(s.id, next)
       await this.db.putSession(next)
       this.selected = s.id
       this.say(cut ? `上次录音没有导完，只留下前 ${Math.max(1, Math.round(seconds / 60))} 分钟。需要完整内容，请重新导入` : s.importing ? '上次导入没有完成，正在接着转写' : '上次会议意外中断，已恢复保存下来的录音和文字', { bad: cut })
     }
+  }
+
+  // 会议意外中断时，录了音、还没来得及出文字的结尾
+  private async tail(s: Session): Promise<Gap[] | undefined> {
+    const words = await this.db.words(s.id)
+    let { gaps } = s.web ?? {}
+    for (const track of s.web?.tracks ?? []) {
+      const mine = s.lines.filter(l => this.trackOf(s, l) === track)
+      const from = Math.max(s.web?.heard?.[track] ?? 0, ...mine.map(l => words[l.id]?.at(-1)?.end ?? l.t + 1))
+      gaps = addGap(gaps, { track, from, to: await this.db.chunks(s.id, track) * 5 })
+    }
+    return gaps
   }
 
   private async resume(quiet = false): Promise<void> {
@@ -526,9 +540,12 @@ export class App {
 
   private async passes(id: string, signal: AbortSignal): Promise<void> {
     if (this.step(id) === 'text') {
-      try { await this.transcribe(id, signal) } catch (e) {
+      const s = this.get(id)
+      const part = !!s?.lines.length && !!s.web?.gaps?.length
+      try { await (part ? this.fillGaps(id, signal) : this.transcribe(id, signal)) } catch (e) {
         if (signal.aborted) { this.plan(id); throw e }
         if (this.asrServer) this.later()
+        if (part) throw new Error(`还有 ${gapText(this.get(id)?.web?.gaps)}没有转成文字：${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '稍后会自动补上' : '下次打开喵记会接着补'}。`)
         throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '过一会儿会自动接着转写' : '下次打开喵记会接着转写'}，也可以点「重新转写」。`)
       }
     }
@@ -539,6 +556,95 @@ export class App {
     if (this.step(id) === 'review') return this.review(id)
     if (this.step(id) !== 'notes' && this.step(id) !== 'follow') await this.run(id, signal => this.passes(id, signal))
     await this.settle(id)
+  }
+
+  catchUpText(id: string): Promise<void> {
+    this.retries = 0
+    this.plan(id, { step: 'text' })
+    return this.finish(id)
+  }
+
+  // 只转写漏掉的几段，会上的文字、改过的字和名字都不动
+  private async fillGaps(id: string, signal: AbortSignal): Promise<void> {
+    const s = this.get(id)!
+    const reader = new AudioReader(this.db, id)
+    const drop = (g: Gap) => (x: Session): Session => { const gaps = x.web?.gaps?.filter(y => !sameGap(y, g)); return { ...x, web: { ...x.web, gaps: gaps?.length ? gaps : undefined } } }
+    // 先补对方的，再补我的，才认得出麦克风里录进来的对方的声音
+    const gaps = [...s.web?.gaps ?? []].sort((a, b) => (a.track === b.track ? a.from - b.from : a.track === 'remote' ? -1 : 1))
+    const left: Gap[] = []
+    for (const g of gaps) if (await this.audible(reader, g)) left.push(g); else this.mutate(id, drop(g))
+    if (left.length) await this.withAsr(async asr => {
+      await this.loadFull(id, asr, signal)
+      const all = left.reduce((n, g) => n + g.to - g.from, 0)
+      let done = 0
+      for (const g of left) {
+        const refused: Gap[] = []
+        asr.onEvents = (_, events) => { for (const e of events) if (e.type === 'missed') refused.push({ track: g.track, from: e.from + g.from, to: e.to + g.from }) }
+        const builder = new LineBuilder()
+        const pieces: Piece[] = []
+        const take = (ws: TimedWord[]) => { pieces.push(...builder.push(ws.map(w => ({ ...w, start: w.start + g.from, end: w.end + g.from })))) }
+        await asr.fileOpen(this.phrases(s.web?.context), this.settings.boost, { hold: g.track === 'mic' && this.onlyMe(s), spoken: s.web?.language })
+        for (let t = g.from; t < g.to; t += 5) {
+          if (signal.aborted) throw new DOMException('已取消', 'AbortError')
+          const end = Math.min(t + 5, g.to)
+          take(await asr.filePush(await reader.slice(g.track, t, end)))
+          this.job(id, 'transcribe', '正在补上漏掉的文字', (done += end - t) / all)
+        }
+        take(await asr.fileFinish())
+        pieces.push(...builder.flush())
+        await this.insert(id, reader, g, pieces, x => { const y = drop(g)(x); return refused.length ? { ...y, web: { ...y.web, gaps: refused.reduce(addGap, y.web?.gaps ?? []) } } : y })
+      }
+      asr.onEvents = undefined
+    })
+    this.plan(id, { step: 'voices' })
+  }
+
+  private async audible(reader: AudioReader, g: Gap): Promise<boolean> {
+    for (let t = g.from; t < g.to; t += 5) {
+      const pcm = await reader.slice(g.track, t, Math.min(t + 5, g.to))
+      for (let i = 0; i < pcm.length; i += 640) if (level(pcm.subarray(i, i + 640)) > AUDIBLE) return true
+    }
+    return false
+  }
+
+  private async insert(id: string, reader: AudioReader, g: Gap, pieces: Piece[], done: (s: Session) => Session): Promise<void> {
+    const s = this.get(id)
+    if (!s) return
+    const words = await this.db.words(id)
+    const made = pieces.map(p => ({ line: this.lineOf(p, g.track, !!s.room), words: p.words }))
+    for (const m of made) words[m.line.id] = m.words
+    const heard = (l: Line) => ({ text: l.src, start: l.t, end: words[l.id]?.at(-1)?.end ?? l.t + 2 })
+    const both = s.web?.tracks?.length === 2
+    const gone = new Set<string>()
+    if (both && this.settings.dedupe) {
+      const fresh = made.map(m => m.line)
+      const them = [...s.lines, ...fresh].filter(l => l.speaker === 'them').map(heard)
+      const near = (l: Line) => l.t > g.from - 10 && l.t < g.to + 10 && !l.fixes?.some(f => f.user)
+      for (const l of g.track === 'mic' ? fresh : s.lines.filter(x => x.speaker === 'me' && near(x))) if (isEcho(heard(l), them)) gone.add(l.id)
+    }
+    if (g.track === 'mic' && this.onlyMe(s)) {
+      const mine = s.lines.filter(l => l.speaker === 'me' && words[l.id]?.length)
+      const step = Math.ceil(mine.length / 80)
+      const fresh = made.filter(m => !gone.has(m.line.id)).map(m => m.line)
+      const loud = await this.loudness(reader, [...mine.filter((_, i) => i % step === 0), ...fresh], words)
+      const own = ownLevel([...loud.values()])
+      for (const l of fresh) if (aside(loud.get(l.id)!, own)) gone.add(l.id)
+    }
+    const kept = made.filter(m => !gone.has(m.line.id)).map(m => this.fixes.settle(m.line))
+    for (const k of gone) delete words[k]
+    await this.replace(id, x => done({ ...x, lines: [...x.lines.filter(l => !gone.has(l.id) && !kept.some(k => k.id === l.id)), ...kept].sort((a, b) => a.t - b.t) }), words)
+    if (this.settings.translate) for (const l of kept) this.translate(id, l.id)
+  }
+
+  private async loudness(reader: AudioReader, lines: Line[], words: Words): Promise<Map<string, Said>> {
+    return new Map(await Promise.all(lines.map(async l => [l.id, said(await reader.slice('mic', words[l.id][0].start, words[l.id].at(-1)!.end), words[l.id])] as const)))
+  }
+
+  private async loadFull(id: string, asr: AsrClient, signal: AbortSignal): Promise<void> {
+    this.job(id, 'model', '准备识别模型')
+    if (asr.server) signal.addEventListener('abort', () => asr.stop(), { once: true })
+    if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
+    await asr.load('full')
   }
 
   // 关掉识别程序后，浏览器要过一会儿才收回它的内存；不等就开下一个，两份会叠在一起
@@ -552,11 +658,9 @@ export class App {
     if (!s) return
     const tracks = await this.tracksOf(id)
     if (!tracks.length) throw new Error('这场会议没有录音，不能转写')
-    this.job(id, 'model', '准备识别模型')
-    if (asr.server) signal.addEventListener('abort', () => asr.stop(), { once: true })
-    if (!asr.server) await this.ensure([FULL], d => this.job(id, 'model', '下载识别模型', d), signal)
     const reader = new AudioReader(this.db, id)
-    await asr.load('full')
+    await this.loadFull(id, asr, signal)
+    let gaps: Gap[] = []
     const phrases = this.phrases(s.web?.context)
     const words: Words = {}
     const made: { line: Line; track: Track }[] = []
@@ -565,6 +669,7 @@ export class App {
     const n = Math.max(...await Promise.all(tracks.map(t => this.db.chunks(id, t))))
     for (const [k, track] of tracks.entries()) {
       const builder = new LineBuilder()
+      asr.onEvents = (_, events) => { for (const e of events) if (e.type === 'missed') gaps = addGap(gaps, { track, from: e.from, to: e.to }) }
       const take = (pieces: Piece[]) => {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
         if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
@@ -585,15 +690,18 @@ export class App {
       const echoes = new Set(made.filter(m => m.track === 'mic' && isEcho(heard(m), remote)))
       const quiet = new Set<{ line: Line }>()
       if (this.onlyMe(s)) {
-        const own = new Map(await Promise.all(made.filter(m => m.track === 'mic' && !echoes.has(m)).map(async m => [m, said(await reader.slice('mic', words[m.line.id][0].start, words[m.line.id].at(-1)!.end), words[m.line.id])] as const)))
-        const level = ownLevel([...own.values()])
-        for (const [m, x] of own) if (aside(x, level)) quiet.add(m)
+        const mine = made.filter(m => m.track === 'mic' && !echoes.has(m))
+        const loud = await this.loudness(reader, mine.map(m => m.line), words)
+        const own = ownLevel([...loud.values()])
+        for (const m of mine) if (aside(loud.get(m.line.id)!, own)) quiet.add(m)
       }
       lines = made.filter(m => !quiet.has(m) && !(this.settings.dedupe && echoes.has(m)))
     }
+    asr.onEvents = undefined
+    if (!lines.length && gaps.length) throw new Error('识别服务没能转写这段录音')
     if (!lines.length && s.lines.length) throw new Error('这段录音里没有听到说话声。')
     const settled = lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t)
-    await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, checked: undefined, pending: { step: 'voices' } } }), words, {})
+    await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, gaps: gaps.length ? gaps : undefined, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, checked: undefined, pending: { step: 'voices' } } }), words, {})
     this.stopTranslating(id)
     this.notesState.delete(id)
     if (!lines.length) this.say('这段录音里没有听到说话声')
@@ -610,6 +718,7 @@ export class App {
     return out
   }
   onlyMe(s: Session): boolean { return this.settings.onlyMe && !s.room && !!s.web?.tracks?.includes('remote') }
+  trackOf(s: Session, l: Line): Track { return l.speaker === 'me' ? 'mic' : this.voiceTrack(s) }
   voiceTrack(s: Session): Track { return s.room ? 'mic' : 'remote' }
 
   regroup(id: string, count?: number): Promise<void> {

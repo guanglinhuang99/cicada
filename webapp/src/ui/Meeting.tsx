@@ -4,6 +4,7 @@ import { Speakers } from './Speakers.tsx'
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useApp, type App } from '../app/app.ts'
 import type { Live } from '../app/live.ts'
+import { gapText } from '../core/gaps.ts'
 import { clock, displayTitle, lengthText, pad, writeSession, type Session, type Track } from '../core/models.ts'
 import { docx, html } from '../core/document.ts'
 import { markdown, frontmatter, srt, stem, txt, type Scope } from '../core/export.ts'
@@ -128,18 +129,20 @@ function LiveBar({ live }: { live: Live }) {
     <div className="live-bar">
       <div className={`now ${live.paused ? 'paused' : ''}`}>
         <img src="./icon-512.png" alt="" width="512" height="512" />
-        <span className={`state ${live.paused ? '' : 'on'}`}><span className="lab"><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : '正在听'}</span><b><Roll text={clock(live.time)} /></b></span>
+        <span className={`state ${live.paused || live.stalled ? '' : 'on'}`}><span className="lab"><i className="dot" />{live.stopping ? '正在收尾' : live.paused ? '已暂停' : live.stalled ? '录音停住了' : '正在听'}</span><b><Roll text={clock(live.time)} /></b></span>
         <Wave read={() => Math.max(loud(live, 'remote'), loud(live, 'mic'))} />
         <button type="button" className="round" aria-label={live.paused ? '继续' : '暂停'} title={live.paused ? '继续' : '暂停'} onClick={() => live.pause()} disabled={live.stopping}><Icon name={live.paused ? 'play' : 'pause'} size={20} fill={live.paused} /></button>
         <button type="button" className="round end" onClick={() => void live.stop().catch(app.fail)} disabled={live.stopping}><Icon name="stop" size={18} fill />结束</button>
       </div>
+      {live.stalled && <div className="notice"><p>录音停住了，正在恢复。一直恢复不了的话，请结束会议，刷新网页后再开始。</p></div>}
+      {live.unsaved && <div className="notice" role="alert"><p>{live.unsaved}</p></div>}
       {live.lost.has('remote') && <div className="notice"><p>共享已停止，现在听不到对方的声音。</p><button type="button" className="primary" onClick={() => again(app, live)}>重新共享</button></div>}
       {live.lost.has('mic') && <div className="notice"><p>麦克风断开了，现在录不到你的声音。</p><button type="button" className="primary" onClick={() => void live.useMic(app.settings.micId).catch(app.fail)}>重新连接</button></div>}
       {live.silent('remote') && <div className="notice"><p>一直没有听到对方的声音。{live.source === 'app' ? `有些会议软件（如腾讯会议）选窗口录不到声音，请改录整个系统的声音：选中整个屏幕，并${soundSwitch('system')}。` : '请确认会议里有人说话，并且分享时打开了音频开关。'}{blocked && '还是没有的话，多半是 Mac 没有允许这个浏览器录音：请先结束会议，在「录屏与系统录音」里允许它，再重启浏览器。'}</p>{live.source === 'app' && <button type="button" className="primary" onClick={() => again(app, live, 'system')}>改录整个系统的声音</button>}<button type="button" onClick={() => again(app, live)}>重新选择</button>{blocked && <a className="button" href={MAC_SOUND_SETTINGS}>打开系统设置</a>}</div>}
       {live.silent('mic') && <div className="notice"><p>麦克风一直没有声音，请检查是不是选错了设备或被系统静音。</p></div>}
       {live.model === 'loading' && <div className="notice"><p>{app.downloads.size ? `正在下载识别模型 ${Math.round([...app.downloads.values()][0] * 100)}%` : '正在准备识别'}，录音已经开始，文字稍后补上。</p></div>}
       {live.model === 'failed' && <div className="notice"><p>识别没有启动：{live.modelProblem}。录音正常，结束后也可以再转写。</p><button type="button" onClick={() => live.retryModel()}>重试</button><ReportButton what={`识别没有启动：${live.modelProblem}`} /></div>}
-      {live.model === 'ready' && live.away && <div className="notice"><p>识别服务连不上，录音照常，连上后会补上文字。</p></div>}
+      {live.away && <div className="notice"><p>{live.away}。录音照常，恢复后会补上文字。</p></div>}
       {live.model === 'ready' && !live.away && live.behind > 8 && <div className="notice"><p>{live.server ? '识别服务' : '电脑'}有点忙，文字慢了约 {Math.round(live.behind)} 秒，录音不受影响。</p></div>}
     </div>
   )
@@ -240,6 +243,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
   const review = running?.kind === 'review' ? running : undefined
   const job = review ? undefined : running
   const whole = app.translatingAll(s.id)
+  const gaps = s.hasAudio && s.lines.length ? s.web?.gaps : undefined
   const d = new Date(s.startedAt)
   const who = labels(s)
   const terms = app.vocabulary.terms
@@ -271,6 +275,7 @@ export function Meeting({ s, query, at, onOpen, onSettings }: { s: Session; quer
           {!live && s.hasAudio && <PlayBar s={s} />}
           <div className="card sheet"><div className="scroll"><div className="body-pane">
             {job && <div className="job" role="status"><Dial value={job.done > 0 ? job.done : undefined} /><p>{job.text}</p><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
+            {!live && !job && gaps && <div className="alert"><p>有 {gapText(gaps)}没有转成文字。{s.web?.pending?.step === 'text' && app.asrServer ? '录音已保留，稍后会自动补上。' : '录音已保留。'}</p><button type="button" disabled={!!running} onClick={() => void app.catchUpText(s.id)}>{s.web?.pending?.step === 'text' ? '现在补上' : '补上文字'}</button></div>}
             {review && <div className="line" role="status"><span>{review.text}{review.done > 0 && ` ${Math.round(review.done * 100)}%`}</span><button type="button" className="link" onClick={() => app.cancel(s.id)}>取消</button></div>}
             {whole > 0 && <div className="line" role="status"><span>正在翻译全文，还剩 {whole} 句</span><button type="button" className="link" onClick={() => app.stopTranslating(s.id)}>取消</button></div>}
             {app.translateProblem && (live ? app.settings.translate : app.translatingCount > 0 || anyDst) && <div className="alert"><p>翻译没有成功：{app.translateProblem}</p><ReportButton what={`翻译没有成功：${app.translateProblem}`} /></div>}

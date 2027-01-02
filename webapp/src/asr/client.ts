@@ -15,7 +15,7 @@ export class AsrClient {
   threads = 1
   dead = false
   readonly server?: AsrConfig
-  private lost = new Set<string>()
+  private lost = new Map<string, string>()
   ready: Promise<void>
   onEvents?: (name: string, events: AsrEvent[], heard: number) => void
   onError?: (message: string) => void
@@ -30,7 +30,7 @@ export class AsrClient {
     this.w.onerror = e => { e.preventDefault(); log.bad(e.message || '没有说明', '识别程序停止'); this.fail(new Error('识别程序意外停止了，请重试')); down(new Error('识别程序启动失败')) }
     this.w.onmessage = (ev: MessageEvent<Reply>) => {
       const m = ev.data
-      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'away') { if (m.away) this.lost.add(m.name); else this.lost.delete(m.name) } else if (m.type === 'memory') { if (!this.dead) engines.used(this, 'asr', m.bytes) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
+      if (m.type === 'ready') { this.threads = m.threads; up() } else if (m.type === 'events') { this.seen.set(m.name, m.heard); this.onEvents?.(m.name, m.events, m.heard) } else if (m.type === 'away') { if (m.problem) this.lost.set(m.name, m.problem); else this.lost.delete(m.name) } else if (m.type === 'memory') { if (!this.dead) engines.used(this, 'asr', m.bytes) } else if (m.type === 'done') { this.wait.get(m.id)?.ok(m.value); this.wait.delete(m.id) } else {
         if (m.id !== undefined && this.wait.has(m.id)) { this.wait.get(m.id)!.no(new Error(m.message)); this.wait.delete(m.id) } else { down(new Error(m.message)); this.onError?.(m.message) }
       }
     }
@@ -59,7 +59,7 @@ export class AsrClient {
   peek(on: boolean): void { this.post({ type: 'peek', on }) }
   guess(name: string, text: string): void { this.post({ type: 'guess', name, text }) }
   push(name: string, pcm: Float32Array): void { this.sent.set(name, (this.sent.get(name) ?? 0) + pcm.length / 16000); this.post({ type: 'push', name, pcm }) }
-  get away(): boolean { return this.lost.size > 0 }
+  get away(): string | undefined { return [...this.lost.values()][0] }
   behind(): number { return Math.max(0, ...[...this.sent].map(([k, v]) => v - (this.seen.get(k) ?? v))) }
   async close(name: string): Promise<void> { try { await this.ask({ type: 'close', name }) } finally { this.sent.delete(name); this.seen.delete(name); this.lost.delete(name) } }
 
