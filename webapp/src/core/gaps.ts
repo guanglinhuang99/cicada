@@ -11,8 +11,6 @@ export function addGap(gaps: Gap[] = [], g: Gap): Gap[] {
   return [...gaps.filter(x => !near.includes(x)), one].sort((a, b) => a.from - b.from)
 }
 
-export const sameGap = (a: Gap, b: Gap): boolean => a.track === b.track && a.from === b.from && a.to === b.to
-
 // 两路同时缺的只算一次
 export function gapSeconds(gaps: Gap[] = []): number {
   let sum = 0

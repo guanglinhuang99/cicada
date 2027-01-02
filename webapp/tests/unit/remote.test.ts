@@ -88,6 +88,12 @@ describe('在服务器上识别', () => {
     await s.finish()
     expect(gaps(got).length).toBe(80)
   })
+  it('导入时短暂断开，接着转，不从头来', async () => {
+    let n = 0
+    const hear: Hear = async () => { n++; if (n > 1 && n < 7) throw new ServerError('连不上'); return { text: `第${n}句。` } }
+    const ws = await new RemoteFile(hear, vad([[speech(0), speech(2)]]), none, [], false, undefined, 1).push(new Float32Array(1))
+    expect(wordsText(ws)).toBe('第1 句。第7 句。')
+  })
   it('导入时一直连不上就报出来', async () => {
     const down: Hear = async () => { throw new ServerError('连不上') }
     await expect(new RemoteFile(down, vad([[speech(0)]]), none, [], false, undefined, 1).push(new Float32Array(1))).rejects.toThrow('连不上')

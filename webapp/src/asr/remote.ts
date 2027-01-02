@@ -10,6 +10,8 @@ const RATE = 16000
 const FRAME = 320
 const FRESH = 1.5
 const TRIES = 3
+// 转写录音时服务短暂断开，隔几次再试，共约 50 秒；还不行就先停下，已转的留着
+const PATIENCE = [1, 1, 2, 4, 8, 8]
 const CLOSING = 15000
 const PROBE = 10000
 const KEEP = 600
@@ -272,10 +274,10 @@ export class RemoteFile {
     const out: Word[] = []
     for (const s of found) for (let tried = 1; ; tried++) {
       try { out.push(...await this.twice(s)); break } catch (e) {
-        if (!(e instanceof ServerError) || (tried >= TRIES && !e.refused)) throw e
-        if (tried >= TRIES) { this.missed(s.at, end(s)); break }
+        if (!(e instanceof ServerError) || (!e.refused && tried > PATIENCE.length)) throw e
+        if (e.refused && tried >= TRIES) { this.missed(s.at, end(s)); break }
       }
-      await sleep(this.wait)
+      await sleep(this.wait * (PATIENCE[tried - 1] ?? 1))
     }
     return out
   }

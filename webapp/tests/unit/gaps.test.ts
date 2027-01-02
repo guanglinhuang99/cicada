@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { expect, test } from 'vitest'
-import { addGap, gapSeconds, gapText, sameGap } from '../../src/core/gaps.ts'
+import { addGap, gapSeconds, gapText } from '../../src/core/gaps.ts'
 import type { Gap } from '../../src/core/models.ts'
 import { mergedTerms, type Term } from '../../src/core/vocabulary.ts'
 import { Db } from '../../src/store/db.ts'
@@ -15,7 +15,6 @@ test('挨着的空缺合成一段，太短的不记，两路分开记', () => {
   g = addGap(g, { track: 'remote', from: 11, to: 14 })
   expect(g).toEqual([mic(10, 15), { track: 'remote', from: 11, to: 14 }])
   expect(addGap(g, mic(5, 40)).filter(x => x.track === 'mic')).toEqual([mic(5, 40)])
-  expect(sameGap(g[0], mic(10, 15))).toBe(true)
 })
 
 test('两路同时缺的时间只算一次', () => {

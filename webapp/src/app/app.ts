@@ -18,7 +18,7 @@ import { englishName, foreign, languageOf } from '../core/languages.ts'
 import { defaultTitle, displayTitle, emptyNotes, iso, notesEmpty, readSession, recordName, sessionId, type Gap, type Line, type MeetingContext, type Notes, type Pending, type Session, type Track } from '../core/models.ts'
 import { obj, parseObject } from '../core/json.ts'
 import { log } from '../core/log.ts'
-import { addGap, gapText, sameGap } from '../core/gaps.ts'
+import { addGap, gapText } from '../core/gaps.ts'
 import { isEcho } from '../core/echo.ts'
 import { confirmed, type Check } from '../core/checks.ts'
 import { spotsOf } from '../core/spread.ts'
@@ -37,7 +37,7 @@ import { labels, NAMING, namingContent, readNaming } from '../core/speakers.ts'
 import { readBackup, writeBackup } from '../store/backup.ts'
 import { Db, type Centroids, type Words } from '../store/db.ts'
 import { interpretPrompt, numbered, spokenLines, type Way } from '../core/interpret.ts'
-import { AUDIBLE, level, platform } from '../audio/capture.ts'
+import { level, platform } from '../audio/capture.ts'
 import { localTranslation, translateHere, translator, translatorReady } from './localtranslate.ts'
 import { asrConfig, DEFAULTS, restore, abroad, targetFor, type Settings } from './settings.ts'
 import { SITE } from './site.ts'
@@ -47,6 +47,9 @@ import type { Live } from './live.ts'
 export const BASE = new URL(import.meta.env.BASE_URL, location.href).href
 const cores = navigator.hardwareConcurrency || 2
 const LET_GO = 3000
+const SAVE = 30
+// 很小声的录音也要转，只跳过没有声音的
+const SILENT = 0.0001
 export const ASR_THREADS = Math.max(1, Math.min(4, Math.floor(cores / 2)))
 const VOICE_THREADS = Math.max(1, Math.min(4, cores - 1))
 
@@ -251,7 +254,7 @@ export class App {
       const seconds = Math.max(chunks * 5, (s.lines.at(-1)?.t ?? 0) + 1)
       if (!chunks && !s.lines.length) { await this.db.remove(s.id); this.sessions.delete(s.id); continue }
       const cut = !!s.importing && !s.endedAt
-      const gaps = s.importing || !s.lines.length ? undefined : await this.tail(s)
+      const gaps = s.importing || !s.lines.length ? s.importing && s.lines.length ? s.web?.gaps : undefined : await this.tail(s)
       const pending: Pending = s.importing || !s.lines.length || gaps?.length ? { step: 'text' } : { step: 'voices' }
       const next: Session = { ...s, endedAt: s.endedAt ?? iso(new Date(Date.parse(s.startedAt) + seconds * 1000)), importing: undefined, hasAudio: chunks > 0, web: { ...s.web, gaps, heard: undefined, seconds, pending } }
       this.sessions.set(s.id, next)
@@ -529,11 +532,14 @@ export class App {
 
   retranscribe(id: string, language = this.get(id)?.web?.language): Promise<void> {
     return this.run(id, async signal => {
-      const kept = !!this.get(id)?.lines.length
+      if (!this.get(id)?.lines.length) {
+        this.mutate(id, s => ({ ...s, web: { ...s.web, language, gaps: undefined, pending: { step: 'text' } } }))
+        return this.passes(id, signal)
+      }
       const before = this.get(id)?.web?.language
       const speak = (x?: string) => this.mutate(id, s => ({ ...s, web: { ...s.web, language: x } }))
       speak(language)
-      try { await this.transcribe(id, signal) } catch (e) { speak(before); throw kept && !signal.aborted ? new Error(`重新转写没有完成，原来的文字没有改动。${(e as Error).message}`) : e }
+      try { await this.transcribe(id, signal) } catch (e) { speak(before); throw !signal.aborted ? new Error(`重新转写没有完成，原来的文字没有改动。${(e as Error).message}`) : e }
       await this.passes(id, signal)
     }).then(() => this.settle(id))
   }
@@ -541,11 +547,11 @@ export class App {
   private async passes(id: string, signal: AbortSignal): Promise<void> {
     if (this.step(id) === 'text') {
       const s = this.get(id)
-      const part = !!s?.lines.length && !!s.web?.gaps?.length
-      try { await (part ? this.fillGaps(id, signal) : this.transcribe(id, signal)) } catch (e) {
+      const fill = !s?.lines.length || !!s.web?.gaps?.length
+      try { await (fill ? this.fillGaps(id, signal) : this.transcribe(id, signal)) } catch (e) {
         if (signal.aborted) { this.plan(id); throw e }
         if (this.asrServer) this.later()
-        if (part) throw new Error(`还有 ${gapText(this.get(id)?.web?.gaps)}没有转成文字：${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '稍后会自动补上' : '下次打开喵记会接着补'}。`)
+        if (this.get(id)?.lines.length && this.get(id)?.web?.gaps?.length) throw new Error(`还有 ${gapText(this.get(id)?.web?.gaps)}没有转成文字：${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '稍后会自动补上' : '下次打开喵记会接着补'}。`)
         throw new Error(`${(e as Error).message.replace(/。$/, '')}。录音已保留，${this.asrServer ? '过一会儿会自动接着转写' : '下次打开喵记会接着转写'}，也可以点「重新转写」。`)
       }
     }
@@ -564,52 +570,82 @@ export class App {
     return this.finish(id)
   }
 
-  // 只转写漏掉的几段，会上的文字、改过的字和名字都不动
+  // 只转写还没有文字的几段，已有的文字、改过的字和名字都不动。转好一部分就存一部分，中途断了从那里接着来
   private async fillGaps(id: string, signal: AbortSignal): Promise<void> {
     const s = this.get(id)!
+    const fresh = !s.lines.length
     const reader = new AudioReader(this.db, id)
-    const drop = (g: Gap) => (x: Session): Session => { const gaps = x.web?.gaps?.filter(y => !sameGap(y, g)); return { ...x, web: { ...x.web, gaps: gaps?.length ? gaps : undefined } } }
-    // 先补对方的，再补我的，才认得出麦克风里录进来的对方的声音
-    const gaps = [...s.web?.gaps ?? []].sort((a, b) => (a.track === b.track ? a.from - b.from : a.track === 'remote' ? -1 : 1))
+    const put = (gaps: Gap[]) => (x: Session): Session => ({ ...x, web: { ...x.web, gaps: gaps.length ? gaps : undefined } })
+    let gaps = s.web?.gaps ?? []
+    if (!gaps.length) gaps = await Promise.all((await this.tracksOf(id)).map(async track => ({ track, from: 0, to: await this.db.chunks(id, track) * 5 })))
+    if (!gaps.length) throw new Error('这场会议没有录音，不能转写')
+    // 先转对方的，再转我的，才认得出麦克风里录进来的对方的声音
+    gaps = [...gaps].sort((a, b) => (a.track === b.track ? a.from - b.from : a.track === 'remote' ? -1 : 1))
     const left: Gap[] = []
-    for (const g of gaps) if (await this.audible(reader, g)) left.push(g); else this.mutate(id, drop(g))
+    for (const g of gaps) if (await this.audible(reader, g)) left.push(g)
+    this.mutate(id, put(left))
+    const refused: Gap[] = []
+    const added = new Set<string>()
     if (left.length) await this.withAsr(async asr => {
       await this.loadFull(id, asr, signal)
       const all = left.reduce((n, g) => n + g.to - g.from, 0)
       let done = 0
-      for (const g of left) {
-        const refused: Gap[] = []
+      for (const [i, g] of left.entries()) {
         asr.onEvents = (_, events) => { for (const e of events) if (e.type === 'missed') refused.push({ track: g.track, from: e.from + g.from, to: e.to + g.from }) }
         const builder = new LineBuilder()
-        const pieces: Piece[] = []
+        let pieces: Piece[] = []
+        let from = g.from
+        let next = 0
         const take = (ws: TimedWord[]) => { pieces.push(...builder.push(ws.map(w => ({ ...w, start: w.start + g.from, end: w.end + g.from })))) }
+        const keep = async (to: number) => {
+          const rest = [...refused.filter(r => r.track !== g.track || r.from < to), ...(to < g.to ? [{ ...g, from: to }] : []), ...left.slice(i + 1)]
+          for (const l of await this.insert(id, reader, { track: g.track, from, to }, pieces, put(rest))) { added.add(l.id); if (this.settings.translate && !fresh && !s.sourceFile) this.translate(id, l.id) }
+          from = to
+          pieces = []
+        }
         await asr.fileOpen(this.phrases(s.web?.context), this.settings.boost, { hold: g.track === 'mic' && this.onlyMe(s), spoken: s.web?.language })
         for (let t = g.from; t < g.to; t += 5) {
           if (signal.aborted) throw new DOMException('已取消', 'AbortError')
           const end = Math.min(t + 5, g.to)
           take(await asr.filePush(await reader.slice(g.track, t, end)))
-          this.job(id, 'transcribe', '正在补上漏掉的文字', (done += end - t) / all)
+          this.job(id, 'transcribe', fresh || s.sourceFile ? '正在转写' : '正在补上漏掉的文字', (done += end - t) / all)
+          if (pieces.length && !builder.pending.length && end >= next) { await keep(pieces.at(-1)!.end); next = end + SAVE }
         }
         take(await asr.fileFinish())
         pieces.push(...builder.flush())
-        await this.insert(id, reader, g, pieces, x => { const y = drop(g)(x); return refused.length ? { ...y, web: { ...y.web, gaps: refused.reduce(addGap, y.web?.gaps ?? []) } } : y })
+        await keep(g.to)
       }
       asr.onEvents = undefined
     })
+    await this.sift(id, reader, added)
+    if (!this.get(id)?.lines.length) { if (refused.length) throw new Error('识别服务没能转写这段录音'); this.say('这段录音里没有听到说话声') }
     this.plan(id, { step: 'voices' })
+    if (left.length && !this.asrServer) await new Promise(ok => setTimeout(ok, LET_GO))
+  }
+
+  // 分几次存时，开头几句还量不出自己平时多大声；都转完再把旁边人的话去一遍
+  private async sift(id: string, reader: AudioReader, added: Set<string>): Promise<void> {
+    const s = this.get(id)
+    if (!s || !this.onlyMe(s)) return
+    const words = await this.db.words(id)
+    const mine = s.lines.filter(l => l.speaker === 'me' && added.has(l.id) && words[l.id]?.length)
+    const loud = await this.loudness(reader, mine, words)
+    const own = ownLevel([...loud.values()])
+    const gone = new Set(mine.filter(l => aside(loud.get(l.id)!, own)).map(l => l.id))
+    if (gone.size) this.mutate(id, x => ({ ...x, lines: x.lines.filter(l => !gone.has(l.id) || l.fixes?.some(f => f.user)) }))
   }
 
   private async audible(reader: AudioReader, g: Gap): Promise<boolean> {
     for (let t = g.from; t < g.to; t += 5) {
       const pcm = await reader.slice(g.track, t, Math.min(t + 5, g.to))
-      for (let i = 0; i < pcm.length; i += 640) if (level(pcm.subarray(i, i + 640)) > AUDIBLE) return true
+      for (let i = 0; i < pcm.length; i += 640) if (level(pcm.subarray(i, i + 640)) > SILENT) return true
     }
     return false
   }
 
-  private async insert(id: string, reader: AudioReader, g: Gap, pieces: Piece[], done: (s: Session) => Session): Promise<void> {
+  private async insert(id: string, reader: AudioReader, g: Gap, pieces: Piece[], done: (s: Session) => Session): Promise<Line[]> {
     const s = this.get(id)
-    if (!s) return
+    if (!s) return []
     const words = await this.db.words(id)
     const made = pieces.map(p => ({ line: this.lineOf(p, g.track, !!s.room), words: p.words }))
     for (const m of made) words[m.line.id] = m.words
@@ -633,7 +669,7 @@ export class App {
     const kept = made.filter(m => !gone.has(m.line.id)).map(m => this.fixes.settle(m.line))
     for (const k of gone) delete words[k]
     await this.replace(id, x => done({ ...x, lines: [...x.lines.filter(l => !gone.has(l.id) && !kept.some(k => k.id === l.id)), ...kept].sort((a, b) => a.t - b.t) }), words)
-    if (this.settings.translate) for (const l of kept) this.translate(id, l.id)
+    return kept
   }
 
   private async loudness(reader: AudioReader, lines: Line[], words: Words): Promise<Map<string, Said>> {
@@ -665,15 +701,12 @@ export class App {
     const phrases = this.phrases(s.web?.context)
     const words: Words = {}
     const made: { line: Line; track: Track }[] = []
-    let first = !s.lines.length
-    const fresh = first
     const n = Math.max(...await Promise.all(tracks.map(t => this.db.chunks(id, t))))
     for (const [k, track] of tracks.entries()) {
       const builder = new LineBuilder()
       asr.onEvents = (_, events) => { for (const e of events) if (e.type === 'missed') gaps = addGap(gaps, { track, from: e.from, to: e.to }) }
       const take = (pieces: Piece[]) => {
         for (const p of pieces) { const line = this.lineOf(p, track, !!s.room); words[line.id] = p.words; made.push({ line, track }) }
-        if (fresh && (first || pieces.length)) { first = false; this.mutate(id, x => ({ ...x, lines: made.map(m => m.line).sort((a, b) => a.t - b.t) })) }
       }
       await asr.fileOpen(phrases, this.settings.boost, { hold: track === 'mic' && this.onlyMe(s), spoken: s.web?.language })
       for (let i = 0; i < n; i++) {
@@ -700,12 +733,11 @@ export class App {
     }
     asr.onEvents = undefined
     if (!lines.length && gaps.length) throw new Error('识别服务没能转写这段录音')
-    if (!lines.length && s.lines.length) throw new Error('这段录音里没有听到说话声。')
+    if (!lines.length) throw new Error('这段录音里没有听到说话声。')
     const settled = lines.map(m => this.fixes.settle(m.line)).sort((a, b) => a.t - b.t)
     await this.replace(id, x => ({ ...x, lines: settled, notes: undefined, voiceNames: undefined, voiceGuesses: undefined, voiceProfiles: undefined, importing: undefined, web: { ...x.web, gaps: gaps.length ? gaps : undefined, locks: undefined, merged: undefined, suggested: undefined, refined: undefined, done: undefined, checked: undefined, pending: { step: 'voices' } } }), words, {})
     this.stopTranslating(id)
     this.notesState.delete(id)
-    if (!lines.length) this.say('这段录音里没有听到说话声')
   }
 
   lineOf(p: Piece, track: Track, room: boolean): Line {
