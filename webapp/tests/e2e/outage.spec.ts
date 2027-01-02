@@ -221,6 +221,8 @@ test('自动备份：会后自动存文字和录音，改了会更新，换浏�
   await expect(page.getByText('存到「备份」')).toBeVisible()
   await shot(page, 'auto-backup')
   const files = () => page.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('备份'); const out: [string, number, number][] = []; for await (const [n, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) { const f = await h.getFile().catch(() => undefined); if (f) out.push([n, f.size, f.lastModified]) } return out.sort() })
+  // 会后复查要先下载识别模型，网慢时也不能耽误备份
+  await context.route('**/models/**', () => {})
   const [c] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.side-end').getByRole('button', { name: '导入' }).click()])
   await c.setFiles(audio('a1.wav'))
   await expect.poll(async () => (await files()).length, { timeout: 90000 }).toBe(3)

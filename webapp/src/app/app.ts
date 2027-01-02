@@ -418,8 +418,11 @@ export class App {
     if (!s) return
     this.suggest()
     try { await this.db.putSession(s); this.channel.postMessage(id) } catch (e) { this.say(`没有保存成功：${(e as Error).name === 'QuotaExceededError' ? '浏览器存储空间不够了，请在设置里清理' : (e as Error).message}`, { bad: true }) }
-    if (id !== this.live?.id && !this.jobs.has(id)) this.keepFiles(id)
+    if (id !== this.live?.id && !this.working(id)) this.keepFiles(id)
   }
+
+  // 写完纪要后的复查只改个别字，不算没整理完
+  working(id: string): boolean { const job = this.jobs.get(id); return !!job && job.kind !== 'review' }
 
   private keepFiles(id: string): void { this.folder.note(id); this.backup.note(id) }
 

@@ -57,7 +57,7 @@ abstract class Folder {
 
   flush(): Promise<void> { this.work = this.work.then(() => this.write()).catch(this.app.fail); return this.work }
 
-  protected busy(s?: Session): boolean { const { app } = this; return !!s && (!s.endedAt || !!s.importing || app.live?.id === s.id || app.jobs.has(s.id) || app.notesState.get(s.id)?.state === 'updating') }
+  protected busy(s?: Session): boolean { const { app } = this; return !!s && (!s.endedAt || !!s.importing || app.live?.id === s.id || app.working(s.id) || app.notesState.get(s.id)?.state === 'updating') }
   protected abstract store(id: string, names: Set<string>): Promise<void>
 
   private async write(): Promise<void> {
@@ -149,7 +149,7 @@ export class AutoBackup extends Folder {
     }
     const s = this.app.get(id)
     if (!s || (!s.lines.length && !s.hasAudio)) return
-    const now = mark(s)
+    const now = mark({ ...s, web: { ...s.web, pending: undefined } })
     if (this.index.written[id] !== now || !has(this.index.files[id])) {
       await this.rename(id, s, names, '.miuji', w => writeText(db, s, w))
       this.index.written[id] = now
